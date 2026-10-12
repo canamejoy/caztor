@@ -12,3 +12,5 @@ export type { TectonicCompilerOptions } from "./tectonic/compiler.ts";
 export { buildCompileArgs, buildCompileEnv, COMPILE_ENV_ALLOWLIST } from "./tectonic/command.ts";
 export { createUserWriteLog } from "./user-writes.ts";
 export type { UserWriteLog, UserWriteRecorder } from "./user-writes.ts";
+export { createSnapshotStore, DEFAULT_SNAPSHOT_LIMITS } from "./snapshot-store.ts";
+export type { SnapshotLimits, SnapshotStoreOptions } from "./snapshot-store.ts";

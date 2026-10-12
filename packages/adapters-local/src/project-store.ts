@@ -13,7 +13,7 @@ export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /** Prefix of the temporary files used for atomic writes; they are never listed. */
-const TEMP_PREFIX = ".caztor-tmp-";
+export const TEMP_PREFIX = ".caztor-tmp-";
 
 /** Permission bits of a temporary file while it holds content, before the original's bits are applied. */
 const TEMP_MODE = 0o600;
