@@ -88,11 +88,43 @@ function joinPath(base: string, name: string): string {
 const reservedRoots: readonly string[] = RESERVED_ROOTS;
 
 /**
+ * Serializes work per key inside this process. Keys are acquired in sorted order, so two operations that
+ * share several keys can never wait on each other.
+ */
+function createKeyedLock() {
+  const tails = new Map<string, Promise<void>>();
+
+  async function acquire(key: string): Promise<() => void> {
+    const previous = tails.get(key) ?? Promise.resolve();
+    let release = () => {};
+    const mine = new Promise<void>((resolve) => (release = resolve));
+    const tail = previous.then(() => mine);
+    tails.set(key, tail);
+    await previous;
+    return () => {
+      release();
+      if (tails.get(key) === tail) tails.delete(key);
+    };
+  }
+
+  return async function withLocks<T>(keys: readonly string[], work: () => Promise<T>): Promise<T> {
+    const releases: Array<() => void> = [];
+    try {
+      for (const key of [...new Set(keys)].sort()) releases.push(await acquire(key));
+      return await work();
+    } finally {
+      for (const release of releases.reverse()) release();
+    }
+  };
+}
+
+/**
  * Project files on disk, confined to one root. Every path is validated, then resolved with `realpath`
  * (links included); a location whose real path leaves the root or enters a reserved folder is refused.
  */
 export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
   const { fs, root } = options;
+  const withLocks = createKeyedLock();
 
   async function hidesAgentsMd(): Promise<boolean> {
     const flag = options.agentsMdCreatedByCaztor;
@@ -133,6 +165,8 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
   async function locate(input: string, followFinal = true): Promise<Result<string, StoreError>> {
     const parsed = parseRelPath(input);
     if (!parsed.ok) return parsed;
+    // Temporary files are never listed, so a user path with the prefix would be accepted and then invisible.
+    if (parsed.value.split("/").some((segment) => segment.startsWith(TEMP_PREFIX))) return failure("hidden", input);
     let rootReal: string;
     try {
       rootReal = await fs.realpath(root);
@@ -155,7 +189,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     try {
       const stats = await fs.stat(located.value);
       if (!stats.isFile()) return failure("invalid_path", path);
-      if (textOnly && stats.size > MAX_TEXT_BYTES) return failure("too_large", path);
+      if (stats.size > (textOnly ? MAX_TEXT_BYTES : MAX_FILE_BYTES)) return failure("too_large", path);
       const bytes = await fs.readFile(located.value);
       if (textOnly && !isUtf8Text(bytes)) return failure("not_text", path);
       return { ok: true as const, value: { bytes, hash: await hashBytes(bytes) } };
@@ -194,6 +228,58 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     }
   }
 
+  /** Check and replace for one file; callers hold the lock of `target`. */
+  async function replaceFile(
+    path: RelPath,
+    target: string,
+    bytes: Uint8Array,
+    expect: ContentHash | null | "any",
+  ): Promise<Result<{ hash: ContentHash }, StoreError>> {
+    let current: ContentHash | null = null;
+    let mode: number | null = null;
+    try {
+      const stats = await fs.stat(target).catch((error: unknown) => {
+        if (codeOf(error) === "ENOENT") return null;
+        throw error;
+      });
+      if (stats !== null && !stats.isFile()) return failure("invalid_path", path);
+      mode = stats?.mode ?? null;
+      if (stats !== null && expect !== null && expect !== "any") {
+        if (stats.size > MAX_FILE_BYTES) return failure("too_large", path);
+        current = await hashBytes(await fs.readFile(target));
+      }
+      if (expect === null && stats !== null) return failure("exists", path);
+    } catch (error) {
+      return fromFsError(error, path);
+    }
+    if (typeof expect === "string" && expect !== "any" && expect !== current) {
+      return { ok: false, error: { code: "conflict", path, currentHash: current } };
+    }
+
+    const parentDir = dirname(target);
+    const temp = joinPath(parentDir, `${TEMP_PREFIX}${crypto.randomUUID()}`);
+    try {
+      await fs.writeFile(temp, bytes, { exclusive: true });
+      // The parent may have been swapped for a link since `locate`; this narrows that window to the gap before the rename.
+      if ((await fs.realpath(parentDir)) !== parentDir) {
+        await fs.rm(temp, { force: true });
+        return failure("outside_root", path);
+      }
+      // A file created by another process since the check above must not be replaced when the caller asked for a create.
+      if (expect === null && (await exists(target))) {
+        await fs.rm(temp, { force: true });
+        return failure("exists", path);
+      }
+      // The replacement must not change who may read, write or run the file.
+      if (mode !== null) await fs.chmod(temp, mode);
+      await fs.rename(temp, target);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => {});
+      return fromFsError(error, path);
+    }
+    return { ok: true, value: { hash: await hashBytes(bytes) } };
+  }
+
   return {
     async list() {
       const out: FileEntry[] = [];
@@ -208,40 +294,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       const located = await locate(path);
       if (!located.ok) return located;
       const target = located.value;
-      let current: ContentHash | null = null;
-      let mode: number | null = null;
-      try {
-        const stats = await fs.stat(target).catch((error: unknown) => {
-          if (codeOf(error) === "ENOENT") return null;
-          throw error;
-        });
-        if (stats !== null && !stats.isFile()) return failure("invalid_path", path);
-        current = stats === null ? null : await hashBytes(await fs.readFile(target));
-        mode = stats?.mode ?? null;
-      } catch (error) {
-        return fromFsError(error, path);
-      }
-      if (expect === null && current !== null) return failure("exists", path);
-      if (typeof expect === "string" && expect !== "any" && expect !== current) {
-        return { ok: false, error: { code: "conflict", path: path, currentHash: current } };
-      }
-
-      const temp = joinPath(dirname(target), `${TEMP_PREFIX}${crypto.randomUUID()}`);
-      try {
-        await fs.writeFile(temp, bytes, { exclusive: true });
-        // The replacement must not change who may read, write or run the file.
-        if (mode !== null) await fs.chmod(temp, mode);
-        // A file created since the check above must not be replaced when the caller asked for a create.
-        if (expect === null && (await exists(target))) {
-          await fs.rm(temp, { force: true });
-          return failure("exists", path);
-        }
-        await fs.rename(temp, target);
-      } catch (error) {
-        await fs.rm(temp, { force: true }).catch(() => {});
-        return fromFsError(error, path);
-      }
-      return { ok: true, value: { hash: await hashBytes(bytes) } };
+      return withLocks([target], () => replaceFile(path, target, bytes, expect));
     },
 
     async mkdir(path) {
@@ -261,14 +314,16 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       const destination = await locate(to, false);
       if (!destination.ok) return destination;
       if (to.startsWith(`${from}/`)) return failure("invalid_path", to);
-      try {
-        await fs.lstat(source.value);
-        if (await exists(destination.value)) return failure("exists", to);
-        await fs.rename(source.value, destination.value);
-        return { ok: true, value: undefined };
-      } catch (error) {
-        return fromFsError(error, from);
-      }
+      return withLocks([source.value, destination.value], async () => {
+        try {
+          await fs.lstat(source.value);
+          if (await exists(destination.value)) return failure("exists", to);
+          await fs.rename(source.value, destination.value);
+          return { ok: true as const, value: undefined };
+        } catch (error) {
+          return fromFsError(error, from);
+        }
+      });
     },
 
     async remove(path, opts) {
