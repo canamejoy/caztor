@@ -39,6 +39,8 @@ export type CommandWrapper = (spec: SpawnSpec) => SpawnSpec;
 export interface FsStats {
   size: number;
   mtimeMs: number;
+  /** Permission bits only (for example `0o755`), without the file type. */
+  mode: number;
   isFile(): boolean;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;
@@ -68,4 +70,6 @@ export interface FileSystem {
   rename(from: string, to: string): Promise<void>;
   rm(path: string, opts?: { recursive?: boolean; force?: boolean }): Promise<void>;
   copyFile(from: string, to: string): Promise<void>;
+  /** Sets the permission bits; follows a final symbolic link. */
+  chmod(path: string, mode: number): Promise<void>;
 }

@@ -122,6 +122,7 @@ describe.each(implementations)("state store: %s", (_name, create) => {
       rename: () => Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" })),
       rm: (p, o) => fs.rm(p, o),
       copyFile: (a, b) => fs.copyFile(a, b),
+      chmod: (p, m) => fs.chmod(p, m),
     });
     const { store, writeRaw, statePath, project, fs } = await setup(failingRename);
     await writeRaw(JSON.stringify({ autoCompile: false }));

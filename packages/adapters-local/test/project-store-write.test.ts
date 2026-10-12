@@ -144,6 +144,7 @@ describe.each(implementations)("project store writes and containment: %s", (_nam
         rename: () => Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" })),
         rm: (p, o) => fs.rm(p, o),
         copyFile: (a, b) => fs.copyFile(a, b),
+        chmod: (p, m) => fs.chmod(p, m),
       });
       const { store, project, fs, text } = await setup(failing);
       await fs.writeFile(`${project}/a.tex`, encode("old"));
@@ -151,6 +152,19 @@ describe.each(implementations)("project store writes and containment: %s", (_nam
       expect(await store.write(rel("a.tex"), encode("new"), "any")).toMatchObject({ ok: false, error: { code: "io" } });
       expect(await text(`${project}/a.tex`)).toBe("old");
       expect((await fs.readdir(project)).map((entry) => entry.name)).toEqual(["a.tex"]);
+    });
+
+    it("keeps the permission bits of the file it replaces", async () => {
+      const { store, project, fs } = await setup();
+      await fs.writeFile(`${project}/run.sh`, encode("#!/bin/sh\n"));
+      await fs.chmod(`${project}/run.sh`, 0o755);
+      await fs.writeFile(`${project}/private.tex`, encode("secret"));
+      await fs.chmod(`${project}/private.tex`, 0o600);
+
+      expect((await store.write(rel("run.sh"), encode("#!/bin/sh\necho"), "any")).ok).toBe(true);
+      expect((await store.write(rel("private.tex"), encode("changed"), "any")).ok).toBe(true);
+      expect((await fs.stat(`${project}/run.sh`)).mode).toBe(0o755);
+      expect((await fs.stat(`${project}/private.tex`)).mode).toBe(0o600);
     });
 
     it("leaves no temporary file behind after a successful write and never lists one", async () => {

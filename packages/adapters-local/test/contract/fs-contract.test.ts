@@ -104,4 +104,27 @@ describe.each(implementations)("FileSystem contract: %s", (_name, create) => {
     expect([stats.isFile(), stats.isDirectory(), stats.isSymbolicLink()]).toEqual([false, false, false]);
     expect((await fs.readdir(root)).map((entry) => entry.name)).toEqual(["pipe"]);
   });
+
+  it("reports permission bits in stat and changes them with chmod, following links like the operating system", async () => {
+    const { fs, root, symlink } = await sandbox();
+    await fs.writeFile(`${root}/run.sh`, encode("#!/bin/sh"));
+    await fs.chmod(`${root}/run.sh`, 0o755);
+    expect((await fs.stat(`${root}/run.sh`)).mode).toBe(0o755);
+
+    await fs.chmod(`${root}/run.sh`, 0o600);
+    expect((await fs.lstat(`${root}/run.sh`)).mode).toBe(0o600);
+
+    symlink(`${root}/run.sh`, `${root}/alias.sh`);
+    await fs.chmod(`${root}/alias.sh`, 0o640);
+    expect((await fs.stat(`${root}/run.sh`)).mode).toBe(0o640);
+  });
+
+  it("keeps the permission bits of a file moved by rename and fails chmod on a missing file", async () => {
+    const { fs, root } = await sandbox();
+    await fs.writeFile(`${root}/a.sh`, encode("a"));
+    await fs.chmod(`${root}/a.sh`, 0o750);
+    await fs.rename(`${root}/a.sh`, `${root}/b.sh`);
+    expect((await fs.stat(`${root}/b.sh`)).mode).toBe(0o750);
+    expect(await codeOf(fs.chmod(`${root}/missing.sh`, 0o644))).toBe("ENOENT");
+  });
 });

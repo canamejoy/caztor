@@ -209,6 +209,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       if (!located.ok) return located;
       const target = located.value;
       let current: ContentHash | null = null;
+      let mode: number | null = null;
       try {
         const stats = await fs.stat(target).catch((error: unknown) => {
           if (codeOf(error) === "ENOENT") return null;
@@ -216,6 +217,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
         });
         if (stats !== null && !stats.isFile()) return failure("invalid_path", path);
         current = stats === null ? null : await hashBytes(await fs.readFile(target));
+        mode = stats?.mode ?? null;
       } catch (error) {
         return fromFsError(error, path);
       }
@@ -227,6 +229,8 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       const temp = joinPath(dirname(target), `${TEMP_PREFIX}${crypto.randomUUID()}`);
       try {
         await fs.writeFile(temp, bytes, { exclusive: true });
+        // The replacement must not change who may read, write or run the file.
+        if (mode !== null) await fs.chmod(temp, mode);
         // A file created since the check above must not be replaced when the caller asked for a create.
         if (expect === null && (await exists(target))) {
           await fs.rm(temp, { force: true });

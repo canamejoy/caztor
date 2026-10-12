@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn as nodeSpawn } from "node:child_process";
+import type { Stats } from "node:fs";
 import * as fsp from "node:fs/promises";
 import type { ChildHandle, Clock, FileSystem, FsDirent, FsStats, ProcessSpawner, SpawnSpec } from "./infra.ts";
 
@@ -82,6 +83,18 @@ export const systemClock: Clock = {
   },
 };
 
+/** Node reports the file type in `mode`; the interface exposes the permission bits only. */
+function withPermissionBits(stats: Stats): FsStats {
+  return {
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    mode: stats.mode & 0o7777,
+    isFile: () => stats.isFile(),
+    isDirectory: () => stats.isDirectory(),
+    isSymbolicLink: () => stats.isSymbolicLink(),
+  };
+}
+
 export const nodeFileSystem: FileSystem = {
   async readFile(path) {
     return new Uint8Array(await fsp.readFile(path));
@@ -96,10 +109,10 @@ export const nodeFileSystem: FileSystem = {
     return fsp.readdir(path, { withFileTypes: true });
   },
   async stat(path): Promise<FsStats> {
-    return fsp.stat(path);
+    return withPermissionBits(await fsp.stat(path));
   },
   async lstat(path): Promise<FsStats> {
-    return fsp.lstat(path);
+    return withPermissionBits(await fsp.lstat(path));
   },
   realpath: (path) => fsp.realpath(path),
   rename: (from, to) => fsp.rename(from, to),
@@ -107,4 +120,5 @@ export const nodeFileSystem: FileSystem = {
     await fsp.rm(path, { recursive: opts?.recursive ?? false, force: opts?.force ?? false });
   },
   copyFile: (from, to) => fsp.copyFile(from, to),
+  chmod: (path, mode) => fsp.chmod(path, mode),
 };
