@@ -33,6 +33,21 @@ export function probeApp(config: SecurityConfig = security): { app: Hono; calls:
     calls.push(`POST ${UPLOAD_PATH}`);
     return c.json({ bytes: (await c.req.arrayBuffer()).byteLength });
   });
+  app.get("/api", (c) => {
+    calls.push("GET /api");
+    return c.json({ ok: true });
+  });
+  app.post("/api", (c) => {
+    calls.push("POST /api");
+    return c.json({ ok: true });
+  });
+  app.post("/elsewhere", (c) => {
+    calls.push("POST /elsewhere");
+    return c.json({ ok: true });
+  });
+  app.get("/boom", () => {
+    throw new Error("handler failure");
+  });
   app.get("/index.html", (c) => {
     calls.push("GET /index.html");
     return c.html("<!doctype html><title>Caztor</title>");

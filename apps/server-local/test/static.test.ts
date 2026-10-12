@@ -100,4 +100,12 @@ describe("static web app", () => {
     const without = await app.request("/api/nope", { headers: { host: HOST } });
     expect(without.status).toBe(401);
   });
+
+  it("does not turn /api itself into the web page", async () => {
+    const app = build();
+    const withToken = await app.request("/api", { headers: { host: HOST, "x-caztor-token": TOKEN } });
+    expect(withToken.status).toBe(404);
+    expect(await withToken.text()).not.toContain("<html");
+    expect((await app.request("/api", { headers: { host: HOST } })).status).toBe(401);
+  });
 });

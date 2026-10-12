@@ -34,7 +34,15 @@ export const CONTENT_SECURITY_POLICY = [
 
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
-function reject(status: 401 | 403 | 413 | 415, error: string): Response {
+/** Shortest accepted launch token; the real one is 32 random bytes. */
+export const MIN_TOKEN_LENGTH = 16;
+
+/** `/api` and everything below it, but not a lookalike such as `/apiary`. */
+function isApiPath(path: string): boolean {
+  return path === "/api" || path.startsWith("/api/");
+}
+
+function reject(status: 401 | 403 | 405 | 413 | 415, error: string): Response {
   return Response.json({ error }, { status });
 }
 
@@ -47,6 +55,9 @@ function mediaType(header: string | undefined): string {
  * Every allowlist comes from `config`; nothing is read from the request to widen it.
  */
 export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] {
+  if (config.token.length < MIN_TOKEN_LENGTH) {
+    throw new Error(`The launch token must have at least ${MIN_TOKEN_LENGTH} characters`);
+  }
   const uploadPath = config.uploadPath ?? DEFAULT_UPLOAD_PATH;
   const hosts = new Set(config.allowedHosts);
   const origins = new Set(config.allowedOrigins);
@@ -77,7 +88,13 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
   };
 
   const api = (handler: MiddlewareHandler): MiddlewareHandler => {
-    return async (c, next) => (c.req.path.startsWith("/api/") ? handler(c, next) : next());
+    return async (c, next) => (isApiPath(c.req.path) ? handler(c, next) : next());
+  };
+
+  /** Outside the API only pages and assets exist, so nothing but reads may reach a handler. */
+  const readOnlyOutsideApi: MiddlewareHandler = async (c, next) => {
+    if (!isApiPath(c.req.path) && !SAFE_METHODS.has(c.req.method)) return reject(405, "method_not_allowed");
+    await next();
   };
 
   const token: MiddlewareHandler = async (c, next) => {
@@ -98,5 +115,5 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
     return bodyLimit({ maxSize, onError: () => reject(413, "body_too_large") })(c, next);
   };
 
-  return [headers, host, origin, preflight, api(token), api(contentType), api(size)];
+  return [headers, host, origin, preflight, readOnlyOutsideApi, api(token), api(contentType), api(size)];
 }

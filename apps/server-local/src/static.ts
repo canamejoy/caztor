@@ -53,7 +53,7 @@ export function registerStatic(app: Hono, options: StaticOptions): void {
   const { webRoot, fs, token } = options;
 
   app.get("*", async (c: Context) => {
-    if (c.req.path.startsWith("/api/")) return c.json({ error: "not_found" }, 404);
+    if (c.req.path === "/api" || c.req.path.startsWith("/api/")) return c.json({ error: "not_found" }, 404);
     const segments = safeSegments(c.req.path);
     if (segments === null) return c.notFound();
     const name = segments.length === 0 ? INDEX : segments.join("/");
