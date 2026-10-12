@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PdfDocument } from "./engine.ts";
-import { anchorAt, canvasRatio, layoutPages, PAGE_GAP, resolveScale, scrollTopFor, visiblePages, type Anchor, type Zoom } from "./layout.ts";
+import { anchorAt, canvasRatio, layoutPages, PAGE_GAP, percentOf, resolveScale, scrollTopFor, visiblePages, type Anchor, type Zoom } from "./layout.ts";
 import "./PdfViewer.css";
 
 interface PdfViewerProps {
@@ -10,6 +10,8 @@ interface PdfViewerProps {
   anchor: Anchor;
   /** Called on every scroll with the place at the top of the viewport. */
   onViewChange: (view: { anchor: Anchor; zoom: Zoom }) => void;
+  /** Called when the page scale changes, with the zoom it amounts to in percent (this is how "fit width" becomes a number). */
+  onScaleChange?: (percent: number) => void;
 }
 
 /** Used until the container has been measured (and in environments without layout). */
@@ -45,7 +47,7 @@ function PageCanvas({ document: pdf, index, scale, cssWidth, cssHeight }: { docu
 }
 
 /** The pages of a PDF in one scrolling column. Only the pages near the viewport are drawn. */
-export function PdfViewer({ document: pdf, zoom, anchor, onViewChange }: PdfViewerProps) {
+export function PdfViewer({ document: pdf, zoom, anchor, onViewChange, onScaleChange }: PdfViewerProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(FALLBACK_SIZE);
   const [scrollTop, setScrollTop] = useState(0);
@@ -55,6 +57,9 @@ export function PdfViewer({ document: pdf, zoom, anchor, onViewChange }: PdfView
 
   const scale = resolveScale(zoom, size.width, pdf.pageSizes);
   const layout = useMemo(() => layoutPages(pdf.pageSizes, scale), [pdf, scale]);
+  const scaleReport = useRef(onScaleChange);
+  scaleReport.current = onScaleChange;
+  useEffect(() => scaleReport.current?.(percentOf(scale)), [scale]);
 
   useLayoutEffect(() => {
     const element = scroller.current;
