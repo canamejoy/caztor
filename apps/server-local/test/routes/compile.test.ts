@@ -194,6 +194,7 @@ describe("POST /api/compile/cancel and GET /api/compile/status", () => {
       running: { compileId: "c1" },
       queued: { compileId: "c2" },
       last: null,
+      pdfAvailable: false,
     });
 
     const cancelled = await h.call("POST", "/api/compile/cancel", { body: {} });
@@ -209,6 +210,18 @@ describe("POST /api/compile/cancel and GET /api/compile/status", () => {
       running: null,
       queued: null,
       last: { compileId: "c1", result },
+      pdfAvailable: false,
+    });
+  });
+
+  it("says a preview PDF exists even when this server run has not compiled yet (after a restart)", async () => {
+    const { h, state } = withCompile();
+    state.pdf = new TextEncoder().encode("%PDF-1.5 old");
+    expect(await (await h.call("GET", "/api/compile/status")).json()).toEqual({
+      running: null,
+      queued: null,
+      last: null,
+      pdfAvailable: true,
     });
   });
 

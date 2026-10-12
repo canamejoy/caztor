@@ -72,8 +72,11 @@ export function compileRoutes(app: Hono, deps: ApiDeps): void {
     return c.json(compile === undefined ? { cancelled: false } : compile.coordinator.cancel());
   });
 
-  app.get("/api/compile/status", (c: Context) => {
-    return c.json(compile?.coordinator.status() ?? { running: null, queued: null, last: null });
+  app.get("/api/compile/status", async (c: Context) => {
+    const status = compile?.coordinator.status() ?? { running: null, queued: null, last: null };
+    // The preview revision is clock-based, so after a restart the UI cannot know a preview exists unless told.
+    const pdfAvailable = ((await compile?.compiler.readArtifact("pdf")) ?? null) !== null;
+    return c.json({ ...status, pdfAvailable });
   });
 
   app.get("/api/compile/pdf", async (c: Context) => {
