@@ -1,5 +1,6 @@
 import { bodyLimit } from "hono/body-limit";
 import type { MiddlewareHandler } from "hono";
+import { timingSafeEqual } from "./token.ts";
 
 export const MAX_JSON_BYTES = 2 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
@@ -18,6 +19,19 @@ export interface SecurityConfig {
 
 export const DEFAULT_UPLOAD_PATH = "/api/files/upload";
 
+/** Scripts stay strict; only styles may be inline because CodeMirror and the pane library inject style elements. */
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "worker-src 'self' blob:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
 function reject(status: 401 | 403 | 413 | 415, error: string): Response {
@@ -29,13 +43,20 @@ function mediaType(header: string | undefined): string {
 }
 
 /**
- * The request gate, in order: Host, Origin, preflight, token, content type, body size.
+ * Response headers on every response, then the request gate in order: Host, Origin, preflight, token, content type, body size.
  * Every allowlist comes from `config`; nothing is read from the request to widen it.
  */
 export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] {
   const uploadPath = config.uploadPath ?? DEFAULT_UPLOAD_PATH;
   const hosts = new Set(config.allowedHosts);
   const origins = new Set(config.allowedOrigins);
+
+  const headers: MiddlewareHandler = async (c, next) => {
+    await next();
+    c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "no-referrer");
+  };
 
   const host: MiddlewareHandler = async (c, next) => {
     const value = c.req.header("host");
@@ -60,7 +81,7 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
   };
 
   const token: MiddlewareHandler = async (c, next) => {
-    if (c.req.header(TOKEN_HEADER) !== config.token) return reject(401, "token_required");
+    if (!timingSafeEqual(c.req.header(TOKEN_HEADER) ?? "", config.token)) return reject(401, "token_required");
     await next();
   };
 
@@ -77,5 +98,5 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
     return bodyLimit({ maxSize, onError: () => reject(413, "body_too_large") })(c, next);
   };
 
-  return [host, origin, preflight, api(token), api(contentType), api(size)];
+  return [headers, host, origin, preflight, api(token), api(contentType), api(size)];
 }

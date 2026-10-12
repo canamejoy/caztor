@@ -213,3 +213,32 @@ describe("security middleware: body limits", () => {
     expect(response.status).toBe(413);
   });
 });
+
+describe("security middleware: response headers", () => {
+  it("adds the content security policy, nosniff and no-referrer to static and API responses", async () => {
+    const { app } = probeApp();
+    for (const path of ["/index.html", "/api/ping"]) {
+      const response = await app.request(path, { headers: headers() });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(response.headers.get("content-security-policy")).toBe(
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      );
+    }
+  });
+
+  it("never allows inline or remote scripts", async () => {
+    const { app } = probeApp();
+    const csp = (await app.request("/index.html", { headers: headers() })).headers.get("content-security-policy") ?? "";
+    const script = csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("script-src"));
+    expect(script).toBe("script-src 'self'");
+  });
+
+  it("also protects the rejection responses", async () => {
+    const { app } = probeApp();
+    const response = await app.request("/api/ping", { headers: { host: HOST } });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+});
