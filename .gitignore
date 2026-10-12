@@ -4,3 +4,4 @@ dist
 .codegraph
 openspec/changes/caztor-mvp/spike-raw/
 dist-test
+dist-types
