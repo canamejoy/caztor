@@ -78,6 +78,15 @@ describe("resolving a conflict: keep mine", () => {
     expect(session.get("main.tex")?.status).toBe("saved");
   });
 
+  it("sends the latest text when the user typed more during the conflict", async () => {
+    const { fake, session } = await conflicted();
+    session.edit("main.tex", "my edit and then more");
+    expect(session.get("main.tex")?.status).toBe("conflict");
+    await session.keepMine("main.tex");
+    expect(fake.disk("main.tex")?.content).toBe("my edit and then more");
+    expect(session.get("main.tex")).toMatchObject({ status: "saved", text: "my edit and then more" });
+  });
+
   it("resumes autosave afterwards", async () => {
     const { fake, session } = await conflicted();
     await session.keepMine("main.tex");
@@ -93,6 +102,48 @@ describe("resolving a conflict: keep mine", () => {
     await session.keepMine("main.tex");
     await session.takeDisk("main.tex");
     expect(fake.calls).toEqual([]);
+  });
+});
+
+/** A save that fails with 409 and whose follow-up read of the disk fails too: the conflict has no disk version yet. */
+async function conflictWithoutDiskVersion() {
+  const fake = createFakeApi({ files: [file("main.tex")], contents: { "main.tex": "hello" } });
+  const session = new EditorSession({ api: fake.api });
+  session.open(await fake.api.readFile("main.tex"));
+  session.setActive("main.tex");
+  session.edit("main.tex", "my edit");
+  fake.changeOnDisk("main.tex", "their edit");
+  const read = fake.api.readFile.bind(fake.api);
+  fake.api.readFile = async () => {
+    throw apiError("io", "The disk could not be read.", 500);
+  };
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+  expect(session.get("main.tex")).toMatchObject({ status: "conflict", conflict: { disk: null, deleted: false } });
+  fake.calls.length = 0;
+  return { fake, session, restore: () => void (fake.api.readFile = read) };
+}
+
+describe("resolving a conflict when the disk version cannot be read", () => {
+  it("keep mine reports the problem, writes nothing and stays in conflict", async () => {
+    const { fake, session } = await conflictWithoutDiskVersion();
+    await session.keepMine("main.tex");
+    expect(fake.calls.filter((call) => call.startsWith("writeFile"))).toEqual([]);
+    expect(session.get("main.tex")).toMatchObject({ status: "conflict", text: "my edit", conflict: { problem: "The disk could not be read." } });
+  });
+
+  it("load the disk version reports the problem, keeps the user's text and stays in conflict", async () => {
+    const { session } = await conflictWithoutDiskVersion();
+    await session.takeDisk("main.tex");
+    expect(session.get("main.tex")).toMatchObject({ status: "conflict", text: "my edit", conflict: { problem: "The disk could not be read." } });
+  });
+
+  it("works once the disk can be read again", async () => {
+    const { fake, session, restore } = await conflictWithoutDiskVersion();
+    await session.keepMine("main.tex");
+    restore();
+    await session.keepMine("main.tex");
+    expect(fake.disk("main.tex")?.content).toBe("my edit");
+    expect(session.get("main.tex")).toMatchObject({ status: "saved", conflict: null });
   });
 });
 
@@ -134,6 +185,25 @@ describe("resolving a conflict: save a copy", () => {
     const { fake, session } = await conflicted({ files: ["main-copy.tex", "main-copy-2.tex"] });
     expect(await session.saveCopy("main.tex")).toBe("main-copy-3.tex");
     expect(fake.disk("main-copy.tex")?.content).toBe("x");
+  });
+
+  it("gives up with a message when every candidate name is taken", async () => {
+    const taken = ["main-copy.tex", ...Array.from({ length: 49 }, (_, index) => `main-copy-${index + 2}.tex`)];
+    const { fake, session } = await conflicted({ files: taken });
+    expect(await session.saveCopy("main.tex")).toBeNull();
+    expect(fake.calls.filter((call) => call.startsWith("writeFile"))).toHaveLength(50);
+    expect(session.get("main.tex")).toMatchObject({ status: "conflict", text: "my edit", conflict: { copiedTo: null, problem: "No free name was found for a copy." } });
+  });
+
+  it("does nothing outside a conflict", async () => {
+    const fake = createFakeApi({ files: [file("main.tex")], contents: { "main.tex": "hello" } });
+    const session = new EditorSession({ api: fake.api });
+    session.open(await fake.api.readFile("main.tex"));
+    session.edit("main.tex", "dirty");
+    fake.calls.length = 0;
+    expect(await session.saveCopy("main.tex")).toBeNull();
+    expect(await session.saveCopy("missing.tex")).toBeNull();
+    expect(fake.calls).toEqual([]);
   });
 
   it("reports a failure without losing the text or the conflict", async () => {
