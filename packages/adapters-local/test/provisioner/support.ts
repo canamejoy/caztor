@@ -1,0 +1,51 @@
+import { hashBytes, type ContentHash, type ProviderId } from "@caztor/core";
+import { createProvisioner } from "../../src/provisioner.ts";
+import { createProjectStore } from "../../src/project-store.ts";
+import { createStateStore } from "../../src/state-store.ts";
+import { hooked, type Hooks } from "../snapshot/support.ts";
+import type { Sandbox } from "../support/fs-sandbox.ts";
+
+export { implementations } from "../support/fs-sandbox.ts";
+export const encode = (text: string) => new TextEncoder().encode(text);
+export const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+export const hashOf = (text: string): Promise<ContentHash> => hashBytes(encode(text));
+
+export const CLAUDE_V1 = "---\nname: caztor\ndescription: Test agent\ntools: Read, Edit\n---\n\nClaude prompt, first version.\n";
+export const CLAUDE_V2 = "---\nname: caztor\ndescription: Test agent\ntools: Read, Edit\n---\n\nClaude prompt, second version.\n";
+export const OPENCODE_V1 =
+  "---\ndescription: Test opencode agent\nmode: primary\npermission:\n  edit: allow\n  bash: deny\n---\n\nOpencode prompt.\n";
+export const CODEX_V1 = "# Test agent\n\nCodex instructions, first version.\n";
+export const CODEX_V2 = "# Test agent\n\nCodex instructions, second version.\n";
+
+export async function setupProvisioner(create: () => Sandbox, options: { hooks?: Hooks } = {}) {
+  const box = create();
+  const project = `${box.root}/project`;
+  const agentsDir = `${box.root}/shipped-agents`;
+  await box.fs.mkdir(project, { recursive: true });
+  await box.fs.mkdir(agentsDir, { recursive: true });
+  const fs = options.hooks === undefined ? box.fs : hooked(box.fs, options.hooks);
+  const canonical: Record<ProviderId, string> = { claude: CLAUDE_V1, opencode: OPENCODE_V1, codex: CODEX_V1 };
+  const publish = async (provider: ProviderId, text: string) => {
+    canonical[provider] = text;
+    await box.fs.writeFile(`${agentsDir}/${provider}.md`, encode(text));
+  };
+  for (const provider of ["claude", "opencode", "codex"] as const) await publish(provider, canonical[provider]);
+
+  const state = createStateStore({ fs, root: project });
+  const store = createProjectStore({ fs, root: project, agentsMdCreatedByCaztor: async () => (await state.load()).provisioned["AGENTS.md"]?.createdByCaztor === true });
+  const provisioner = createProvisioner({ fs, root: project, state, store, agentsDir });
+
+  const read = async (path: string) => decode(await box.fs.readFile(`${project}/${path}`));
+  const exists = (path: string) =>
+    box.fs.lstat(`${project}/${path}`).then(
+      () => true,
+      () => false,
+    );
+  const put = async (path: string, text: string) => {
+    const full = `${project}/${path}`;
+    await box.fs.mkdir(full.slice(0, full.lastIndexOf("/")), { recursive: true });
+    await box.fs.writeFile(full, encode(text));
+  };
+  const names = async (dir = "") => (await box.fs.readdir(`${project}/${dir}`.replace(/\/$/, ""))).map((entry) => entry.name).sort();
+  return { ...box, project, agentsDir, state, store, provisioner, publish, read, exists, put, names };
+}

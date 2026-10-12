@@ -14,3 +14,7 @@ export { createUserWriteLog } from "./user-writes.ts";
 export type { UserWriteLog, UserWriteRecorder } from "./user-writes.ts";
 export { createSnapshotStore, DEFAULT_SNAPSHOT_LIMITS } from "./snapshot-store.ts";
 export type { SnapshotLimits, SnapshotStoreOptions } from "./snapshot-store.ts";
+export { AGENT_NAME, parseAgentFile } from "./agent-definition.ts";
+export { defaultAgentsDir } from "./agents-dir.ts";
+export { createProvisioner } from "./provisioner.ts";
+export type { ProvisionerOptions } from "./provisioner.ts";
