@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { ApiClient, FileContent, Session } from "../api/types.ts";
-import { EmptyState } from "../components/EmptyState.tsx";
+import { EditorPane } from "../editor/EditorPane.tsx";
+import { EditorSession } from "../editor/session.ts";
 import { DisclosureNotice } from "../disclosure/DisclosureNotice.tsx";
 import { FileTree } from "../files/FileTree.tsx";
-import { isWithin, movedPath } from "../files/tree.ts";
 import { Workspace } from "../layout/Workspace.tsx";
 import type { LayoutStore } from "../layout/storage.ts";
 import "./App.css";
@@ -18,7 +18,8 @@ type Load = { state: "loading" } | { state: "failed"; message: string } | { stat
 /** The application frame: a slim header, the four-pane workspace and the first-use notice. */
 export function App({ api, layoutStore }: AppProps) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
-  const [openFile, setOpenFile] = useState<FileContent | null>(null);
+  const [session] = useState(() => new EditorSession({ api }));
+  const editing = useSyncExternalStore(session.subscribe, session.getSnapshot);
 
   const open = useCallback(() => {
     setLoad({ state: "loading" });
@@ -29,6 +30,18 @@ export function App({ api, layoutStore }: AppProps) {
   }, [api]);
 
   useEffect(open, [open]);
+
+  // Leaving the page with an edit that is not saved yet asks the browser to confirm.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if ([...session.getSnapshot().buffers.values()].some((buffer) => buffer.status !== "saved")) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      void session.flushAll();
+    };
+  }, [session]);
 
   if (load.state === "loading") {
     return (
@@ -50,43 +63,41 @@ export function App({ api, layoutStore }: AppProps) {
     );
   }
 
-  const { session } = load;
-  /** An open file keeps pointing at the same content after it, or its folder, is renamed. */
-  const follow = (from: string, to: string) =>
-    setOpenFile((current) => (current === null ? null : { ...current, path: movedPath(current.path, from, to) }));
-  /** The editor lets go of a file that was deleted, or whose folder was deleted. */
-  const forget = (path: string) => setOpenFile((current) => (current !== null && isWithin(current.path, path) ? null : current));
+  const { session: projectSession } = load;
+  const openFile = (file: FileContent) => {
+    session.open(file);
+    session.setActive(file.path);
+  };
 
   async function acknowledge(): Promise<void> {
     const settings = await api.patchSettings({ disclosureAcknowledged: true });
-    setLoad({ state: "ready", session: { ...session, settings } });
+    setLoad({ state: "ready", session: { ...projectSession, settings } });
   }
 
   return (
     <div className="app">
       <header className="app__bar">
         <span className="app__brand">Caztor</span>
-        <span className="app__project">{session.project.name}</span>
+        <span className="app__project">{projectSession.project.name}</span>
       </header>
       <main className="app__main">
         <Workspace
           layoutStore={layoutStore}
           content={{
-            files: <FileTree api={api} selectedPath={openFile?.path ?? null} onOpen={setOpenFile} onRenamed={follow} onDeleted={forget} />,
-            // The editor replaces this summary; until then it confirms which file is open.
-            ...(openFile === null
-              ? {}
-              : {
-                  editor: (
-                    <EmptyState title={openFile.path}>
-                      Opened, {openFile.content.length.toLocaleString("en-US")} characters. Editing is not available yet.
-                    </EmptyState>
-                  ),
-                }),
+            files: (
+              <FileTree
+                api={api}
+                selectedPath={editing.active}
+                onOpen={openFile}
+                onRenamed={(from, to) => session.rename(from, to)}
+                onDeleted={(path) => session.forget(path)}
+              />
+            ),
+            ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
           }}
         />
       </main>
-      {session.settings.disclosureAcknowledged ? null : <DisclosureNotice onAcknowledge={acknowledge} />}
+      {projectSession.settings.disclosureAcknowledged ? null : <DisclosureNotice onAcknowledge={acknowledge} />}
     </div>
   );
 }

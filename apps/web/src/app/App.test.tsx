@@ -1,5 +1,6 @@
 import type { RelPath } from "@caztor/core";
-import { act, render, screen, within } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createLayoutStore } from "../layout/storage.ts";
@@ -39,7 +40,7 @@ describe("App", () => {
     await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
     const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
     expect(await editor.findByText("main.tex")).toBeInTheDocument();
-    expect(editor.getByText(/Opened, 23 characters/)).toBeInTheDocument();
+    expect(editor.getByRole("textbox", { name: "main.tex" })).toHaveTextContent("\\documentclass{article}");
   });
 
   it("follows the open file when it is renamed", async () => {
@@ -66,7 +67,7 @@ describe("App", () => {
     const tree = within(await screen.findByRole("region", { name: "Files" }));
     await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
     const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
-    expect(await editor.findByText(/Opened, 5 characters/)).toBeInTheDocument();
+    expect(await editor.findByRole("textbox", { name: "main.tex" })).toBeInTheDocument();
 
     await user.click(tree.getByRole("button", { name: "Delete main.tex" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
@@ -118,5 +119,78 @@ describe("App", () => {
     fake.recover();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("thesis")).toBeInTheDocument();
+  });
+
+  describe("editing", () => {
+    const project = () =>
+      createFakeApi({
+        files: [
+          { path: "main.tex" as RelPath, kind: "file", size: 5 },
+          { path: "refs.bib" as RelPath, kind: "file", size: 8 },
+        ],
+        contents: { "main.tex": "hello", "refs.bib": "@book{k}" },
+      });
+
+    const typeInEditor = (text: string) => {
+      const dom = within(screen.getByRole("region", { name: "LaTeX editor" })).getByRole("textbox").closest<HTMLElement>(".cm-editor");
+      const view = dom === null ? null : EditorView.findFromDOM(dom);
+      if (view === null) throw new Error("no editor view");
+      act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: text }, userEvent: "input.type" }));
+    };
+
+    it("keeps the unsaved edits of a file when another one is opened, saves them, and shows them again", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      render(<App api={fake.api} layoutStore={layoutStore()} />);
+      const tree = within(await screen.findByRole("region", { name: "Files" }));
+      await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+      await within(screen.getByRole("region", { name: "LaTeX editor" })).findByRole("textbox", { name: "main.tex" });
+      typeInEditor(" draft");
+
+      await user.click(tree.getByRole("button", { name: /^refs\.bib/ }));
+      const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
+      expect(await editor.findByRole("textbox", { name: "refs.bib" })).toHaveTextContent("@book{k}");
+      await waitFor(() => expect(fake.disk("main.tex")?.content).toBe("hello draft"), { timeout: 3000 });
+
+      await user.click(tree.getByRole("button", { name: /^main\.tex/ }));
+      expect(await editor.findByRole("textbox", { name: "main.tex" })).toHaveTextContent("hello draft");
+    });
+
+    it("asks the browser to confirm leaving the page while an edit is not saved, and not otherwise", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      render(<App api={fake.api} layoutStore={layoutStore()} />);
+      const tree = within(await screen.findByRole("region", { name: "Files" }));
+      await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+      await within(screen.getByRole("region", { name: "LaTeX editor" })).findByRole("textbox", { name: "main.tex" });
+
+      const leave = () => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      expect(leave()).toBe(false);
+      typeInEditor("!");
+      expect(leave()).toBe(true);
+      await waitFor(() => expect(fake.disk("main.tex")?.content).toBe("hello!"), { timeout: 3000 });
+      await waitFor(() => expect(leave()).toBe(false));
+    });
+
+    it("follows a rename with the unsaved text and saves it under the new name", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      render(<App api={fake.api} layoutStore={layoutStore()} />);
+      const tree = within(await screen.findByRole("region", { name: "Files" }));
+      await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+      await within(screen.getByRole("region", { name: "LaTeX editor" })).findByRole("textbox", { name: "main.tex" });
+      await user.click(tree.getByRole("button", { name: "Rename main.tex" }));
+      const input = tree.getByRole("textbox", { name: "New name for main.tex" });
+      act(() => input.focus());
+      await user.keyboard("{Control>}a{/Control}thesis.tex{Enter}");
+      const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
+      expect(await editor.findByRole("textbox", { name: "thesis.tex" })).toHaveTextContent("hello");
+      typeInEditor(" more");
+      await waitFor(() => expect(fake.disk("thesis.tex")?.content).toBe("hello more"), { timeout: 3000 });
+    });
   });
 });

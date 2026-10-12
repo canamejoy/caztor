@@ -47,8 +47,13 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
   const state = { files: [...(init.files ?? [])], settings: { ...DEFAULT_SETTINGS, ...init.settings } };
   const contents = { ...init.contents };
   const revisions: Record<string, number> = {};
-  const hashOf = (path: string) => `sha256:${path}#${revisions[path] ?? 0}`;
-  const touch = (path: string) => void (revisions[path] = (revisions[path] ?? 0) + 1);
+  // A hash belongs to the content, so it survives a rename.
+  const hashes: Record<string, string> = {};
+  const hashOf = (path: string) => (hashes[path] ??= `sha256:${path}#0`);
+  const touch = (path: string) => {
+    revisions[path] = (revisions[path] ?? 0) + 1;
+    hashes[path] = `sha256:${path}#${revisions[path]}`;
+  };
   const calls: string[] = [];
   let next: ApiError | null = null;
   let always: ApiError | null = null;
@@ -111,6 +116,17 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       const entry = find(from);
       if (entry === undefined) throw missing(from);
       if (find(to) !== undefined) throw exists(to);
+      for (const path of Object.keys(contents)) {
+        if (path === from || path.startsWith(`${from}/`)) {
+          const moved = `${to}${path.slice(from.length)}`;
+          contents[moved] = contents[path] ?? "";
+          revisions[moved] = revisions[path] ?? 0;
+          hashes[moved] = hashOf(path);
+          delete contents[path];
+          delete revisions[path];
+          delete hashes[path];
+        }
+      }
       state.files = state.files.map((file) =>
         file.path === from
           ? { ...file, path: to as RelPath }
