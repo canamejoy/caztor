@@ -1,0 +1,188 @@
+import type { FileSystem, FsDirent, FsStats } from "../../src/infra.ts";
+
+type Node =
+  | { kind: "file"; bytes: Uint8Array; mtimeMs: number }
+  | { kind: "dir"; mtimeMs: number }
+  | { kind: "symlink"; target: string; mtimeMs: number };
+
+const MAX_SYMLINK_DEPTH = 40;
+
+function fsError(code: string, path: string): Error {
+  return Object.assign(new Error(`${code}: ${path}`), { code });
+}
+
+function parent(path: string): string {
+  const index = path.lastIndexOf("/");
+  return index <= 0 ? "/" : path.slice(0, index);
+}
+
+function join(base: string, name: string): string {
+  return base === "/" ? `/${name}` : `${base}/${name}`;
+}
+
+function describe(node: Node, size: number): FsStats & FsDirent {
+  return {
+    name: "",
+    size,
+    mtimeMs: node.mtimeMs,
+    isFile: () => node.kind === "file",
+    isDirectory: () => node.kind === "dir",
+    isSymbolicLink: () => node.kind === "symlink",
+  };
+}
+
+/**
+ * In-memory `FileSystem` with POSIX absolute paths, symbolic links and Node-style error codes.
+ * Modification times are a deterministic counter that grows on every mutation.
+ */
+export class MemoryFileSystem implements FileSystem {
+  private nodes = new Map<string, Node>([["/", { kind: "dir", mtimeMs: 0 }]]);
+  private clock = 1000;
+
+  constructor(files: Record<string, string> = {}) {
+    for (const [path, text] of Object.entries(files)) {
+      this.mkdirSync(parent(path));
+      this.nodes.set(path, { kind: "file", bytes: new TextEncoder().encode(text), mtimeMs: this.tick() });
+    }
+  }
+
+  /** Test helper: creates a symbolic link at `path` pointing at the absolute `target`. */
+  symlink(target: string, path: string): void {
+    this.mkdirSync(parent(path));
+    this.nodes.set(path, { kind: "symlink", target, mtimeMs: this.tick() });
+  }
+
+  private tick(): number {
+    return ++this.clock;
+  }
+
+  private mkdirSync(path: string): void {
+    let current = "/";
+    for (const part of path.split("/").filter(Boolean)) {
+      current = join(current, part);
+      if (!this.nodes.has(current)) this.nodes.set(current, { kind: "dir", mtimeMs: this.tick() });
+    }
+  }
+
+  /** Canonical path of `path` with every link resolved; the final link only when `followFinal`. */
+  private canonical(path: string, followFinal: boolean, depth = 0): string {
+    if (depth > MAX_SYMLINK_DEPTH) throw fsError("ELOOP", path);
+    const parts = path.split("/").filter(Boolean);
+    let current = "/";
+    for (const [index, part] of parts.entries()) {
+      const isLast = index === parts.length - 1;
+      const next = join(current, part);
+      const node = this.nodes.get(next);
+      if (node === undefined) {
+        if (!isLast) throw fsError("ENOENT", path);
+        return next;
+      }
+      if (node.kind === "symlink" && (!isLast || followFinal)) {
+        current = this.canonical(node.target, true, depth + 1);
+      } else if (node.kind === "file" && !isLast) {
+        throw fsError("ENOTDIR", path);
+      } else {
+        current = next;
+      }
+    }
+    return current;
+  }
+
+  private require(path: string, followFinal = true): { path: string; node: Node } {
+    const canonical = this.canonical(path, followFinal);
+    const node = this.nodes.get(canonical);
+    if (node === undefined) throw fsError("ENOENT", path);
+    return { path: canonical, node };
+  }
+
+  private requireParentDir(path: string): void {
+    const dir = this.nodes.get(this.canonical(parent(path), true));
+    if (dir === undefined) throw fsError("ENOENT", path);
+    if (dir.kind !== "dir") throw fsError("ENOTDIR", path);
+  }
+
+  private children(dirPath: string): string[] {
+    const prefix = dirPath === "/" ? "/" : `${dirPath}/`;
+    return [...this.nodes.keys()].filter((key) => key !== dirPath && key.startsWith(prefix) && !key.slice(prefix.length).includes("/"));
+  }
+
+  async readFile(path: string): Promise<Uint8Array> {
+    const { node } = this.require(path);
+    if (node.kind === "dir") throw fsError("EISDIR", path);
+    if (node.kind !== "file") throw fsError("ENOENT", path);
+    return node.bytes.slice();
+  }
+
+  async writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean }): Promise<void> {
+    const target = this.canonical(path, true);
+    this.requireParentDir(target);
+    const existing = this.nodes.get(target);
+    if (existing !== undefined && opts?.exclusive) throw fsError("EEXIST", path);
+    if (existing?.kind === "dir") throw fsError("EISDIR", path);
+    this.nodes.set(target, { kind: "file", bytes: data.slice(), mtimeMs: this.tick() });
+  }
+
+  async mkdir(path: string, opts?: { recursive?: boolean }): Promise<void> {
+    const target = this.canonical(path, true);
+    const existing = this.nodes.get(target);
+    if (opts?.recursive) {
+      if (existing !== undefined && existing.kind !== "dir") throw fsError("EEXIST", path);
+      this.mkdirSync(target);
+      return;
+    }
+    if (existing !== undefined) throw fsError("EEXIST", path);
+    this.requireParentDir(target);
+    this.nodes.set(target, { kind: "dir", mtimeMs: this.tick() });
+  }
+
+  async readdir(path: string): Promise<FsDirent[]> {
+    const { path: dir, node } = this.require(path);
+    if (node.kind !== "dir") throw fsError("ENOTDIR", path);
+    return this.children(dir).map((child) => ({ ...describe(this.nodes.get(child)!, 0), name: child.slice(child.lastIndexOf("/") + 1) }));
+  }
+
+  async stat(path: string): Promise<FsStats> {
+    const { node } = this.require(path);
+    return describe(node, node.kind === "file" ? node.bytes.length : 0);
+  }
+
+  async lstat(path: string): Promise<FsStats> {
+    const { node } = this.require(path, false);
+    return describe(node, node.kind === "file" ? node.bytes.length : 0);
+  }
+
+  async realpath(path: string): Promise<string> {
+    return this.require(path).path;
+  }
+
+  async rename(from: string, to: string): Promise<void> {
+    const source = this.require(from, false).path;
+    const target = this.canonical(to, false);
+    this.requireParentDir(target);
+    const existing = this.nodes.get(target);
+    if (existing?.kind === "dir" && this.children(target).length > 0) throw fsError("ENOTEMPTY", to);
+    const moved = [...this.nodes.entries()].filter(([key]) => key === source || key.startsWith(`${source}/`));
+    for (const [key] of moved) this.nodes.delete(key);
+    this.nodes.delete(target);
+    for (const [key, node] of moved) this.nodes.set(target + key.slice(source.length), node);
+  }
+
+  async rm(path: string, opts?: { recursive?: boolean; force?: boolean }): Promise<void> {
+    let resolved: { path: string; node: Node };
+    try {
+      resolved = this.require(path, false);
+    } catch (error) {
+      if (opts?.force && (error as { code?: string }).code === "ENOENT") return;
+      throw error;
+    }
+    if (resolved.node.kind === "dir" && !opts?.recursive) throw fsError("ERR_FS_EISDIR", path);
+    for (const key of [...this.nodes.keys()]) {
+      if (key === resolved.path || key.startsWith(`${resolved.path}/`)) this.nodes.delete(key);
+    }
+  }
+
+  async copyFile(from: string, to: string): Promise<void> {
+    const bytes = await this.readFile(from);
+    await this.writeFile(to, bytes);
+  }
+}
