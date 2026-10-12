@@ -56,7 +56,7 @@ async function toApiError(response: Response): Promise<ApiError> {
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
-  async function request<T>(method: string, url: string, body?: { type: string; data: BodyInit }): Promise<T> {
+  async function send(method: string, url: string, body?: { type: string; data: BodyInit }): Promise<Response> {
     const headers: Record<string, string> = { [TOKEN_HEADER]: options.token };
     // The server requires a content type on every non-GET request, DELETE included.
     if (method !== "GET") headers["Content-Type"] = body?.type ?? "application/json";
@@ -69,7 +69,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       throw new ApiError({ status: 0, code: "network", message: "Cannot reach the Caztor server. Check that it is still running." });
     }
     if (!response.ok) throw await toApiError(response);
-    return (await response.json()) as T;
+    return response;
+  }
+
+  async function request<T>(method: string, url: string, body?: { type: string; data: BodyInit }): Promise<T> {
+    return (await (await send(method, url, body)).json()) as T;
   }
 
   const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -128,6 +132,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     async uploadFile(path, bytes) {
       await request("POST", `/api/files/upload?${query({ path })}`, { type: "application/octet-stream", data: bytes as Uint8Array<ArrayBuffer> });
+    },
+    startCompile: () => request("POST", "/api/compile"),
+    cancelCompile: () => request("POST", "/api/compile/cancel"),
+    getCompileStatus: () => request("GET", "/api/compile/status"),
+    async readPdf(rev) {
+      return new Uint8Array(await (await send("GET", `/api/compile/pdf?${query({ rev })}`)).arrayBuffer());
+    },
+    async readLog() {
+      return (await send("GET", "/api/compile/log")).text();
     },
     subscribeEvents(listener) {
       // One connection serves every subscriber: it opens with the first and closes with the last.

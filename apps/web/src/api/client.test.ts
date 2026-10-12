@@ -143,4 +143,50 @@ describe("api client", () => {
     const failure = await createApiClient({ token: TOKEN, fetch: fetchFn }).writeFile("a.tex", "x", "sha256:old").catch((error: unknown) => error);
     expect(failure).toMatchObject({ status: 409, code: "conflict", currentHash: "sha256:new" });
   });
+
+  it("starts a compile with an empty JSON body and returns the id and whether it was queued", async () => {
+    const { fetchFn, requests } = fakeFetch(json({ compileId: "c1", queued: false }, 202), json({ compileId: "c2", queued: true }, 202));
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    expect(await client.startCompile()).toEqual({ compileId: "c1", queued: false });
+    expect(await client.startCompile()).toEqual({ compileId: "c2", queued: true });
+    expect(requests[0]).toEqual({ url: "/api/compile", method: "POST", headers: { "x-caztor-token": TOKEN, "content-type": "application/json" }, body: undefined });
+  });
+
+  it("surfaces the readable message when the engine is missing", async () => {
+    const { fetchFn } = fakeFetch(json({ error: "engine_unavailable", message: "The LaTeX engine (Tectonic) was not found." }, 503));
+    await expect(createApiClient({ token: TOKEN, fetch: fetchFn }).startCompile()).rejects.toMatchObject({
+      status: 503,
+      code: "engine_unavailable",
+      message: "The LaTeX engine (Tectonic) was not found.",
+    });
+  });
+
+  it("cancels a compile and reads the status", async () => {
+    const status = { running: null, queued: null, last: null, pdfAvailable: true };
+    const { fetchFn, requests } = fakeFetch(json({ cancelled: true }), json(status));
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    expect(await client.cancelCompile()).toEqual({ cancelled: true });
+    expect(await client.getCompileStatus()).toEqual(status);
+    expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual(["POST /api/compile/cancel", "GET /api/compile/status"]);
+  });
+
+  it("reads the preview PDF as bytes with the token header, and the log as text", async () => {
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
+    const { fetchFn, requests } = fakeFetch(
+      new Response(pdf, { status: 200, headers: { "content-type": "application/pdf" } }),
+      new Response("This is XeTeX\nline", { status: 200, headers: { "content-type": "text/plain" } }),
+    );
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    expect([...(await client.readPdf("7"))]).toEqual([...pdf]);
+    expect(await client.readLog()).toBe("This is XeTeX\nline");
+    expect(requests.map((request) => `${request.url} ${request.headers["x-caztor-token"]}`)).toEqual([
+      `/api/compile/pdf?rev=7 ${TOKEN}`,
+      `/api/compile/log ${TOKEN}`,
+    ]);
+  });
+
+  it("reports a missing PDF with the server's message", async () => {
+    const { fetchFn } = fakeFetch(json({ error: "no_pdf", message: "No PDF has been produced yet. Compile the project first." }, 404));
+    await expect(createApiClient({ token: TOKEN, fetch: fetchFn }).readPdf("1")).rejects.toMatchObject({ code: "no_pdf", status: 404 });
+  });
 });
