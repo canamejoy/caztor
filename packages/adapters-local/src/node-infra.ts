@@ -1,7 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn as nodeSpawn } from "node:child_process";
-import type { Stats } from "node:fs";
+import { watch as nodeWatch, type Stats } from "node:fs";
 import * as fsp from "node:fs/promises";
-import type { ChildHandle, Clock, FileSystem, FsDirent, FsStats, ProcessSpawner, SpawnSpec } from "./infra.ts";
+import type { ChildHandle, Clock, DirectoryWatcher, FileSystem, FsDirent, FsStats, ProcessSpawner, SpawnSpec } from "./infra.ts";
 
 export interface NodeSpawnerDeps {
   spawn?: typeof nodeSpawn;
@@ -124,4 +124,16 @@ export const nodeFileSystem: FileSystem = {
   },
   copyFile: (from, to) => fsp.copyFile(from, to),
   chmod: (path, mode) => fsp.chmod(path, mode),
+};
+
+/**
+ * Recursive `fs.watch`. It does not keep the process alive. Recursive watching can be missing or silent on some
+ * file systems (for example Windows folders seen from WSL2), which is why the project watcher also rescans.
+ */
+export const nodeDirectoryWatcher: DirectoryWatcher = {
+  watch(dir, listener, onError) {
+    const handle = nodeWatch(dir, { recursive: true, persistent: false }, (_event, name) => listener(name === null ? null : String(name)));
+    handle.on("error", onError);
+    return () => handle.close();
+  },
 };

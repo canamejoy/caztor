@@ -1,5 +1,5 @@
 export * from "./infra.ts";
-export { createNodeSpawner, nodeFileSystem, systemClock } from "./node-infra.ts";
+export { createNodeSpawner, nodeDirectoryWatcher, nodeFileSystem, systemClock } from "./node-infra.ts";
 export type { NodeSpawnerDeps } from "./node-infra.ts";
 export { createProjectStore, MAX_FILE_BYTES, MAX_TEXT_BYTES } from "./project-store.ts";
 export type { ProjectStore, ProjectStoreOptions } from "./project-store.ts";

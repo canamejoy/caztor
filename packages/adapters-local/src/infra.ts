@@ -76,3 +76,16 @@ export interface FileSystem {
   /** Sets the permission bits; follows a final symbolic link. */
   chmod(path: string, mode: number): Promise<void>;
 }
+
+/**
+ * Reports changes below a folder, including nested ones. Reports are hints: a platform may merge, repeat or
+ * drop them, so callers confirm what changed by looking at the files.
+ */
+export interface DirectoryWatcher {
+  /**
+   * `listener` receives a path relative to `dir`, or null when the platform did not name the file. Throws when the
+   * folder cannot be watched (missing, or recursive watching is unsupported). Runtime failures go to `onError`.
+   * Returns a function that stops watching; calling it again does nothing.
+   */
+  watch(dir: string, listener: (relativePath: string | null) => void, onError: (error: Error) => void): () => void;
+}

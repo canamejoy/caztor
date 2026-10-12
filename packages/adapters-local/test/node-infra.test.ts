@@ -1,12 +1,12 @@
 import type { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SpawnSpec } from "../src/infra.ts";
-import { createNodeSpawner, nodeFileSystem, systemClock } from "../src/node-infra.ts";
+import { createNodeSpawner, nodeDirectoryWatcher, nodeFileSystem, systemClock } from "../src/node-infra.ts";
 
 type SpawnImpl = typeof nodeSpawn;
 
@@ -271,6 +271,23 @@ describe("nodeFileSystem", () => {
   });
 });
 
+const watchDirs: string[] = [];
+afterEach(() => {
+  for (const dir of watchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("nodeDirectoryWatcher", () => {
+  it("can be closed more than once", () => {
+    const root = mkdtempSync(join(tmpdir(), "caztor-watch-"));
+    watchDirs.push(root);
+    const close = nodeDirectoryWatcher.watch(root, () => {}, () => {});
+    expect(() => {
+      close();
+      close();
+    }).not.toThrow();
+  });
+});
+
 describe.skipIf(process.env["CAZTOR_REAL_BIN"] !== "1")("real process harness (opt-in)", () => {
   const spawner = createNodeSpawner();
   const env = { PATH: process.env["PATH"] ?? "" };
@@ -303,5 +320,22 @@ describe.skipIf(process.env["CAZTOR_REAL_BIN"] !== "1")("real process harness (o
     });
     child.killGroup("SIGTERM");
     expect(await child.exit).toEqual({ code: null, signal: "SIGTERM" });
+  });
+
+  it("reports nested file changes from a recursive watch and stops after close", async () => {
+    const root = mkdtempSync(join(tmpdir(), "caztor-watch-"));
+    watchDirs.push(root);
+    mkdirSync(join(root, "chapters"));
+    const seen: Array<string | null> = [];
+    const close = nodeDirectoryWatcher.watch(root, (path) => seen.push(path), () => {});
+    writeFileSync(join(root, "chapters", "intro.tex"), "x");
+    const until = Date.now() + 3000;
+    while (!seen.some((path) => path !== null && path.endsWith("intro.tex")) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    expect(seen.some((path) => path !== null && path.endsWith("intro.tex"))).toBe(true);
+    close();
+    const count = seen.length;
+    writeFileSync(join(root, "chapters", "later.tex"), "y");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen.length).toBe(count);
   });
 });
