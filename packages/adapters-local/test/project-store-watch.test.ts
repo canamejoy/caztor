@@ -24,7 +24,9 @@ async function until(check: () => boolean): Promise<void> {
 
 /** The debounce of watcher events, and the safety rescan period, as the store defaults them. */
 const DEBOUNCE_MS = 100;
-const RESCAN_MS = 5000;
+const RESCAN_MS = 30_000;
+/** The faster rescan used while the event watcher is not working. */
+const FALLBACK_RESCAN_MS = 5000;
 
 describe.each(implementations)("project store watching: %s", (_name, create) => {
   async function setup(extra: Partial<ProjectStoreOptions> = {}, files: Record<string, string> = {}) {
@@ -279,6 +281,28 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
       expect(changes[1]?.hash).toBe(await hash("and again"));
     });
 
+    it("rescans only every 30 seconds while the event watcher works, and every 5 seconds once it does not", async () => {
+      const { watcher, changes, start, clock, fs, project } = await setup({}, { "a.tex": "one" });
+      await start();
+      await fs.writeFile(`${project}/a.tex`, encode("silent change"));
+      clock.advance(FALLBACK_RESCAN_MS);
+      await pause();
+      expect(changes).toEqual([]);
+      watcher.fail(new Error("inotify limit reached"));
+      clock.advance(FALLBACK_RESCAN_MS);
+      await until(() => changes.length > 0);
+      expect(changes[0]?.path).toBe("a.tex");
+      // The failed watcher was opened again by that rescan, so the long period applies once more.
+      expect(watcher.active).toBe(1);
+      await fs.writeFile(`${project}/a.tex`, encode("second silent change"));
+      clock.advance(FALLBACK_RESCAN_MS);
+      await pause();
+      expect(changes).toHaveLength(1);
+      clock.advance(RESCAN_MS - FALLBACK_RESCAN_MS);
+      await until(() => changes.length > 1);
+      expect(changes[1]?.hash).toBe(await hash("second silent change"));
+    });
+
     it("stops rescanning when watching stops", async () => {
       const { start, clock } = await setup({}, { "a.tex": "one" });
       const stop = await start();
@@ -296,6 +320,30 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
     });
   });
 
+  describe("when the watched folder is deleted and created again", () => {
+    it("arms the event watcher on the new folder and reports its files", async () => {
+      const { watcher, changes, start, clock, touch, fs, project } = await setup({}, { "a.tex": "one" });
+      await start();
+      expect(watcher.starts).toBe(1);
+      await fs.rm(project, { recursive: true });
+      clock.advance(RESCAN_MS);
+      await pause(30);
+      await fs.mkdir(project, { recursive: true });
+      await fs.writeFile(`${project}/b.tex`, encode("new project"));
+      clock.advance(FALLBACK_RESCAN_MS);
+      await until(() => changes.some((change) => change.path === "b.tex"));
+      expect(changes).toContainEqual({ path: "a.tex", hash: null });
+      expect(changes).toContainEqual({ path: "b.tex", hash: await hash("new project") });
+      expect(watcher.starts).toBe(2);
+      expect(watcher.active).toBe(1);
+
+      await fs.writeFile(`${project}/b.tex`, encode("edited"));
+      await touch("b.tex");
+      await until(() => changes.some((change) => change.path === "b.tex" && change.hash !== null && changes.length > 2));
+      expect(changes.at(-1)).toEqual({ path: "b.tex", hash: await hash("edited") });
+    });
+  });
+
   describe("when the watcher is unreliable", () => {
     it("keeps working through rescans when the recursive watch cannot start", async () => {
       const { watcher, changes, start, clock, fs, project } = await setup({}, { "a.tex": "one" });
@@ -303,7 +351,7 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
       await start();
       expect(watcher.active).toBe(0);
       await fs.writeFile(`${project}/a.tex`, encode("two"));
-      clock.advance(RESCAN_MS);
+      clock.advance(FALLBACK_RESCAN_MS);
       await until(() => changes.length > 0);
       expect(changes[0]?.path).toBe("a.tex");
     });
@@ -313,7 +361,7 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
       await start();
       watcher.fail(new Error("inotify limit reached"));
       await fs.writeFile(`${project}/a.tex`, encode("two"));
-      clock.advance(RESCAN_MS);
+      clock.advance(FALLBACK_RESCAN_MS);
       await until(() => changes.length > 0);
       expect(changes[0]?.path).toBe("a.tex");
     });

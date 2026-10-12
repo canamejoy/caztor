@@ -4,8 +4,14 @@ import type { Clock, DirectoryWatcher } from "./infra.ts";
 /** Pause that merges a burst of file system events into one look at the files. */
 export const WATCH_DEBOUNCE_MS = 100;
 
-/** Period of the rescan that backs up the watcher, which can miss changes (or see nothing at all) on some file systems. */
-export const RESCAN_INTERVAL_MS = 5000;
+/**
+ * Period of the rescan that backs up a working event watcher. It is a backstop for events the platform dropped, so it
+ * is long: on a large project one rescan costs well over a second.
+ */
+export const RESCAN_INTERVAL_MS = 30_000;
+
+/** Period of the rescan while the event watcher is missing or has failed: then the rescan is the only source of changes. */
+export const FALLBACK_RESCAN_INTERVAL_MS = 5000;
 
 /** What the watcher needs to know about the project; the project store provides it with all its containment rules. */
 export interface WatchHost {
@@ -28,7 +34,10 @@ export interface ProjectWatchOptions {
   watcher: DirectoryWatcher;
   clock: Clock;
   debounceMs?: number;
+  /** Period of the backstop rescan while the event watcher works. */
   rescanMs?: number;
+  /** Period of the rescan while the event watcher is not working. */
+  fallbackRescanMs?: number;
 }
 
 export interface ProjectWatch {
@@ -53,6 +62,8 @@ interface Run {
   cancelFlush: (() => void) | null;
   cancelRescan: (() => void) | null;
   closeWatcher: (() => void) | null;
+  /** The event watcher is open and has not reported a failure. */
+  healthy: boolean;
   queue: Promise<void>;
 }
 
@@ -60,6 +71,7 @@ export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
   const { host, watcher, clock } = options;
   const debounceMs = options.debounceMs ?? WATCH_DEBOUNCE_MS;
   const rescanMs = options.rescanMs ?? RESCAN_INTERVAL_MS;
+  const fallbackRescanMs = options.fallbackRescanMs ?? FALLBACK_RESCAN_INTERVAL_MS;
   const listeners = new Set<(change: FileChange) => void>();
   let run: Run | null = null;
 
@@ -164,12 +176,52 @@ export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
     current.cancelFlush ??= clock.setTimeout(() => flush(current), debounceMs);
   }
 
+  /** Opens the event watcher on the project folder as it is now. A folder that is missing or cannot be watched leaves it closed. */
+  async function openWatcher(current: Run): Promise<void> {
+    current.closeWatcher?.();
+    current.closeWatcher = null;
+    current.healthy = false;
+    try {
+      const root = await host.root();
+      if (!current.active) return;
+      current.closeWatcher = watcher.watch(
+        root,
+        (path) => onEvent(current, path),
+        // A watcher that fails while running leaves the rescan as the only source of changes until it is opened again.
+        () => {
+          current.healthy = false;
+          // The backstop may be waiting for its long period; from now on it is the only source of changes.
+          if (current.cancelRescan === null) return;
+          current.cancelRescan();
+          current.cancelRescan = null;
+          armRescan(current);
+        },
+      );
+      current.healthy = true;
+    } catch {
+      // The folder is gone or recursive watching is not available here; the rescan covers it and tries again.
+    }
+  }
+
+  /** One backstop pass: reopens a watcher that is not working, then compares every file. A vanished folder only closes the watcher. */
+  async function backstop(current: Run): Promise<void> {
+    if (!current.healthy) await openWatcher(current);
+    try {
+      await scan(current, true);
+    } catch (error) {
+      current.closeWatcher?.();
+      current.closeWatcher = null;
+      current.healthy = false;
+      throw error;
+    }
+  }
+
   function armRescan(current: Run): void {
     if (!current.active) return;
     current.cancelRescan = clock.setTimeout(() => {
       current.cancelRescan = null;
-      void enqueue(current, () => scan(current, true)).then(() => armRescan(current));
-    }, rescanMs);
+      void enqueue(current, () => backstop(current)).then(() => armRescan(current));
+    }, current.healthy ? rescanMs : fallbackRescanMs);
   }
 
   function start(): Run {
@@ -182,21 +234,12 @@ export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
       cancelFlush: null,
       cancelRescan: null,
       closeWatcher: null,
+      healthy: false,
       queue: Promise.resolve(),
     };
     void enqueue(current, async () => {
-      const root = await host.root();
+      await openWatcher(current);
       if (!current.active) return;
-      try {
-        current.closeWatcher = watcher.watch(
-          root,
-          (path) => onEvent(current, path),
-          // A watcher that fails while running leaves the periodic rescan as the only source of changes.
-          () => {},
-        );
-      } catch {
-        // Recursive watching is not available here; the periodic rescan covers it.
-      }
       await scan(current, false);
       armRescan(current);
     });
