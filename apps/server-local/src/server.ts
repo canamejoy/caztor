@@ -1,13 +1,17 @@
 import { basename } from "node:path";
 import {
+  createNodeSpawner,
   createProjectStore,
   createStateStore,
+  createTectonicCompiler,
   nodeDirectoryWatcher,
   systemClock,
   type DirectoryWatcher,
   type FileSystem,
+  type ProcessSpawner,
 } from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
+import { createCompileCoordinator } from "@caztor/core";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
 
@@ -22,6 +26,8 @@ export interface ServerOptions {
   startPort?: number;
   /** Reports file system changes in the project folder. Tests replace it; the default is recursive `fs.watch`. */
   watcher?: DirectoryWatcher;
+  /** Starts the LaTeX engine. Tests replace it; the default spawns real processes without a shell. */
+  spawner?: ProcessSpawner;
 }
 
 export interface RunningServer {
@@ -60,6 +66,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const authority = [`${LOOPBACK}:${listener.port}`, `localhost:${listener.port}`];
   const events = createEventHub();
   const store = createProjectStore({ fs: options.fs, root, watcher: options.watcher ?? nodeDirectoryWatcher, clock: systemClock });
+  // The engine receives only the allowlisted part of this environment; nothing else leaves the server process.
+  const compiler = createTectonicCompiler({
+    spawner: options.spawner ?? createNodeSpawner(),
+    clock: systemClock,
+    fs: options.fs,
+    root,
+    store,
+    parentEnv: options.env,
+  });
+  const coordinator = createCompileCoordinator({ compiler });
   const built = createApp(
     {
       projectName: basename(root),
@@ -67,6 +83,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       state: createStateStore({ fs: options.fs, root }),
       events,
       clock: systemClock,
+      engine: () => compiler.available(),
+      compile: { coordinator, compiler },
     },
     { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`) },
   );
@@ -82,6 +100,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     root,
     close: async () => {
       stopWatching();
+      // A running compile is stopped (its process group killed) before the server goes away.
+      await coordinator.shutdown();
       await listener.close();
     },
   };
