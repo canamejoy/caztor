@@ -50,3 +50,9 @@
 .compare__body .cm-deletedText {
   background: var(--editor-removed);
 }
+
+/* The default markers around "N unchanged lines" use a symbol that most fonts lack; the text alone is clear. */
+.compare__body .cm-collapsedLines::before,
+.compare__body .cm-collapsedLines::after {
+  content: "";
+}
