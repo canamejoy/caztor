@@ -23,9 +23,6 @@ export const PANES: readonly PaneSpec[] = [
 
 export const DEFAULT_LAYOUT: PaneLayout = { files: 15, editor: 35, preview: 30, chat: 20 };
 
-/** Width used to judge a saved layout when the container has not been measured yet. */
-export const REFERENCE_WIDTH = 1440;
-
 /** Allowed distance of the total from 100, for rounding in saved values. */
 const TOTAL_TOLERANCE = 1;
 
@@ -34,20 +31,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * A saved layout is usable only when it has exactly the four panes, every size is a finite number, the sizes fill
- * the container and no pane is narrower than its minimum for the given container width in pixels.
+ * A saved layout is usable only when it has exactly the four panes, every size is a finite positive number and the
+ * sizes fill the container. Pixel minimums are not checked here: they depend on the window, and the pane library
+ * clamps a layout to them when it is applied.
  */
-export function parseLayout(value: unknown, containerWidth: number): PaneLayout | null {
+export function parseLayout(value: unknown): PaneLayout | null {
   if (!isRecord(value)) return null;
   const keys = Object.keys(value);
   if (keys.length !== PANES.length || !PANES.every((pane) => keys.includes(pane.id))) return null;
-  const width = containerWidth > 0 ? containerWidth : REFERENCE_WIDTH;
   const layout = {} as PaneLayout;
   let total = 0;
   for (const pane of PANES) {
     const size = value[pane.id];
     if (typeof size !== "number" || !Number.isFinite(size) || size <= 0) return null;
-    if (size < (pane.minWidth / width) * 100 - 0.01) return null;
     layout[pane.id] = size;
     total += size;
   }

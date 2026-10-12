@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LAYOUT, PANES, parseLayout, REFERENCE_WIDTH } from "./panes.ts";
+import { DEFAULT_LAYOUT, PANES, parseLayout } from "./panes.ts";
 
 describe("pane definitions", () => {
   it("orders the panes file tree, editor, preview, chat", () => {
@@ -17,11 +17,11 @@ describe("parseLayout", () => {
   const valid = { files: 18, editor: 30, preview: 30, chat: 22 };
 
   it("accepts four numbers that fill the container and meet every minimum", () => {
-    expect(parseLayout(valid, 1440)).toEqual(valid);
+    expect(parseLayout(valid)).toEqual(valid);
   });
 
   it("tolerates a small rounding error in the total", () => {
-    expect(parseLayout({ files: 18.2, editor: 29.9, preview: 30, chat: 22 }, 1440)).toEqual({ files: 18.2, editor: 29.9, preview: 30, chat: 22 });
+    expect(parseLayout({ files: 18.2, editor: 29.9, preview: 30, chat: 22 })).toEqual({ files: 18.2, editor: 29.9, preview: 30, chat: 22 });
   });
 
   it.each([
@@ -37,18 +37,16 @@ describe("parseLayout", () => {
     ["a total below 100", { files: 10, editor: 10, preview: 10, chat: 10 }],
     ["a total above 100", { files: 40, editor: 40, preview: 40, chat: 40 }],
   ])("rejects %s", (_label, value) => {
-    expect(parseLayout(value, 1440)).toBeNull();
+    expect(parseLayout(value)).toBeNull();
   });
 
-  it("rejects a pane below its minimum width for the container, and accepts the same layout in a wider one", () => {
+  it("accepts a small pane at any window width, because the pane library clamps to the pixel minimums", () => {
     const narrowFiles = { files: 5, editor: 40, preview: 33, chat: 22 };
-    expect(parseLayout(narrowFiles, 1440)).toBeNull();
-    expect(parseLayout(narrowFiles, 3200)).toEqual(narrowFiles);
+    expect(parseLayout(narrowFiles)).toEqual(narrowFiles);
+    expect(parseLayout({ files: 0.5, editor: 40, preview: 37.5, chat: 22 })).toEqual({ files: 0.5, editor: 40, preview: 37.5, chat: 22 });
   });
 
-  it("falls back to a reference width when the container width is unknown", () => {
-    expect(REFERENCE_WIDTH).toBeGreaterThan(0);
-    expect(parseLayout({ files: 5, editor: 40, preview: 33, chat: 22 }, 0)).toBeNull();
-    expect(parseLayout(valid, 0)).toEqual(valid);
+  it("still rejects a zero-sized pane", () => {
+    expect(parseLayout({ files: 0, editor: 40, preview: 38, chat: 22 })).toBeNull();
   });
 });

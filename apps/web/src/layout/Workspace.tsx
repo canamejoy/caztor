@@ -25,7 +25,7 @@ function emptyStateFor(id: PaneId): ReactNode {
 
 /** Four resizable vertical panes: file tree, editor, preview and chat. Sizes persist through `layoutStore`. */
 export function Workspace({ layoutStore, content = {} }: WorkspaceProps) {
-  const saved = layoutStore.load(window.innerWidth);
+  const saved = layoutStore.load();
 
   return (
     <Group

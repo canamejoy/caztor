@@ -15,7 +15,7 @@ const saved = { files: 18, editor: 30, preview: 30, chat: 22 };
 
 describe("layout store", () => {
   it("returns the defaults when nothing was saved", () => {
-    expect(createLayoutStore(memoryStorage()).load(1440)).toEqual(DEFAULT_LAYOUT);
+    expect(createLayoutStore(memoryStorage()).load()).toEqual(DEFAULT_LAYOUT);
   });
 
   it("restores what was saved", () => {
@@ -23,16 +23,16 @@ describe("layout store", () => {
     const store = createLayoutStore(storage);
     store.save(saved);
     expect(JSON.parse(storage.data[LAYOUT_KEY] ?? "null")).toEqual(saved);
-    expect(createLayoutStore(storage).load(1440)).toEqual(saved);
+    expect(createLayoutStore(storage).load()).toEqual(saved);
   });
 
   it.each([
     ["unparseable text", "{not json"],
     ["an empty string", ""],
     ["a wrong shape", JSON.stringify([1, 2, 3, 4])],
-    ["a layout below a minimum", JSON.stringify({ files: 2, editor: 40, preview: 36, chat: 22 })],
+    ["a zero-sized pane", JSON.stringify({ files: 0, editor: 40, preview: 38, chat: 22 })],
   ])("falls back to the defaults for %s without throwing", (_label, text) => {
-    expect(createLayoutStore(memoryStorage({ [LAYOUT_KEY]: text })).load(1440)).toEqual(DEFAULT_LAYOUT);
+    expect(createLayoutStore(memoryStorage({ [LAYOUT_KEY]: text })).load()).toEqual(DEFAULT_LAYOUT);
   });
 
   it("falls back to the defaults when the browser refuses storage access", () => {
@@ -45,14 +45,21 @@ describe("layout store", () => {
       },
     };
     const store = createLayoutStore(blocked);
-    expect(store.load(1440)).toEqual(DEFAULT_LAYOUT);
+    expect(store.load()).toEqual(DEFAULT_LAYOUT);
     expect(() => store.save(saved)).not.toThrow();
   });
 
   it("works without any storage", () => {
     const store = createLayoutStore(null);
-    expect(store.load(1440)).toEqual(DEFAULT_LAYOUT);
+    expect(store.load()).toEqual(DEFAULT_LAYOUT);
     expect(() => store.save(saved)).not.toThrow();
+  });
+
+  it("keeps a layout with a narrow pane, so a layout saved on a wide window survives a narrower one", () => {
+    const storage = memoryStorage();
+    const narrow = { files: 4, editor: 40, preview: 34, chat: 22 };
+    createLayoutStore(storage).save(narrow);
+    expect(createLayoutStore(storage).load()).toEqual(narrow);
   });
 
   it("does not save a layout that would be discarded on the next load", () => {

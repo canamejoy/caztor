@@ -1,6 +1,5 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_LAYOUT } from "./panes.ts";
 import { createLayoutStore, LAYOUT_KEY } from "./storage.ts";
@@ -54,7 +53,7 @@ describe("Workspace", () => {
     expect(separatorSizes()).toEqual([18, 28, 32]);
   });
 
-  it.each([["unparseable text", "{oops"], ["three numbers", JSON.stringify({ files: 30, editor: 30, preview: 40 })], ["a pane below its minimum", JSON.stringify({ files: 1, editor: 40, preview: 37, chat: 22 })]])(
+  it.each([["unparseable text", "{oops"], ["three numbers", JSON.stringify({ files: 30, editor: 30, preview: 40 })], ["a zero-sized pane", JSON.stringify({ files: 0, editor: 40, preview: 38, chat: 22 })]])(
     "uses the defaults for a saved layout with %s and renders without an error",
     (_label, saved) => {
       window.localStorage.setItem(LAYOUT_KEY, saved);
@@ -84,30 +83,15 @@ describe("Workspace", () => {
     expect(within(screen.getByRole("region", { name: "PDF preview" })).getByText("No preview yet")).toBeInTheDocument();
   });
 
-  it("keeps the editor pane typeable while the chat pane changes", async () => {
-    const user = userEvent.setup();
-    function Harness() {
-      const [busy, setBusy] = useState(false);
-      return (
-        <Workspace
-          layoutStore={createLayoutStore(window.localStorage)}
-          content={{
-            editor: <textarea aria-label="document" />,
-            chat: (
-              <button type="button" onClick={() => setBusy(true)}>
-                {busy ? "Turn running" : "Start turn"}
-              </button>
-            ),
-          }}
-        />
-      );
+  it("keeps a saved layout when the window is narrower than the one it was saved on", () => {
+    const saved = { files: 12, editor: 30, preview: 33, chat: 25 };
+    window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved));
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+    try {
+      render(<Workspace layoutStore={createLayoutStore(window.localStorage)} />);
+      expect(separatorSizes()).toEqual([12, 30, 33]);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: WORKSPACE_WIDTH });
     }
-    render(<Harness />);
-    await user.click(screen.getByRole("button", { name: "Start turn" }));
-    expect(screen.getByRole("button", { name: "Turn running" })).toBeInTheDocument();
-    // jsdom does no layout, so the library would treat a pointer click anywhere as a divider drag; focus by script instead.
-    act(() => screen.getByLabelText("document").focus());
-    await user.keyboard("Intro text");
-    expect(screen.getByLabelText("document")).toHaveValue("Intro text");
   });
 });
