@@ -1,6 +1,6 @@
 import type { FileEntry, RelPath } from "@caztor/core";
 import { describe, expect, it } from "vitest";
-import { buildTree, classifyFile, MAX_TEXT_BYTES, type TreeNode } from "./tree.ts";
+import { buildTree, classifyFile, MAX_TEXT_BYTES, movedPath, type TreeNode } from "./tree.ts";
 
 const file = (path: string, size = 10): FileEntry => ({ path: path as RelPath, kind: "file", size });
 const dir = (path: string): FileEntry => ({ path: path as RelPath, kind: "dir", size: 0 });
@@ -51,5 +51,17 @@ describe("classifyFile", () => {
     ["huge.png", MAX_TEXT_BYTES + 1, "binary"],
   ])("classifies %s (%d bytes) as %s", (path, size, expected) => {
     expect(classifyFile(file(path, size))).toBe(expected);
+  });
+});
+
+describe("movedPath", () => {
+  it.each([
+    ["main.tex", "main.tex", "thesis.tex", "thesis.tex"],
+    ["chapters/intro.tex", "chapters", "parts", "parts/intro.tex"],
+    ["chapters/a/b.tex", "chapters/a", "chapters/z", "chapters/z/b.tex"],
+    ["chapters2/intro.tex", "chapters", "parts", "chapters2/intro.tex"],
+    ["other.tex", "main.tex", "thesis.tex", "other.tex"],
+  ])("moves %s when %s becomes %s", (path, from, to, expected) => {
+    expect(movedPath(path, from, to)).toBe(expected);
   });
 });

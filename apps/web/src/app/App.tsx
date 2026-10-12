@@ -3,6 +3,7 @@ import type { ApiClient, FileContent, Session } from "../api/types.ts";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { DisclosureNotice } from "../disclosure/DisclosureNotice.tsx";
 import { FileTree } from "../files/FileTree.tsx";
+import { movedPath } from "../files/tree.ts";
 import { Workspace } from "../layout/Workspace.tsx";
 import type { LayoutStore } from "../layout/storage.ts";
 import "./App.css";
@@ -50,6 +51,9 @@ export function App({ api, layoutStore }: AppProps) {
   }
 
   const { session } = load;
+  /** An open file keeps pointing at the same content after it, or its folder, is renamed. */
+  const follow = (from: string, to: string) =>
+    setOpenFile((current) => (current === null ? null : { ...current, path: movedPath(current.path, from, to) }));
   async function acknowledge(): Promise<void> {
     const settings = await api.patchSettings({ disclosureAcknowledged: true });
     setLoad({ state: "ready", session: { ...session, settings } });
@@ -65,7 +69,7 @@ export function App({ api, layoutStore }: AppProps) {
         <Workspace
           layoutStore={layoutStore}
           content={{
-            files: <FileTree api={api} selectedPath={openFile?.path ?? null} onOpen={setOpenFile} />,
+            files: <FileTree api={api} selectedPath={openFile?.path ?? null} onOpen={setOpenFile} onRenamed={follow} />,
             // The editor replaces this summary; until then it confirms which file is open.
             ...(openFile === null
               ? {}

@@ -1,7 +1,7 @@
 import type { FileEntry, RelPath } from "@caztor/core";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakeApi, type FakeApiInit } from "../testing/fake-api.ts";
 import { FileTree } from "./FileTree.tsx";
 
@@ -11,9 +11,10 @@ const PROJECT: FileEntry[] = [file("main.tex", 120), dir("chapters"), file("chap
 
 function setup(init: FakeApiInit = {}) {
   const fake = createFakeApi({ files: PROJECT, ...init });
-  render(<FileTree api={fake.api} selectedPath={null} onOpen={() => {}} />);
+  const onRenamed = vi.fn();
+  render(<FileTree api={fake.api} selectedPath={null} onOpen={() => {}} onRenamed={onRenamed} />);
   const user = userEvent.setup();
-  return { fake, user };
+  return { fake, user, onRenamed };
 }
 
 const names = () => screen.getAllByRole("listitem").map((item) => within(item).getAllByRole("button")[0]?.textContent ?? "");
@@ -85,5 +86,88 @@ describe("creating files and folders", () => {
 
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(fake.calls.some((call) => call.startsWith("createEntry"))).toBe(false);
+  });
+});
+
+describe("renaming", () => {
+  it("renames a file in place and tells the app", async () => {
+    const { fake, user, onRenamed } = setup();
+    await screen.findByRole("button", { name: /^main\.tex/ });
+    await user.click(screen.getByRole("button", { name: "Rename main.tex" }));
+    const input = screen.getByRole("textbox", { name: "New name for main.tex" });
+    expect(input).toHaveValue("main.tex");
+    await user.clear(input);
+    await user.type(input, "thesis.tex{Enter}");
+
+    expect(fake.calls).toContain("renameEntry main.tex thesis.tex");
+    expect(await screen.findByRole("button", { name: /^thesis\.tex/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^main\.tex/ })).toBeNull();
+    expect(onRenamed).toHaveBeenCalledWith("main.tex", "thesis.tex");
+  });
+
+  it("keeps a renamed file in its folder", async () => {
+    const { fake, user } = setup();
+    await screen.findByRole("button", { name: /^intro\.tex/ });
+    await user.click(screen.getByRole("button", { name: "Rename chapters/intro.tex" }));
+    const input = screen.getByRole("textbox", { name: "New name for chapters/intro.tex" });
+    await user.clear(input);
+    await user.type(input, "ch1.tex{Enter}");
+
+    expect(fake.calls).toContain("renameEntry chapters/intro.tex chapters/ch1.tex");
+    expect(await screen.findByRole("button", { name: /^ch1\.tex/ })).toBeInTheDocument();
+  });
+
+  it("renames a folder together with its content", async () => {
+    const { fake, user, onRenamed } = setup();
+    await screen.findByRole("button", { name: /^chapters/ });
+    await user.click(screen.getByRole("button", { name: "Rename chapters" }));
+    const input = screen.getByRole("textbox", { name: "New name for chapters" });
+    await user.clear(input);
+    await user.type(input, "parts{Enter}");
+
+    expect(await screen.findByRole("button", { name: /^parts/ })).toBeInTheDocument();
+    expect(fake.state.files.map((entry) => entry.path)).toContain("parts/intro.tex");
+    expect(onRenamed).toHaveBeenCalledWith("chapters", "parts");
+  });
+
+  it("rejects a collision with the readable message and leaves both files", async () => {
+    const { fake, user, onRenamed } = setup({ files: [file("a.tex"), file("b.tex")] });
+    await screen.findByRole("button", { name: /^a\.tex/ });
+    await user.click(screen.getByRole("button", { name: "Rename a.tex" }));
+    const input = screen.getByRole("textbox", { name: "New name for a.tex" });
+    await user.clear(input);
+    await user.type(input, "b.tex{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent('"b.tex" already exists. Choose another name.');
+    expect(fake.state.files.map((entry) => entry.path)).toEqual(["a.tex", "b.tex"]);
+    expect(onRenamed).not.toHaveBeenCalled();
+  });
+
+  it("closes without a request when the name did not change, and on Escape", async () => {
+    const { fake, user } = setup();
+    await screen.findByRole("button", { name: /^main\.tex/ });
+    await user.click(screen.getByRole("button", { name: "Rename main.tex" }));
+    await user.type(screen.getByRole("textbox", { name: "New name for main.tex" }), "{Enter}");
+    expect(screen.queryByRole("textbox")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Rename main.tex" }));
+    await user.type(screen.getByRole("textbox", { name: "New name for main.tex" }), "x{Escape}");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(fake.calls.some((call) => call.startsWith("renameEntry"))).toBe(false);
+  });
+
+  it("creates refs.bib and renames it to bib.bib, leaving only bib.bib", async () => {
+    const { user } = setup();
+    await screen.findByRole("button", { name: /^main\.tex/ });
+    await user.click(screen.getByRole("button", { name: "New file" }));
+    await user.type(screen.getByRole("textbox", { name: "New file name" }), "refs.bib{Enter}");
+    await screen.findByRole("button", { name: /^refs\.bib/ });
+    await user.click(screen.getByRole("button", { name: "Rename refs.bib" }));
+    const input = screen.getByRole("textbox", { name: "New name for refs.bib" });
+    await user.clear(input);
+    await user.type(input, "bib.bib{Enter}");
+
+    expect(await screen.findByRole("button", { name: /^bib\.bib/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^refs\.bib/ })).toBeNull();
   });
 });

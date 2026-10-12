@@ -13,6 +13,8 @@ interface FileTreeProps {
   selectedPath: string | null;
   /** Called with a file that was read successfully. */
   onOpen: (file: FileContent) => void;
+  /** Called after a file or folder was renamed, so the app can follow an open file. */
+  onRenamed?: (from: string, to: string) => void;
 }
 
 type Notice = { tone: "info" | "error"; text: string };
@@ -21,13 +23,14 @@ type Notice = { tone: "info" | "error"; text: string };
 const UNOPENABLE_CODES = new Set(["not_text", "too_large"]);
 
 /** The project's files as a tree: select a text file to open it. */
-export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
+export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps) {
   const { list, reload } = useFileList(api);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [learnedBinary, setLearnedBinary] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<Notice | null>(null);
   const [contextDir, setContextDir] = useState("");
   const [creating, setCreating] = useState<"file" | "dir" | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   if (list.status === "loading") {
     return (
@@ -85,6 +88,21 @@ export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
     return failure;
   }
 
+  async function rename(node: TreeNode, name: string): Promise<string | null> {
+    const to = join(parentOf(node.path), name);
+    if (to === node.path) {
+      setRenaming(null);
+      return null;
+    }
+    const failure = await attempt(() => api.renameEntry(node.path, to));
+    if (failure === null) {
+      setRenaming(null);
+      reload();
+      onRenamed?.(node.path, to);
+    }
+    return failure;
+  }
+
   async function open(node: TreeNode): Promise<void> {
     setNotice(null);
     setContextDir(parentOf(node.path));
@@ -107,16 +125,45 @@ export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
     }
   }
 
+  function rowActions(node: TreeNode): ReactNode {
+    return (
+      <span className="file-tree__actions">
+        <button type="button" className="icon-button" aria-label={`Rename ${node.path}`} title="Rename" onClick={() => setRenaming(node.path)}>
+          <Icon name="pencil" />
+        </button>
+      </span>
+    );
+  }
+
+  function renameForm(node: TreeNode): ReactNode {
+    return (
+      <NameForm
+        label={`New name for ${node.path}`}
+        initial={node.name}
+        submitLabel="Rename"
+        onSubmit={(name) => rename(node, name)}
+        onCancel={() => setRenaming(null)}
+      />
+    );
+  }
+
   function renderNode(node: TreeNode): ReactNode {
     if (node.kind === "dir") {
       const expanded = !collapsed.has(node.path);
       return (
         <li key={node.path}>
-          <button type="button" className="file-tree__row" aria-expanded={expanded} onClick={() => toggle(node.path)}>
-            <Icon name="chevron" className={expanded ? "file-tree__chevron file-tree__chevron--open" : "file-tree__chevron"} />
-            <Icon name="folder" />
-            <span className="file-tree__name">{node.name}</span>
-          </button>
+          {renaming === node.path ? (
+            renameForm(node)
+          ) : (
+            <div className="file-tree__item">
+              <button type="button" className="file-tree__row" aria-expanded={expanded} onClick={() => toggle(node.path)}>
+                <Icon name="chevron" className={expanded ? "file-tree__chevron file-tree__chevron--open" : "file-tree__chevron"} />
+                <Icon name="folder" />
+                <span className="file-tree__name">{node.name}</span>
+              </button>
+              {rowActions(node)}
+            </div>
+          )}
           {expanded && node.children.length > 0 ? <ul className="file-tree__list">{node.children.map(renderNode)}</ul> : null}
         </li>
       );
@@ -124,17 +171,24 @@ export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
     const kind = learnedBinary.has(node.path) ? "binary" : classifyFile(node);
     return (
       <li key={node.path}>
-        <button
-          type="button"
-          className={kind === "text" ? "file-tree__row" : "file-tree__row file-tree__row--unopenable"}
-          aria-current={node.path === selectedPath ? "true" : undefined}
-          onClick={() => void open(node)}
-        >
-          <span className="file-tree__spacer" />
-          <Icon name="file" />
-          <span className="file-tree__name">{node.name}</span>
-          {kind === "text" ? null : <span className="file-tree__badge">{kind === "binary" ? "Binary" : "Too large"}</span>}
-        </button>
+        {renaming === node.path ? (
+          renameForm(node)
+        ) : (
+          <div className="file-tree__item">
+            <button
+              type="button"
+              className={kind === "text" ? "file-tree__row" : "file-tree__row file-tree__row--unopenable"}
+              aria-current={node.path === selectedPath ? "true" : undefined}
+              onClick={() => void open(node)}
+            >
+              <span className="file-tree__spacer" />
+              <Icon name="file" />
+              <span className="file-tree__name">{node.name}</span>
+              {kind === "text" ? null : <span className="file-tree__badge">{kind === "binary" ? "Binary" : "Too large"}</span>}
+            </button>
+            {rowActions(node)}
+          </div>
+        )}
       </li>
     );
   }

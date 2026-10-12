@@ -106,6 +106,31 @@
   border-bottom: var(--border-width) solid var(--color-border);
 }
 
+.file-tree__item {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.file-tree__item:hover {
+  background: var(--color-surface-hover);
+}
+
+.file-tree__item .file-tree__row:hover {
+  background: transparent;
+}
+
+.file-tree__actions {
+  display: flex;
+  flex: 0 0 auto;
+  opacity: 0;
+}
+
+.file-tree__item:hover .file-tree__actions,
+.file-tree__item:focus-within .file-tree__actions {
+  opacity: 1;
+}
+
 .name-form {
   display: flex;
   flex-direction: column;

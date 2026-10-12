@@ -1,5 +1,5 @@
 import type { RelPath } from "@caztor/core";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createLayoutStore } from "../layout/storage.ts";
@@ -40,6 +40,23 @@ describe("App", () => {
     const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
     expect(await editor.findByText("main.tex")).toBeInTheDocument();
     expect(editor.getByText(/Opened, 23 characters/)).toBeInTheDocument();
+  });
+
+  it("follows the open file when it is renamed", async () => {
+    const user = userEvent.setup();
+    const fake = createFakeApi({ files: [{ path: "main.tex" as RelPath, kind: "file", size: 5 }], contents: { "main.tex": "hello" } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    const tree = within(await screen.findByRole("region", { name: "Files" }));
+    await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+    const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
+    expect(await editor.findByText("main.tex")).toBeInTheDocument();
+
+    await user.click(tree.getByRole("button", { name: "Rename main.tex" }));
+    const input = tree.getByRole("textbox", { name: "New name for main.tex" });
+    // jsdom does no layout, so a pointer click next to a divider hands focus to it; focus the box by script.
+    act(() => input.focus());
+    await user.keyboard("{Control>}a{/Control}thesis.tex{Enter}");
+    expect(await editor.findByText("thesis.tex")).toBeInTheDocument();
   });
 
   it("shows the disclosure notice when it was not acknowledged for this project", async () => {
