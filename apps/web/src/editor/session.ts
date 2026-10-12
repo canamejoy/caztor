@@ -93,6 +93,7 @@ export class EditorSession {
   private readonly autosaveMs: number;
   private readonly buffers = new Map<string, Buffer>();
   private readonly listeners = new Set<() => void>();
+  private readonly savedListeners = new Set<(path: string) => void>();
   private active: string | null = null;
   private snapshot: SessionSnapshot = { buffers: new Map(), active: null };
   private disposed = false;
@@ -108,6 +109,12 @@ export class EditorSession {
   };
 
   getSnapshot = (): SessionSnapshot => this.snapshot;
+
+  /** Calls `listener` with the path of every file after the server accepted a save of it. */
+  onSaved(listener: (path: string) => void): () => void {
+    this.savedListeners.add(listener);
+    return () => void this.savedListeners.delete(listener);
+  }
 
   get(path: string): BufferView | undefined {
     return this.snapshot.buffers.get(path);
@@ -377,6 +384,13 @@ export class EditorSession {
       buffer.baseHash = saved.hash;
       buffer.savedText = sent;
       buffer.error = null;
+      for (const listener of [...this.savedListeners]) {
+        try {
+          listener(buffer.path);
+        } catch {
+          // A failing listener must not turn a successful save into a failure.
+        }
+      }
       if (buffer.text === sent) {
         buffer.status = "saved";
       } else {

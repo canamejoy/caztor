@@ -265,3 +265,39 @@ describe("EditorSession subscription", () => {
     expect(writes()).toEqual([]);
   });
 });
+
+describe("EditorSession saved notifications", () => {
+  it("tells listeners the path of each file that was saved, once per save", async () => {
+    const { session, open } = setup();
+    const saved: string[] = [];
+    session.onSaved((path) => saved.push(path));
+    await open("main.tex");
+    await open("refs.bib");
+    session.edit("main.tex", "hello world");
+    session.edit("refs.bib", "@book{other}");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    expect(saved.sort()).toEqual(["main.tex", "refs.bib"]);
+  });
+
+  it("says nothing when the save failed or hit a conflict, and stops after unsubscribing", async () => {
+    const { fake, session, open } = setup();
+    const saved: string[] = [];
+    const stop = session.onSaved((path) => saved.push(path));
+    await open("main.tex");
+    session.edit("main.tex", "a");
+    fake.failNext(apiError("io", "The disk is full.", 500));
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    expect(session.get("main.tex")?.status).toBe("error");
+    fake.changeOnDisk("main.tex", "theirs");
+    await session.saveNow("main.tex");
+    expect(session.get("main.tex")?.status).toBe("conflict");
+    expect(saved).toEqual([]);
+
+    await session.takeDisk("main.tex");
+    stop();
+    session.edit("main.tex", "after");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    expect(fake.disk("main.tex")?.content).toBe("after");
+    expect(saved).toEqual([]);
+  });
+});
