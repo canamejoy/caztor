@@ -110,4 +110,21 @@ describe("FakeSpawner", () => {
     const spawner = new FakeSpawner();
     expect(() => spawner.spawn(spec)).toThrow("FakeSpawner: no script queued for spawn #1");
   });
+
+  it("delivers output pushed later to the most recently spawned child", async () => {
+    const spawner = new FakeSpawner();
+    spawner.enqueue({ stderr: ["first\n"] });
+    const child = spawner.spawn(spec);
+    spawner.pushStderr("second\n");
+    spawner.pushStdout("out\n");
+    child.killGroup("SIGTERM");
+
+    const decode = (chunks: Uint8Array[]) => chunks.map((chunk) => new TextDecoder().decode(chunk));
+    expect(decode(await collect(child.stderr))).toEqual(["first\n", "second\n"]);
+    expect(decode(await collect(child.stdout))).toEqual(["out\n"]);
+  });
+
+  it("refuses to push output before any child was spawned", () => {
+    expect(() => new FakeSpawner().pushStderr("x")).toThrow("FakeSpawner: no child has been spawned");
+  });
 });

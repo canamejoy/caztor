@@ -65,9 +65,24 @@ export class FakeSpawner implements ProcessSpawner {
   readonly calls: SpawnSpec[] = [];
   readonly signals: Signal[] = [];
   private scripts: ChildScript[] = [];
+  private latest: { stdout: Channel; stderr: Channel } | undefined;
 
   enqueue(script: ChildScript): void {
     this.scripts.push(script);
+  }
+
+  /** Delivers more stderr to the most recently spawned child, as if it printed it now. */
+  pushStderr(chunk: string | Uint8Array): void {
+    this.requireLatest().stderr.push(toBytes(chunk));
+  }
+
+  pushStdout(chunk: string | Uint8Array): void {
+    this.requireLatest().stdout.push(toBytes(chunk));
+  }
+
+  private requireLatest(): { stdout: Channel; stderr: Channel } {
+    if (this.latest === undefined) throw new Error("FakeSpawner: no child has been spawned");
+    return this.latest;
   }
 
   spawn(spec: SpawnSpec): ChildHandle {
@@ -77,6 +92,7 @@ export class FakeSpawner implements ProcessSpawner {
 
     const stdout = new Channel();
     const stderr = new Channel();
+    this.latest = { stdout, stderr };
     let finish: (exit: Exit) => void = () => {};
     let fail: (error: Error) => void = () => {};
     const exit = new Promise<Exit>((resolve, reject) => {
