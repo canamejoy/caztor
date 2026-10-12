@@ -120,3 +120,14 @@ export function resolveScale(zoom: Zoom, containerWidth: number, sizes: readonly
 export function percentOf(scale: number): number {
   return Math.round((scale / CSS_UNITS) * 100);
 }
+
+/** The most pixels one page canvas may hold, and the sharpest ratio worth drawing. */
+const MAX_CANVAS_PIXELS = 16_000_000;
+const MAX_PIXEL_RATIO = 2;
+
+/** Canvas pixels per CSS pixel for a page of `width` x `height` CSS pixels: sharp on dense screens, bounded in memory. */
+export function canvasRatio(width: number, height: number, devicePixelRatio: number): number {
+  const wanted = Math.min(Math.max(devicePixelRatio || 1, 1), MAX_PIXEL_RATIO);
+  const area = width * height;
+  return area <= 0 ? wanted : Math.min(wanted, Math.sqrt(MAX_CANVAS_PIXELS / area));
+}

@@ -1,0 +1,167 @@
+import { act, fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeDocument } from "../testing/fake-pdf.ts";
+import { CSS_UNITS, layoutPages, scrollTopFor } from "./layout.ts";
+import { PdfViewer } from "./PdfViewer.tsx";
+
+const VIEWPORT = { width: 900, height: 700 };
+
+beforeEach(() => {
+  // jsdom does no layout, so the scroller reports a fixed size.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(VIEWPORT.height);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(VIEWPORT.width);
+});
+afterEach(() => vi.restoreAllMocks());
+
+const flush = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+const scroller = (container: HTMLElement) => container.querySelector<HTMLElement>(".pdf-viewer")!;
+const canvases = (container: HTMLElement) => [...container.querySelectorAll<HTMLCanvasElement>("canvas")];
+const percent = (value: number) => ({ mode: "percent" as const, percent: value });
+const top = { page: 0, offset: 0 };
+
+describe("PdfViewer layout", () => {
+  it("reserves the full height of the document so the scroll bar is right before any page is drawn", async () => {
+    const doc = fakeDocument("a", 10);
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const expected = layoutPages(doc.pageSizes, CSS_UNITS).height;
+    expect(container.querySelector<HTMLElement>(".pdf-viewer__column")?.style.height).toBe(`${expected}px`);
+    expect(container.querySelectorAll(".pdf-viewer__page")).toHaveLength(10);
+  });
+
+  it("sizes pages from the zoom, and from the width when the zoom is fit", async () => {
+    const doc = fakeDocument("a", 2);
+    const { container, rerender } = render(<PdfViewer document={doc} zoom={percent(150)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const page = () => container.querySelector<HTMLElement>(".pdf-viewer__page")!;
+    expect(page().style.width).toBe(`${600 * 1.5 * CSS_UNITS}px`);
+    rerender(<PdfViewer document={doc} zoom={{ mode: "fit" }} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    expect(page().style.width).toBe(`${VIEWPORT.width - 24}px`);
+  });
+});
+
+describe("PdfViewer lazy rendering", () => {
+  it("draws only the pages near the viewport of a 50-page document", async () => {
+    const doc = fakeDocument("a", 50);
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    expect(doc.drawn.length).toBeGreaterThan(0);
+    expect(doc.drawn.length).toBeLessThanOrEqual(4);
+    expect(canvases(container).length).toBeLessThanOrEqual(4);
+    expect(canvases(container)[0]?.dataset["page"]).toBe("0");
+  });
+
+  it("draws the next pages when scrolled to them, and does not draw a page twice", async () => {
+    const doc = fakeDocument("a", 50);
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const layout = layoutPages(doc.pageSizes, CSS_UNITS);
+    const before = doc.drawn.length;
+    fireEvent.scroll(scroller(container), { target: { scrollTop: scrollTopFor(layout, { page: 30, offset: 0 }) } });
+    await flush();
+    expect(doc.drawn.some((entry) => entry.startsWith("30@"))).toBe(true);
+    expect(doc.drawn.length - before).toBeLessThanOrEqual(4);
+    const thirty = doc.drawn.filter((entry) => entry.startsWith("30@")).length;
+    fireEvent.scroll(scroller(container), { target: { scrollTop: scrollTopFor(layout, { page: 30, offset: 0.1 }) } });
+    await flush();
+    expect(doc.drawn.filter((entry) => entry.startsWith("30@")).length).toBe(thirty);
+  });
+
+  it("drops the canvases of pages that left the window, so memory stays bounded", async () => {
+    const doc = fakeDocument("a", 50);
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const layout = layoutPages(doc.pageSizes, CSS_UNITS);
+    fireEvent.scroll(scroller(container), { target: { scrollTop: scrollTopFor(layout, { page: 40, offset: 0 }) } });
+    await flush();
+    expect(canvases(container).some((canvas) => canvas.dataset["page"] === "0")).toBe(false);
+    expect(canvases(container).length).toBeLessThanOrEqual(4);
+  });
+});
+
+describe("PdfViewer position", () => {
+  it("opens at the given anchor", async () => {
+    const doc = fakeDocument("a", 10);
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={{ page: 3, offset: 0.5 }} onViewChange={() => {}} />);
+    await flush();
+    const layout = layoutPages(doc.pageSizes, CSS_UNITS);
+    expect(scroller(container).scrollTop).toBeCloseTo(scrollTopFor(layout, { page: 3, offset: 0.5 }), 3);
+    expect(doc.drawn.some((entry) => entry.startsWith("3@"))).toBe(true);
+  });
+
+  it("reports the anchor and the zoom after the user scrolls", async () => {
+    const doc = fakeDocument("a", 10);
+    const seen: unknown[] = [];
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={(view) => seen.push(view)} />);
+    await flush();
+    const layout = layoutPages(doc.pageSizes, CSS_UNITS);
+    fireEvent.scroll(scroller(container), { target: { scrollTop: scrollTopFor(layout, { page: 2, offset: 0.25 }) } });
+    const last = seen.at(-1) as { anchor: { page: number; offset: number }; zoom: unknown };
+    expect(last.anchor.page).toBe(2);
+    expect(last.anchor.offset).toBeCloseTo(0.25, 6);
+    expect(last.zoom).toEqual(percent(100));
+  });
+
+  it("keeps the scroll position and the zoom when a new version of the document arrives", async () => {
+    const first = fakeDocument("v1", 10);
+    const { container, rerender } = render(<PdfViewer document={first} zoom={percent(150)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const layout = layoutPages(first.pageSizes, 1.5 * CSS_UNITS);
+    const wanted = scrollTopFor(layout, { page: 2, offset: 0.4 });
+    fireEvent.scroll(scroller(container), { target: { scrollTop: wanted } });
+    await flush();
+
+    const second = fakeDocument("v2", 10);
+    rerender(<PdfViewer document={second} zoom={percent(150)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    expect(scroller(container).scrollTop).toBeCloseTo(wanted, 3);
+    expect(second.drawn.every((entry) => entry.endsWith(`@${(1.5 * CSS_UNITS).toFixed(3)}`))).toBe(true);
+    expect(canvases(container).some((canvas) => canvas.dataset["label"] === "v2" && canvas.dataset["page"] === "2")).toBe(true);
+  });
+
+  it("keeps the same place in the document when the zoom changes", async () => {
+    const doc = fakeDocument("a", 10);
+    const { container, rerender } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const before = layoutPages(doc.pageSizes, CSS_UNITS);
+    fireEvent.scroll(scroller(container), { target: { scrollTop: scrollTopFor(before, { page: 4, offset: 0.5 }) } });
+    await flush();
+    rerender(<PdfViewer document={doc} zoom={percent(200)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const after = layoutPages(doc.pageSizes, 2 * CSS_UNITS);
+    expect(scroller(container).scrollTop).toBeCloseTo(scrollTopFor(after, { page: 4, offset: 0.5 }), 3);
+  });
+});
+
+describe("PdfViewer reload without flicker", () => {
+  it("keeps showing the old pages until the new ones are drawn, then swaps them", async () => {
+    const first = fakeDocument("v1", 3);
+    const { container, rerender } = render(<PdfViewer document={first} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const labels = () => canvases(container).map((canvas) => canvas.dataset["label"]);
+    expect(labels()).toEqual(["v1", "v1"]);
+
+    const second = fakeDocument("v2", 3);
+    second.hold = true;
+    rerender(<PdfViewer document={second} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    expect(labels()).toEqual(["v1", "v1"]);
+    second.releaseDrawings();
+    await flush();
+    expect(labels()).toEqual(["v2", "v2"]);
+  });
+
+  it("does not let a slow drawing of an old document overwrite a newer one", async () => {
+    const first = fakeDocument("v1", 1);
+    first.hold = true;
+    const { container, rerender } = render(<PdfViewer document={first} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    const second = fakeDocument("v2", 1);
+    rerender(<PdfViewer document={second} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    first.releaseDrawings();
+    await flush();
+    expect(canvases(container).map((canvas) => canvas.dataset["label"])).toEqual(["v2"]);
+  });
+});

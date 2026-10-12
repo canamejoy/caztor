@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   anchorAt,
+  canvasRatio,
   clampPercent,
   CSS_UNITS,
   fitScale,
@@ -53,7 +54,7 @@ describe("visiblePages", () => {
   });
 
   it("keeps a 50-page document to a handful of rendered pages", () => {
-    const range = visiblePages(layout, 802 * 25, 900, 900);
+    const range = visiblePages(layout, 802 * 25, 900, 900)!;
     expect(range.last - range.first + 1).toBeLessThanOrEqual(5);
     expect(range.first).toBeGreaterThan(20);
   });
@@ -129,5 +130,20 @@ describe("zoom", () => {
     expect(clampPercent(900)).toBe(400);
     expect(clampPercent(149.6)).toBe(150);
     expect(clampPercent(Number.NaN)).toBe(100);
+  });
+});
+
+describe("canvasRatio", () => {
+  it("uses the device ratio up to 2", () => {
+    expect(canvasRatio(800, 1000, 1)).toBe(1);
+    expect(canvasRatio(800, 1000, 1.5)).toBe(1.5);
+    expect(canvasRatio(800, 1000, 3)).toBe(2);
+    expect(canvasRatio(800, 1000, 0)).toBe(1);
+  });
+
+  it("lowers the ratio so a very large page stays under the pixel budget", () => {
+    const ratio = canvasRatio(4000, 5000, 2);
+    expect(ratio).toBeLessThan(1);
+    expect(4000 * ratio * 5000 * ratio).toBeLessThanOrEqual(16_000_000 + 1);
   });
 });
