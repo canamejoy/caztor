@@ -5,5 +5,8 @@
   "type": "module",
   "dependencies": {
     "hono": "^4.13.13"
+  },
+  "exports": {
+    ".": "./src/index.ts"
   }
 }

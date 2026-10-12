@@ -5,5 +5,8 @@
   "type": "module",
   "dependencies": {
     "@caztor/core": "*"
+  },
+  "exports": {
+    ".": "./src/index.ts"
   }
 }

@@ -2,5 +2,11 @@
   "name": "@caztor/server-local",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "^2.1.4",
+    "@caztor/api": "*",
+    "@caztor/core": "*",
+    "@caztor/adapters-local": "*"
+  }
 }

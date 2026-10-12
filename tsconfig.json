@@ -8,6 +8,7 @@
     { "path": "packages/adapters-local" },
     { "path": "packages/adapters-local/test" },
     { "path": "apps/server-local" },
+    { "path": "apps/server-local/test" },
     { "path": "apps/web" }
   ]
 }
