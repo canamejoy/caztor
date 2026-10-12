@@ -11,17 +11,16 @@ export const security: SecurityConfig = {
   allowedOrigins: ["http://127.0.0.1:4173", "http://localhost:4173"],
 };
 
+/** A port whose every method fails loudly: the gate tests must never reach a store or state. */
+function unusedPort<T extends object>(name: string): T {
+  return new Proxy({}, { get: () => () => Promise.reject(new Error(`${name} is not used by the gate tests`)) }) as T;
+}
+
 /** Deps for tests that only exercise the security gate; no probe route reads them. */
 export const gateDeps: ApiDeps = {
   projectName: "probe",
-  state: {
-    load: async () => {
-      throw new Error("state is not used by the gate tests");
-    },
-    update: async () => {
-      throw new Error("state is not used by the gate tests");
-    },
-  },
+  store: unusedPort("store"),
+  state: unusedPort("state"),
 };
 
 /** An app with probe routes whose handlers record that they ran. */

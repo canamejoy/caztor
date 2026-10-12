@@ -4,13 +4,18 @@ import { nodeFileSystem } from "@caztor/adapters-local";
 import { describe, expect, it } from "vitest";
 import { registerStatic } from "../src/static.ts";
 
+/** A port whose every method fails loudly: static serving must never reach a store or state. */
+function unusedPort<T extends object>(name: string): T {
+  return new Proxy({}, { get: () => () => Promise.reject(new Error(`${name} is not used by static serving`)) }) as T;
+}
+
 const webRoot = fileURLToPath(new URL("./fixtures/web", import.meta.url));
 const TOKEN = "launch-token-0123456789abcdef";
 const HOST = "127.0.0.1:4317";
 
 function build(root: string = webRoot) {
   const app = createApp(
-    { projectName: "fixture", state: { load: async () => { throw new Error("unused"); }, update: async () => { throw new Error("unused"); } } },
+    { projectName: "fixture", store: unusedPort("store"), state: unusedPort("state") },
     { token: TOKEN, allowedHosts: [HOST], allowedOrigins: [`http://${HOST}`] },
   );
   registerStatic(app, { webRoot: root, fs: nodeFileSystem, token: TOKEN });

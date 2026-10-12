@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { createStateStore, nodeFileSystem } from "@caztor/adapters-local";
+import { createProjectStore, createStateStore, nodeFileSystem } from "@caztor/adapters-local";
 import { createApp, type ApiDeps } from "@caztor/api";
 import { afterEach } from "vitest";
 
@@ -33,6 +33,7 @@ export function harness(overrides: Partial<ApiDeps> = {}): Harness {
   dirs.push(root);
   const deps: ApiDeps = {
     projectName: basename(root),
+    store: createProjectStore({ fs: nodeFileSystem, root }),
     state: createStateStore({ fs: nodeFileSystem, root }),
     ...overrides,
   };

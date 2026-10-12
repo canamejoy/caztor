@@ -1,12 +1,20 @@
-import type { StatePort } from "@caztor/core";
+import type { ContentHash, FileEntry, RelPath, Result, StatePort, StoreError } from "@caztor/core";
 
 /** A capability probe: whether an optional local tool is usable, and its version when known. */
 export type Probe = () => Promise<{ ok: boolean; version?: string }>;
+
+/** The project files the routes use. The local project store satisfies it; a cloud store could too. */
+export interface FileStore {
+  list(): Promise<FileEntry[]>;
+  /** UTF-8 text up to 2 MB: `too_large` and `not_text` otherwise. */
+  readText(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
+}
 
 /** Ports and services the routes need. Routes are added slice by slice. */
 export interface ApiDeps {
   /** Shown as the project name; the folder name, never a full path. */
   projectName: string;
+  store: FileStore;
   state: StatePort;
   /** The LaTeX engine probe. Until a compiler is wired the engine is reported as unavailable. */
   engine?: Probe;
