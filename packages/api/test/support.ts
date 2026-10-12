@@ -1,5 +1,6 @@
-import type { Hono } from "hono";
-import { createApp, UPLOAD_PATH, type ApiDeps, type SecurityConfig } from "../src/app.ts";
+import { Hono } from "hono";
+import { UPLOAD_PATH } from "../src/app.ts";
+import { securityMiddleware, type SecurityConfig } from "../src/security.ts";
 
 export const TOKEN = "launch-token-0123456789abcdef";
 export const HOST = "127.0.0.1:4173";
@@ -11,21 +12,10 @@ export const security: SecurityConfig = {
   allowedOrigins: ["http://127.0.0.1:4173", "http://localhost:4173"],
 };
 
-/** A port whose every method fails loudly: the gate tests must never reach a store or state. */
-function unusedPort<T extends object>(name: string): T {
-  return new Proxy({}, { get: () => () => Promise.reject(new Error(`${name} is not used by the gate tests`)) }) as T;
-}
-
-/** Deps for tests that only exercise the security gate; no probe route reads them. */
-export const gateDeps: ApiDeps = {
-  projectName: "probe",
-  store: unusedPort("store"),
-  state: unusedPort("state"),
-};
-
-/** An app with probe routes whose handlers record that they ran. */
+/** The security gate alone, in front of probe routes whose handlers record that they ran. */
 export function probeApp(config: SecurityConfig = security): { app: Hono; calls: string[] } {
-  const app = createApp(gateDeps, config);
+  const app = new Hono();
+  for (const middleware of securityMiddleware(config)) app.use("*", middleware);
   const calls: string[] = [];
   app.get("/api/ping", (c) => {
     calls.push("GET /api/ping");

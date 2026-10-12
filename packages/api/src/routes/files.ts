@@ -3,6 +3,7 @@ import type { ContentHash, RelPath } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
+import { DEFAULT_UPLOAD_PATH as UPLOAD_PATH } from "../security.ts";
 import { storeErrorResponse } from "../store-errors.ts";
 
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
@@ -27,8 +28,8 @@ async function jsonObject(c: Context): Promise<Parsed<Record<string, unknown>>> 
   return { ok: true, value: body.value };
 }
 
-/** Project file routes: tree, text read and hash-checked write, and creation. All sit behind the security gate. */
-export function fileRoutes(app: Hono, deps: ApiDeps): void {
+/** Project file routes: tree, text read, hash-checked write, creation, rename, delete and upload. All sit behind the security gate. */
+export function fileRoutes(app: Hono, deps: ApiDeps, uploadPath: string = UPLOAD_PATH): void {
   const { store } = deps;
 
   app.get("/api/files", async (c: Context) => c.json({ entries: await store.list() }));
@@ -68,4 +69,49 @@ export function fileRoutes(app: Hono, deps: ApiDeps): void {
     if (!created.ok) return storeErrorResponse(c, created.error);
     return c.json({ path: path.value, kind }, 201);
   });
+
+  app.post("/api/files/rename", async (c: Context) => {
+    const body = await jsonObject(c);
+    if (!body.ok) return body.response;
+    const { from: rawFrom, to: rawTo } = body.value;
+    if (typeof rawFrom !== "string" || typeof rawTo !== "string") {
+      return errorResponse(c, 400, "invalid_body", 'The "from" and "to" fields must be strings.');
+    }
+    const from = parseRelPath(rawFrom);
+    if (!from.ok) return storeErrorResponse(c, from.error);
+    const to = parseRelPath(rawTo);
+    if (!to.ok) return storeErrorResponse(c, to.error);
+    const renamed = await store.rename(from.value, to.value);
+    if (!renamed.ok) return storeErrorResponse(c, renamed.error);
+    return c.json({ from: from.value, to: to.value });
+  });
+
+  app.delete("/api/files", async (c: Context) => {
+    const path = pathParam(c);
+    if (!path.ok) return path.response;
+    const recursive = c.req.query("recursive") === "true";
+    const removed = await store.remove(path.value, { recursive });
+    if (!removed.ok) {
+      // The store has no dedicated code for a folder that still has content; tell the user what to confirm.
+      if (!recursive && removed.error.code === "invalid_path" && (await isFolder(path.value))) {
+        return errorResponse(c, 409, "not_empty", `"${path.value}" is a folder with content. Confirm to delete it with everything inside.`, {
+          path: path.value,
+        });
+      }
+      return storeErrorResponse(c, removed.error);
+    }
+    return c.json({ path: path.value });
+  });
+
+  app.post(uploadPath, async (c: Context) => {
+    const path = pathParam(c);
+    if (!path.ok) return path.response;
+    const stored = await store.write(path.value, new Uint8Array(await c.req.arrayBuffer()), null);
+    if (!stored.ok) return storeErrorResponse(c, stored.error);
+    return c.json({ path: path.value, hash: stored.value.hash }, 201);
+  });
+
+  async function isFolder(path: RelPath): Promise<boolean> {
+    return (await store.list()).some((entry) => entry.path === path && entry.kind === "dir");
+  }
 }

@@ -14,6 +14,10 @@ export interface FileStore {
     expect: ContentHash | null | "any",
   ): Promise<Result<{ hash: ContentHash }, StoreError>>;
   mkdir(path: RelPath): Promise<Result<void, StoreError>>;
+  /** Files and folders. Never replaces an existing entry. */
+  rename(from: RelPath, to: RelPath): Promise<Result<void, StoreError>>;
+  /** A folder with content needs `recursive: true`. */
+  remove(path: RelPath, opts?: { recursive: boolean }): Promise<Result<void, StoreError>>;
 }
 
 /** Ports and services the routes need. Routes are added slice by slice. */

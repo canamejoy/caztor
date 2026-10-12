@@ -16,6 +16,6 @@ export function createApp(deps: ApiDeps, security: SecurityConfig): Hono {
   const app = new Hono();
   for (const middleware of securityMiddleware(security)) app.use("*", middleware);
   sessionRoutes(app, deps);
-  fileRoutes(app, deps);
+  fileRoutes(app, deps, security.uploadPath ?? DEFAULT_UPLOAD_PATH);
   return app;
 }
