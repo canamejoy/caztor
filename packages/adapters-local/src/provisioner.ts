@@ -1,4 +1,5 @@
-import { AGENT_TARGETS, hashBytes } from "@caztor/core";
+import { AGENT_BLOCK_BEGIN, AGENT_BLOCK_END, AGENT_TARGETS, hashBytes } from "@caztor/core";
+import type { RelPath } from "@caztor/core";
 import type { AgentDefinition, ContentHash, ProjectState, ProvisionerPort, ProvisionOutcome, ProviderId, StatePort } from "@caztor/core";
 import { parseAgentFile } from "./agent-definition.ts";
 import { basename, codeOf, dirname, joinPath } from "./containment.ts";
@@ -82,13 +83,14 @@ export function createProvisioner(options: ProvisionerOptions): ProvisionerPort 
   }
 
   /** Atomic replace through a temporary name; `mode` is the permission bits of the result. */
-  async function writeFileGuarded(full: string, bytes: Uint8Array, mode: number): Promise<void> {
+  async function writeFileGuarded(full: string, bytes: Uint8Array, mode: number, mustBeAbsent = false): Promise<void> {
     const folder = dirname(full);
     const temp = joinPath(folder, `${TEMP_PREFIX}${crypto.randomUUID()}`);
     try {
       await fs.writeFile(temp, bytes, { exclusive: true, mode: 0o600 });
       if ((await fs.realpath(folder)) !== folder) throw new ProvisionError("The agent folder changed while writing, so nothing was written");
       await fs.chmod(temp, mode);
+      if (mustBeAbsent && (await inspect(full)).kind !== "absent") throw new ProvisionError(`${basename(full)} appeared while it was being created, so nothing was written`);
       await fs.rename(temp, full);
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => {});
@@ -120,7 +122,7 @@ export function createProvisioner(options: ProvisionerOptions): ProvisionerPort 
     const done = (status: ProvisionOutcome["status"], agent: AgentDefinition) => ({ outcomes: [{ target, status }], agent });
     if (present.kind === "other") return done("skipped_user_modified", fallback);
     if (present.kind === "absent") {
-      await writeFileGuarded(full, canonical.bytes, NEW_FILE_MODE);
+      await writeFileGuarded(full, canonical.bytes, NEW_FILE_MODE, true);
       await record(target, { hash: canonical.hash, createdByCaztor: true });
       return done("created", fallback);
     }
@@ -138,12 +140,85 @@ export function createProvisioner(options: ProvisionerOptions): ProvisionerPort 
     return done("skipped_user_modified", current);
   }
 
+
+  /** The managed block in `text`: where it starts and ends, none, or markers that cannot be trusted. */
+  function findBlock(text: string): { kind: "none" } | { kind: "broken" } | { kind: "block"; start: number; end: number } {
+    const begins = text.split(AGENT_BLOCK_BEGIN).length - 1;
+    const ends = text.split(AGENT_BLOCK_END).length - 1;
+    if (begins === 0 && ends === 0) return { kind: "none" };
+    const start = text.indexOf(AGENT_BLOCK_BEGIN);
+    const end = text.indexOf(AGENT_BLOCK_END);
+    if (begins !== 1 || ends !== 1 || end < start) return { kind: "broken" };
+    return { kind: "block", start, end: end + AGENT_BLOCK_END.length };
+  }
+
+  const encodeText = (text: string) => new TextEncoder().encode(text);
+
+  async function ensureAgentsMd() {
+    const target = AGENT_TARGETS.codex;
+    const canonical = await shipped("codex");
+    const body = `${canonical.text.trimEnd()}\n`;
+    const bodyHash = await hashBytes(encodeText(body));
+    const fallback = parseAgentFile("codex", body, bodyHash);
+    if (fallback === null) throw new ProvisionError("The shipped agent definition for codex is not valid");
+    const region = `${AGENT_BLOCK_BEGIN}\n${body}${AGENT_BLOCK_END}`;
+
+    const full = joinPath(await guardedFolder(target), target);
+    const present = await inspect(full);
+    const known = (await state.load()).provisioned[target];
+    const done = (status: ProvisionOutcome["status"], agent: AgentDefinition) => ({ outcomes: [{ target, status }], agent });
+
+    if (present.kind === "other") return done("skipped_user_modified", fallback);
+    if (present.kind === "absent") {
+      await writeFileGuarded(full, encodeText(`${region}\n`), NEW_FILE_MODE, true);
+      await record(target, { hash: bodyHash, createdByCaztor: true });
+      return done("created", fallback);
+    }
+
+    const text = new TextDecoder().decode(present.bytes);
+    const found = findBlock(text);
+    if (found.kind === "broken") return done("skipped_user_modified", fallback);
+
+    let next: string;
+    let outsideIsEmpty: boolean;
+    let status: ProvisionOutcome["status"];
+    if (found.kind === "none") {
+      const separator = text === "" ? "" : text.endsWith("\n") ? "\n" : "\n\n";
+      next = `${text}${separator}${region}\n`;
+      outsideIsEmpty = text.trim() === "";
+      status = "created";
+    } else {
+      const current = text.slice(found.start, found.end);
+      const outside = text.slice(0, found.start) + text.slice(found.end);
+      outsideIsEmpty = outside.trim() === "";
+      next = current === region ? text : text.slice(0, found.start) + region + text.slice(found.end);
+      status = current === region ? "unchanged" : "updated";
+    }
+
+    // A file only Caztor wrote stays hidden; the first line the user adds makes it theirs, and visible.
+    const createdByCaztor = known?.createdByCaztor === true && outsideIsEmpty;
+    if (known?.createdByCaztor === true && !createdByCaztor) await record(target, { hash: known.hash, createdByCaztor: false });
+    if (next !== text) {
+      if (known?.createdByCaztor === true && createdByCaztor) {
+        await writeFileGuarded(full, encodeText(next), present.mode);
+      } else {
+        const written = await options.store.write(target as RelPath, encodeText(next), present.hash);
+        if (!written.ok) {
+          const reason = written.error.code === "conflict" ? "AGENTS.md changed while it was being updated, so nothing was written. Try again." : `AGENTS.md could not be written (${written.error.code}).`;
+          throw new ProvisionError(reason);
+        }
+      }
+    }
+    if (known?.hash !== bodyHash || known.createdByCaztor !== createdByCaztor) await record(target, { hash: bodyHash, createdByCaztor });
+    return done(status, fallback);
+  }
+
   return {
     ensure(provider, opts) {
       return provisionLock([lockKey], async () => {
         try {
-          if (provider === "codex") throw new ProvisionError("Provisioning AGENTS.md is not available yet");
-          return { ok: true as const, value: await ensureNative(provider, opts?.replace ?? false) };
+          const value = provider === "codex" ? await ensureAgentsMd() : await ensureNative(provider, opts?.replace ?? false);
+          return { ok: true as const, value };
         } catch (error) {
           return { ok: false as const, error: { message: errorText(error) } };
         }
