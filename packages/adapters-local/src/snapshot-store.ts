@@ -1,5 +1,5 @@
 import { hashBytes, parseRelPath } from "@caztor/core";
-import type { ChangedFile, ContentHash, RelPath, Result, SnapshotPort, UserWrite } from "@caztor/core";
+import type { ChangedFile, ContentHash, RelPath, RestoreResult, Result, SnapshotPort, UserWrite } from "@caztor/core";
 import { codeOf, joinPath } from "./containment.ts";
 import type { Clock, FileSystem, FsStats } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
@@ -61,7 +61,7 @@ const signatureOf = (stats: FsStats): string => `${stats.size}:${stats.mtimeMs}:
  * Turn snapshots without git: content-addressed copies under `.caztor/snapshots`. A capture before the turn, a diff
  * after it, and (once restore exists) an undo that works as a last-in-first-out stack over the retained turns.
  */
-export function createSnapshotStore(options: SnapshotStoreOptions): Pick<SnapshotPort, "capture" | "diff" | "undoable" | "prune"> {
+export function createSnapshotStore(options: SnapshotStoreOptions): Pick<SnapshotPort, "capture" | "diff" | "undoable" | "prune" | "restore"> {
   const { fs, clock } = options;
   const limits = { ...DEFAULT_SNAPSHOT_LIMITS, ...options.limits };
   const lockKey = `snapshots:${options.root}`;
@@ -370,6 +370,30 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
           }
         }
         return discarded.reverse().map((manifest) => manifest.turnId);
+      });
+    },
+
+    restore(turnId, _mode) {
+      return exclusive(async (): Promise<RestoreResult> => {
+        const { blobs, turns } = await storage();
+        const manifest = await loadTurn(turns, turnId);
+        if (manifest === null) return { status: "unavailable", reason: "discarded" };
+        if (manifest.state === "undone") return { status: "unavailable", reason: "already_undone" };
+        const changes = manifest.changes ?? attribute(await compareWithDisk(manifest), new Map());
+        if (changes.length === 0) return { status: "restored", files: [], skipped: [] };
+        const stack = (await readManifests(turns)).filter(isOnStack);
+        const top = stack.reduce<Manifest | null>((best, candidate) => (best === null || candidate.seq > best.seq ? candidate : best), null);
+        if (top?.turnId !== turnId) return { status: "unavailable", reason: "not_latest" };
+
+        const files: RelPath[] = [];
+        for (const change of changes) {
+          if (change.change !== "modified" || change.beforeHash === null) continue;
+          const bytes = await fs.readFile(joinPath(blobs, blobName(change.beforeHash)));
+          const written = await options.store.write(change.path, bytes, "any");
+          if (written.ok) files.push(change.path);
+        }
+        await saveManifest(turns, { ...manifest, state: "undone" });
+        return { status: "restored", files, skipped: [] };
       });
     },
   };

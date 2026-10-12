@@ -72,3 +72,22 @@ export async function setupSnapshots(
     JSON.parse(decode(await box.fs.readFile(`${project}/.caztor/snapshots/${kind}/${turnId}.json`))) as Record<string, unknown>;
   return { ...box, project, store, snapshots, clock, userWrites, put, text, exists, manifest };
 }
+
+/** Every file below the project (internal state excluded) as `path -> hash:mode`, for whole-tree comparisons. */
+export async function treeOf(t: { fs: FileSystem; project: string }): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  async function visit(dir: string, prefix: string): Promise<void> {
+    for (const entry of await t.fs.readdir(dir)) {
+      if (prefix === "" && entry.name === ".caztor") continue;
+      const full = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await visit(full, `${prefix}${entry.name}/`);
+      } else if (entry.isFile()) {
+        const stats = await t.fs.stat(full);
+        out[`${prefix}${entry.name}`] = `${await hashBytes(await t.fs.readFile(full))}:${stats.mode.toString(8)}`;
+      }
+    }
+  }
+  await visit(t.project, "");
+  return out;
+}
