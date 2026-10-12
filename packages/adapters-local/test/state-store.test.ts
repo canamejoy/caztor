@@ -1,0 +1,143 @@
+import type { ContentHash, ProjectState, RelPath } from "@caztor/core";
+import { describe, expect, it } from "vitest";
+import type { FileSystem } from "../src/infra.ts";
+import { createStateStore, defaultProjectState } from "../src/state-store.ts";
+import { cleanupSandboxes, implementations } from "./support/fs-sandbox.ts";
+
+const encode = (text: string) => new TextEncoder().encode(text);
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const hash = (hex: string) => `sha256:${hex}` as ContentHash;
+
+cleanupSandboxes();
+
+describe.each(implementations)("state store: %s", (_name, create) => {
+  async function setup(wrap: (fs: FileSystem) => FileSystem = (fs) => fs) {
+    const box = create();
+    const project = `${box.root}/project`;
+    await box.fs.mkdir(project, { recursive: true });
+    const store = createStateStore({ fs: wrap(box.fs), root: project });
+    const statePath = `${project}/.caztor/state.json`;
+    const writeRaw = async (text: string) => {
+      await box.fs.mkdir(`${project}/.caztor`, { recursive: true });
+      await box.fs.writeFile(statePath, encode(text));
+    };
+    return { ...box, project, store, statePath, writeRaw };
+  }
+
+  it("returns the defaults when state.json does not exist", async () => {
+    const { store } = await setup();
+    expect(await store.load()).toEqual(defaultProjectState());
+    expect(defaultProjectState()).toMatchObject({
+      selectedProvider: null,
+      mainFile: null,
+      stopOnFirstError: false,
+      autoCompile: true,
+      sandboxedCompile: false,
+      disclosureAcknowledged: false,
+      projectClaudeConfigConfirmed: false,
+      models: {},
+      sessions: {},
+      provisioned: {},
+    });
+  });
+
+  it.each([
+    ["truncated JSON", '{"selectedProvider": "cla'],
+    ["empty file", ""],
+    ["a JSON array", "[1,2]"],
+    ["JSON null", "null"],
+    ["a JSON string", '"hello"'],
+  ])("returns the defaults for %s", async (_label, content) => {
+    const { store, writeRaw } = await setup();
+    await writeRaw(content);
+    expect(await store.load()).toEqual(defaultProjectState());
+  });
+
+  it("keeps valid fields and replaces only the fields with the wrong type", async () => {
+    const { store, writeRaw } = await setup();
+    await writeRaw(
+      JSON.stringify({
+        selectedProvider: "opencode",
+        models: { claude: "sonnet", codex: 7, unknown: "x" },
+        mainFile: "../escape.tex",
+        autoCompile: "yes",
+        stopOnFirstError: true,
+        sessions: { claude: { sessionId: "s1", agentHash: hash("aa"), isolation: "I1" }, codex: { sessionId: 3 } },
+        provisioned: { "AGENTS.md": { hash: hash("bb"), createdByCaztor: true }, "bad": { hash: "nope", createdByCaztor: true } },
+        extra: "dropped",
+      }),
+    );
+    const state = await store.load();
+    expect(state).toEqual({
+      ...defaultProjectState(),
+      selectedProvider: "opencode",
+      models: { claude: "sonnet" },
+      stopOnFirstError: true,
+      sessions: { claude: { sessionId: "s1", agentHash: hash("aa"), isolation: "I1" } },
+      provisioned: { "AGENTS.md": { hash: hash("bb"), createdByCaztor: true } },
+    });
+    expect("extra" in state).toBe(false);
+  });
+
+  it("merges a patch into the stored state, persists it and returns the result", async () => {
+    const { store, statePath, fs } = await setup();
+    const first = await store.update({ selectedProvider: "claude", mainFile: "main.tex" as RelPath });
+    const second = await store.update({ autoCompile: false, models: { claude: "opus" } });
+
+    expect(second).toEqual({
+      ...defaultProjectState(),
+      selectedProvider: "claude",
+      mainFile: "main.tex",
+      autoCompile: false,
+      models: { claude: "opus" },
+    });
+    expect(first.autoCompile).toBe(true);
+    expect(await store.load()).toEqual(second);
+    expect(JSON.parse(decode(await fs.readFile(statePath))) as ProjectState).toEqual(second);
+  });
+
+  it("starts from the defaults when the stored file is corrupt and then repairs it", async () => {
+    const { store, writeRaw, statePath, fs } = await setup();
+    await writeRaw("{not json");
+    const state = await store.update({ disclosureAcknowledged: true });
+    expect(state).toEqual({ ...defaultProjectState(), disclosureAcknowledged: true });
+    expect(JSON.parse(decode(await fs.readFile(statePath)))).toEqual(state);
+  });
+
+  it("applies concurrent updates without losing either one", async () => {
+    const { store } = await setup();
+    await Promise.all([store.update({ autoCompile: false }), store.update({ stopOnFirstError: true }), store.update({ sandboxedCompile: true })]);
+    expect(await store.load()).toMatchObject({ autoCompile: false, stopOnFirstError: true, sandboxedCompile: true });
+  });
+
+  it("writes atomically: a failed replace keeps the previous state and leaves no temporary file", async () => {
+    const failingRename = (fs: FileSystem): FileSystem => ({
+      readFile: (p) => fs.readFile(p),
+      writeFile: (p, d, o) => fs.writeFile(p, d, o),
+      mkdir: (p, o) => fs.mkdir(p, o),
+      readdir: (p) => fs.readdir(p),
+      stat: (p) => fs.stat(p),
+      lstat: (p) => fs.lstat(p),
+      realpath: (p) => fs.realpath(p),
+      rename: () => Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" })),
+      rm: (p, o) => fs.rm(p, o),
+      copyFile: (a, b) => fs.copyFile(a, b),
+    });
+    const { store, writeRaw, statePath, project, fs } = await setup(failingRename);
+    await writeRaw(JSON.stringify({ autoCompile: false }));
+
+    await expect(store.update({ stopOnFirstError: true })).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(JSON.parse(decode(await fs.readFile(statePath)))).toEqual({ autoCompile: false });
+    expect((await fs.readdir(`${project}/.caztor`)).map((entry) => entry.name)).toEqual(["state.json"]);
+  });
+
+  it("refuses to write when .caztor is a link that leaves the project", async () => {
+    const { store, project, root, fs, symlink } = await setup();
+    await fs.mkdir(`${root}/outside`);
+    symlink(`${root}/outside`, `${project}/.caztor`);
+
+    await expect(store.update({ autoCompile: false })).rejects.toThrow(/outside the project/);
+    expect(await fs.readdir(`${root}/outside`)).toEqual([]);
+    expect(await store.load()).toEqual(defaultProjectState());
+  });
+});
