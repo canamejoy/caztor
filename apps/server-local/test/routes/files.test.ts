@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hashBytes } from "@caztor/core";
 import { describe, expect, it } from "vitest";
@@ -89,5 +89,136 @@ describe("GET /api/files/content", () => {
     const response = await h.call("GET", "/api/files/content");
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: "invalid_path" });
+  });
+});
+
+describe("PUT /api/files/content", () => {
+  const put = (h: ReturnType<typeof harness>, path: string, body: unknown) => h.call("PUT", query(path), { body });
+
+  it("is rejected without the launch token and writes nothing", async () => {
+    const h = harness();
+    const response = await h.call("PUT", query("a.tex"), { body: { content: "x", baseHash: null }, headers: { "x-caztor-token": "" } });
+    expect(response.status).toBe(401);
+    expect(await h.call("GET", query("a.tex"))).toHaveProperty("status", 404);
+  });
+
+  it("saves when the base hash matches and returns the new hash", async () => {
+    const h = harness();
+    writeFileSync(join(h.root, "a.tex"), "old");
+    const response = await put(h, "a.tex", { content: "new ✓", baseHash: await hashOf("old") });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ path: "a.tex", hash: await hashOf("new ✓") });
+    expect(readFileSync(join(h.root, "a.tex"), "utf8")).toBe("new ✓");
+  });
+
+  it("answers 409 with the current hash when disk changed, and leaves the disk untouched", async () => {
+    const h = harness();
+    writeFileSync(join(h.root, "a.tex"), "changed elsewhere");
+    const response = await put(h, "a.tex", { content: "mine", baseHash: await hashOf("old") });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: "conflict",
+      path: "a.tex",
+      currentHash: await hashOf("changed elsewhere"),
+    });
+    expect(readFileSync(join(h.root, "a.tex"), "utf8")).toBe("changed elsewhere");
+  });
+
+  it("creates a file when the base hash is null and refuses to overwrite one that exists", async () => {
+    const h = harness();
+    expect((await put(h, "new.tex", { content: "first", baseHash: null })).status).toBe(200);
+    expect(readFileSync(join(h.root, "new.tex"), "utf8")).toBe("first");
+    const again = await put(h, "new.tex", { content: "second", baseHash: null });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: "exists", message: '"new.tex" already exists. Choose another name.' });
+    expect(readFileSync(join(h.root, "new.tex"), "utf8")).toBe("first");
+  });
+
+  it("answers 409 with a null hash when the file was deleted under the editor", async () => {
+    const h = harness();
+    const response = await put(h, "gone.tex", { content: "x", baseHash: await hashOf("old") });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "conflict", currentHash: null });
+  });
+
+  it.each([
+    ["a reserved path", ".claude/agents/x.md", 403],
+    ["a traversal path", "../outside.tex", 403],
+  ])("rejects %s and writes nothing", async (_label, path, status) => {
+    const h = harness();
+    const response = await put(h, path, { content: "x", baseHash: null });
+    expect(response.status).toBe(status);
+  });
+
+  it.each([
+    ["no baseHash", { content: "x" }],
+    ["a baseHash that is not a hash", { content: "x", baseHash: "abc" }],
+    ["the unconditional marker", { content: "x", baseHash: "any" }],
+    ["content that is not a string", { content: 5, baseHash: null }],
+    ["a non-object body", ["x"]],
+  ])("rejects %s with 400", async (_label, body) => {
+    const h = harness();
+    const response = await put(h, "a.tex", body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_body" });
+  });
+
+  it("rejects text/plain with 415 and a body over 2 MB with 413", async () => {
+    const h = harness();
+    expect((await h.call("PUT", query("a.tex"), { body: "{}", headers: { "content-type": "text/plain" } })).status).toBe(415);
+    const big = { content: "a".repeat(2 * 1024 * 1024 + 10), baseHash: null };
+    expect((await put(h, "a.tex", big)).status).toBe(413);
+  });
+});
+
+describe("POST /api/files", () => {
+  const create = (h: ReturnType<typeof harness>, body: unknown) => h.call("POST", "/api/files", { body });
+
+  it("is rejected without the launch token and creates nothing", async () => {
+    const h = harness();
+    const response = await h.call("POST", "/api/files", { body: { path: "a.tex", kind: "file" }, headers: { "x-caztor-token": "" } });
+    expect(response.status).toBe(401);
+    expect(await h.call("GET", query("a.tex"))).toHaveProperty("status", 404);
+  });
+
+  it("creates an empty file and a folder", async () => {
+    const h = harness();
+    const file = await create(h, { path: "refs.bib", kind: "file" });
+    expect(file.status).toBe(201);
+    expect(await file.json()).toEqual({ path: "refs.bib", kind: "file" });
+    expect(readFileSync(join(h.root, "refs.bib"), "utf8")).toBe("");
+    const dir = await create(h, { path: "chapters", kind: "dir" });
+    expect(dir.status).toBe(201);
+    const inside = await create(h, { path: "chapters/one.tex", kind: "file" });
+    expect(inside.status).toBe(201);
+  });
+
+  it("rejects a name collision with 409 and a readable message, leaving the existing file unchanged", async () => {
+    const h = harness();
+    writeFileSync(join(h.root, "a.tex"), "keep me");
+    const response = await create(h, { path: "a.tex", kind: "file" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "exists", message: '"a.tex" already exists. Choose another name.' });
+    expect(readFileSync(join(h.root, "a.tex"), "utf8")).toBe("keep me");
+    mkdirSync(join(h.root, "dir"));
+    expect((await create(h, { path: "dir", kind: "dir" })).status).toBe(409);
+  });
+
+  it("answers 404 when the parent folder does not exist", async () => {
+    const h = harness();
+    expect((await create(h, { path: "missing/x.tex", kind: "file" })).status).toBe(404);
+    expect((await create(h, { path: "missing/sub", kind: "dir" })).status).toBe(404);
+  });
+
+  it.each([
+    ["a reserved path", { path: ".git/hooks", kind: "dir" }, 403],
+    ["a traversal path", { path: "../x.tex", kind: "file" }, 403],
+    ["a leading dash", { path: "-x.tex", kind: "file" }, 400],
+    ["an unknown kind", { path: "a.tex", kind: "link" }, 400],
+    ["a missing kind", { path: "a.tex" }, 400],
+    ["a path that is not a string", { path: 4, kind: "file" }, 400],
+  ])("rejects %s", async (_label, body, status) => {
+    const h = harness();
+    expect((await create(h, body)).status).toBe(status);
   });
 });

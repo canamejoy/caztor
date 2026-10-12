@@ -8,6 +8,12 @@ export interface FileStore {
   list(): Promise<FileEntry[]>;
   /** UTF-8 text up to 2 MB: `too_large` and `not_text` otherwise. */
   readText(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
+  write(
+    path: RelPath,
+    bytes: Uint8Array,
+    expect: ContentHash | null | "any",
+  ): Promise<Result<{ hash: ContentHash }, StoreError>>;
+  mkdir(path: RelPath): Promise<Result<void, StoreError>>;
 }
 
 /** Ports and services the routes need. Routes are added slice by slice. */
