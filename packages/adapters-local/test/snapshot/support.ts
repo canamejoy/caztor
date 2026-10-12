@@ -18,17 +18,17 @@ export const FAR_FUTURE = Date.now() + 3_600_000;
 
 /** Wraps a file system so tests can watch or break individual operations. */
 export interface Hooks {
-  readFile?: (path: string) => void;
-  writeFile?: (path: string) => void;
+  readFile?: (path: string) => void | Promise<void>;
+  writeFile?: (path: string) => void | Promise<void>;
 }
 export function hooked(fs: FileSystem, hooks: Hooks): FileSystem {
   return {
     readFile: async (path) => {
-      hooks.readFile?.(path);
+      await hooks.readFile?.(path);
       return fs.readFile(path);
     },
     writeFile: async (path, data, opts) => {
-      hooks.writeFile?.(path);
+      await hooks.writeFile?.(path);
       return fs.writeFile(path, data, opts);
     },
     mkdir: (path, opts) => fs.mkdir(path, opts),

@@ -314,6 +314,64 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
     return referenced;
   }
 
+  interface Conflict {
+    path: RelPath;
+    expected: ContentHash | null;
+    actual: ContentHash | null;
+  }
+
+  /** What a project file is like now, read through the store so containment and links are handled there. */
+  async function currentState(path: RelPath): Promise<{ hash: ContentHash | null; mode: number | null; signature: string | null }> {
+    const read = await options.store.read(path);
+    const full = joinPath(await rootReal(), path);
+    const stats = await fs.stat(full).catch(() => null);
+    if (read.ok) return { hash: read.value.hash, mode: stats?.mode ?? null, signature: stats === null ? null : signatureOf(stats) };
+    if (read.error.code === "not_found") return { hash: null, mode: null, signature: null };
+    return { hash: null, mode: null, signature: stats === null ? null : signatureOf(stats) };
+  }
+
+  /** The stored copy, or null when it is missing or its content no longer matches its name. */
+  async function readCopy(blobs: string, hash: ContentHash): Promise<Uint8Array | null> {
+    try {
+      const bytes = await fs.readFile(joinPath(blobs, blobName(hash)));
+      return (await hashBytes(bytes)) === hash ? bytes : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Creates the folders above `path` that are missing. False when one cannot be created inside the project. */
+  async function ensureParents(path: RelPath): Promise<boolean> {
+    const parts = path.split("/").slice(0, -1);
+    for (let length = 1; length <= parts.length; length += 1) {
+      const made = await options.store.mkdir(parts.slice(0, length).join("/") as RelPath);
+      if (!made.ok && made.error.code !== "exists") return false;
+    }
+    return true;
+  }
+
+  async function putBack(change: StoredChange, blobs: string, force: boolean): Promise<boolean> {
+    if (change.beforeHash === null) return false;
+    const bytes = await readCopy(blobs, change.beforeHash);
+    if (bytes === null || !(await ensureParents(change.path))) return false;
+    const expect = force || (change.change === "modified" && change.afterHash === null) ? "any" : change.change === "deleted" ? null : change.afterHash;
+    const written = await options.store.write(change.path, bytes, expect ?? "any", change.beforeMode === null ? undefined : { mode: change.beforeMode });
+    return written.ok;
+  }
+
+  async function removeCreated(change: StoredChange, force: boolean, existingDirs: ReadonlySet<RelPath>): Promise<boolean> {
+    const removed =
+      force || change.afterHash === null ? await options.store.remove(change.path) : await options.store.remove(change.path, { expect: change.afterHash });
+    if (!removed.ok && !(force && removed.error.code === "not_found")) return false;
+    // Folders the turn added go with their last file; folders that were there before stay.
+    let dir = change.path.slice(0, Math.max(0, change.path.lastIndexOf("/")));
+    while (dir !== "" && !existingDirs.has(dir as RelPath)) {
+      if (!(await options.store.remove(dir as RelPath)).ok) break;
+      dir = dir.slice(0, Math.max(0, dir.lastIndexOf("/")));
+    }
+    return true;
+  }
+
   return {
     capture(turnId) {
       return exclusive(async (): Promise<Result<{ partial: boolean; unprotected: RelPath[] }, { message: string }>> => {
@@ -373,9 +431,9 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
       });
     },
 
-    restore(turnId, _mode) {
+    restore(turnId, mode) {
       return exclusive(async (): Promise<RestoreResult> => {
-        const { blobs, turns } = await storage();
+        const { blobs, turns, safety } = await storage();
         const manifest = await loadTurn(turns, turnId);
         if (manifest === null) return { status: "unavailable", reason: "discarded" };
         if (manifest.state === "undone") return { status: "unavailable", reason: "already_undone" };
@@ -385,15 +443,56 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
         const top = stack.reduce<Manifest | null>((best, candidate) => (best === null || candidate.seq > best.seq ? candidate : best), null);
         if (top?.turnId !== turnId) return { status: "unavailable", reason: "not_latest" };
 
-        const files: RelPath[] = [];
+        // Preflight: nothing is written until every file has been looked at.
+        const conflicts: Conflict[] = [];
+        const plan: StoredChange[] = [];
+        const skipped = new Set<RelPath>();
         for (const change of changes) {
-          if (change.change !== "modified" || change.beforeHash === null) continue;
-          const bytes = await fs.readFile(joinPath(blobs, blobName(change.beforeHash)));
-          const written = await options.store.write(change.path, bytes, "any");
-          if (written.ok) files.push(change.path);
+          if (!change.undoable || (change.change !== "created" && change.beforeHash === null)) {
+            skipped.add(change.path);
+            continue;
+          }
+          const current = await currentState(change.path);
+          const matches =
+            change.afterHash !== null
+              ? current.hash === change.afterHash && current.mode === change.afterMode
+              : current.signature === change.afterSignature;
+          if (matches && !change.mixed) {
+            plan.push(change);
+          } else if (mode === "force") {
+            plan.push(change);
+          } else {
+            conflicts.push({ path: change.path, expected: change.afterHash, actual: current.hash });
+            if (mode === "skip_conflicts") skipped.add(change.path);
+          }
+        }
+        if (mode === "strict" && conflicts.length > 0) return { status: "conflict", conflicts };
+
+        for (const change of plan) {
+          if (change.change === "created" || change.beforeHash === null) continue;
+          if ((await readCopy(blobs, change.beforeHash)) === null) {
+            return { status: "failed", message: `The saved copy of ${change.path} is missing or damaged, so nothing was undone.` };
+          }
+        }
+        if (plan.length > 0) {
+          try {
+            const { manifest: before } = await buildManifest("safety", turnId, 0, blobs, (await latestTurn(turns)).previous);
+            await saveManifest(safety, before);
+          } catch (error) {
+            return { status: "failed", message: `The safety snapshot could not be taken, so nothing was undone: ${errorText(error)}` };
+          }
+        }
+
+        const known = new Set(manifest.dirs);
+        const restored: RelPath[] = [];
+        for (const change of plan) {
+          const done = change.change === "created" ? await removeCreated(change, mode === "force", known) : await putBack(change, blobs, mode === "force");
+          if (done) restored.push(change.path);
+          else skipped.add(change.path);
         }
         await saveManifest(turns, { ...manifest, state: "undone" });
-        return { status: "restored", files, skipped: [] };
+        const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+        return { status: "restored", files: restored.sort(byPath), skipped: [...skipped].sort(byPath) };
       });
     },
   };

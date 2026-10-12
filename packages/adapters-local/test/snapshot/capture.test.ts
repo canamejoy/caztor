@@ -32,7 +32,7 @@ describe.each(implementations)("snapshot capture: %s", (_name, create) => {
 
   it("reuses the hash of a file whose size and modification time did not change", async () => {
     const reads: string[] = [];
-    const t = await setupSnapshots(create, { hooks: { readFile: (path) => reads.push(path) } });
+    const t = await setupSnapshots(create, { hooks: { readFile: (path) => void reads.push(path) } });
     await t.put("a.tex", "one");
     await t.put("b.tex", "two");
     await t.snapshots.capture("t1");
@@ -57,7 +57,7 @@ describe.each(implementations)("snapshot capture: %s", (_name, create) => {
     await probe.put("a.tex", "one");
     const mtime = (await probe.fs.stat(`${probe.project}/a.tex`)).mtimeMs;
 
-    const t = await setupSnapshots(create, { hooks: { readFile: (path) => reads.push(path) }, clockStart: mtime + 10 });
+    const t = await setupSnapshots(create, { hooks: { readFile: (path) => void reads.push(path) }, clockStart: mtime + 10 });
     await t.put("a.tex", "one");
     const written = (await t.fs.stat(`${t.project}/a.tex`)).mtimeMs;
     t.clock.advance(Math.max(0, written - mtime));
