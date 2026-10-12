@@ -134,9 +134,9 @@ export function PdfPreview({ api, engine, compile, prefs }: PdfPreviewProps) {
           </button>
         </div>
         {state.outOfDate ? (
-          <p role="status" aria-label="Preview status" className="preview__stale">
+          <p role="status" aria-label="Preview status" className="preview__stale" title="The last compile did not produce a PDF, so this one does not match your source yet.">
             <Icon name="alert" />
-            Out of date: the last compile did not produce a PDF
+            Out of date
           </p>
         ) : null}
       </div>

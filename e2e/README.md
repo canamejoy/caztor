@@ -11,3 +11,4 @@ CAZTOR_PLAYWRIGHT=/path/to/node_modules/playwright/index.mjs node e2e/dialog.mjs
 ```
 
 - `dialog.mjs`: Tab, Shift+Tab and focus after a confirmed delete.
+- `compile.mjs`: compile, cancel, zoom and scroll kept across a recompile, auto-compile, the out-of-date mark, persisted switches and the watcher after the app's own save (uses the real tectonic with a cached bundle; screenshots go to `$CAZTOR_E2E_OUT`).
