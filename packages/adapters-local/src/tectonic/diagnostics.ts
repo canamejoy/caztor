@@ -109,6 +109,8 @@ export interface RunOutcome {
   diagnostics: Diagnostic[];
   /** The captured stderr, used to explain a failure that printed no located error. */
   stderr: string;
+  /** Whether the run reported downloading support files, which lets a failure be blamed on the network. */
+  downloading: boolean;
 }
 
 const TAIL_LINES = 15;
@@ -118,6 +120,22 @@ const TAIL_CHARS = 2000;
 export function stderrTail(text: string, maxLines = TAIL_LINES): string {
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
   return lines.slice(-maxLines).join("\n").slice(-TAIL_CHARS);
+}
+
+const DOWNLOAD_FAILURE = [
+  /couldn't get it from the internet/i,
+  /error sending request/i,
+  /dns error|failed to lookup address|could not resolve host/i,
+  /connection (refused|reset|closed)/i,
+  /timed out/i,
+  /network is unreachable/i,
+];
+
+export const OFFLINE_MESSAGE = "Could not download LaTeX support files. The first compile needs a network connection.";
+
+/** Recognised from the failure texts recorded offline; a failure while downloading is blamed on the network as a fallback. */
+function downloadFailed(outcome: RunOutcome): boolean {
+  return outcome.downloading || DOWNLOAD_FAILURE.some((pattern) => pattern.test(outcome.stderr));
 }
 
 function synthetic(message: string, stderr: string): Diagnostic {
@@ -142,7 +160,9 @@ export function finalizeRun(outcome: RunOutcome): { status: RunStatus; diagnosti
 
   const diagnostics = [...outcome.diagnostics];
   if (!diagnostics.some((d) => d.severity === "error")) {
-    if (outcome.exitCode !== 0) {
+    if (outcome.exitCode !== 0 && downloadFailed(outcome)) {
+      diagnostics.push(synthetic(OFFLINE_MESSAGE, outcome.stderr));
+    } else if (outcome.exitCode !== 0) {
       diagnostics.push(synthetic(`The LaTeX engine failed (exit code ${outcome.exitCode ?? "none"}) without reporting an error.`, outcome.stderr));
     } else if (!outcome.hasPdf) {
       diagnostics.push(synthetic("The LaTeX engine finished without producing a PDF.", outcome.stderr));
