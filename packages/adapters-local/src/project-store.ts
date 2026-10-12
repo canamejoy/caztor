@@ -1,6 +1,8 @@
 import { hashBytes, parseRelPath, RESERVED_ROOTS } from "@caztor/core";
 import type { ContentHash, FileChange, FileEntry, RelPath, Result, StoreError } from "@caztor/core";
+import { basename, codeOf, createLocator, dirname, failure, fromFsError, joinPath } from "./containment.ts";
 import type { Clock, DirectoryWatcher, FileSystem } from "./infra.ts";
+import { createKeyedLock } from "./keyed-lock.ts";
 import { createProjectWatch } from "./project-watch.ts";
 
 /** Largest file the editor opens. Bigger files are listed but refused by `readText`. */
@@ -56,84 +58,7 @@ export interface ProjectStore {
   rescan(): Promise<void>;
 }
 
-type Failure = { ok: false; error: StoreError };
-type FailureCode = Exclude<StoreError["code"], "conflict">;
-
-function failure(code: FailureCode, path: string): Failure {
-  return { ok: false, error: { code, path } };
-}
-
-function codeOf(error: unknown): string | undefined {
-  return (error as { code?: string } | null)?.code;
-}
-
-/** Maps a Node-style file system failure onto the store's error codes. */
-function codeFromFsError(error: unknown): FailureCode {
-  switch (codeOf(error)) {
-    case "ENOENT":
-      return "not_found";
-    case "EEXIST":
-      return "exists";
-    case "ENOTDIR":
-    case "EISDIR":
-    case "ERR_FS_EISDIR":
-    case "ELOOP":
-    case "ENXIO":
-      return "invalid_path";
-    default:
-      return "io";
-  }
-}
-
-function fromFsError(error: unknown, path: string): Failure {
-  return failure(codeFromFsError(error), path);
-}
-
-function dirname(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index <= 0 ? "/" : path.slice(0, index);
-}
-
-function basename(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
-
-function joinPath(base: string, name: string): string {
-  return base === "/" ? `/${name}` : `${base}/${name}`;
-}
-
 const reservedRoots: readonly string[] = RESERVED_ROOTS;
-
-/**
- * Serializes work per key inside this process. Keys are acquired in sorted order, so two operations that
- * share several keys can never wait on each other.
- */
-function createKeyedLock() {
-  const tails = new Map<string, Promise<void>>();
-
-  async function acquire(key: string): Promise<() => void> {
-    const previous = tails.get(key) ?? Promise.resolve();
-    let release = () => {};
-    const mine = new Promise<void>((resolve) => (release = resolve));
-    const tail = previous.then(() => mine);
-    tails.set(key, tail);
-    await previous;
-    return () => {
-      release();
-      if (tails.get(key) === tail) tails.delete(key);
-    };
-  }
-
-  return async function withLocks<T>(keys: readonly string[], work: () => Promise<T>): Promise<T> {
-    const releases: Array<() => void> = [];
-    try {
-      for (const key of [...new Set(keys)].sort()) releases.push(await acquire(key));
-      return await work();
-    } finally {
-      for (const release of releases.reverse()) release();
-    }
-  };
-}
 
 /**
  * Project files on disk, confined to one root. Every path is validated, then resolved with `realpath`
@@ -148,57 +73,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     return typeof flag === "function" ? flag() : (flag ?? false);
   }
 
-  /** Real path of the deepest existing ancestor of `path`, followed by the names that do not exist yet. */
-  async function resolveDeep(path: string): Promise<Result<string, FailureCode>> {
-    const missing: string[] = [];
-    let candidate = path;
-    for (;;) {
-      try {
-        const real = await fs.realpath(candidate);
-        return { ok: true, value: missing.reduce(joinPath, real) };
-      } catch (error) {
-        const code = codeOf(error);
-        if (code === "ENOENT") {
-          // A link whose target does not exist cannot be shown to stay inside the root.
-          const dangling = await fs.lstat(candidate).then(
-            () => true,
-            () => false,
-          );
-          if (dangling) return { ok: false, error: "outside_root" };
-          if (candidate === "/") return { ok: false, error: "io" };
-          missing.unshift(basename(candidate));
-          candidate = dirname(candidate);
-        } else {
-          return { ok: false, error: codeFromFsError(error) };
-        }
-      }
-    }
-  }
-
-  /**
-   * Validates `input` and returns its real location inside the project. With `followFinal: false` a final
-   * link is not resolved, so rename and remove act on the link itself.
-   */
-  async function locate(input: string, followFinal = true): Promise<Result<string, StoreError>> {
-    const parsed = parseRelPath(input);
-    if (!parsed.ok) return parsed;
-    // Temporary files are never listed, so a user path with the prefix would be accepted and then invisible.
-    if (parsed.value.split("/").some((segment) => segment.startsWith(TEMP_PREFIX))) return failure("hidden", input);
-    let rootReal: string;
-    try {
-      rootReal = await fs.realpath(root);
-    } catch {
-      return failure("io", input);
-    }
-    const full = joinPath(rootReal, parsed.value);
-    const resolved = await resolveDeep(followFinal ? full : dirname(full));
-    if (!resolved.ok) return failure(resolved.error, input);
-    const real = followFinal ? resolved.value : joinPath(resolved.value, basename(full));
-    if (real !== rootReal && !real.startsWith(`${rootReal}/`)) return failure("outside_root", input);
-    const first = real.slice(rootReal.length + 1).split("/")[0] ?? "";
-    if (reservedRoots.includes(first.toLowerCase())) return failure("hidden", input);
-    return { ok: true, value: real };
-  }
+  const locate = createLocator({ fs, root, hiddenSegmentPrefix: TEMP_PREFIX });
 
   async function readRegular(path: RelPath, textOnly: boolean) {
     const located = await locate(path);
