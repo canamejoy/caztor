@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, FileEntry, Session, Settings } from "../api/types.ts";
+import type { ApiClient, FileEntry, ServerEvent, Session, Settings } from "../api/types.ts";
 
 export interface FakeApiInit {
   projectName?: string;
@@ -20,6 +20,10 @@ export interface FakeApi {
   /** Makes every request fail until `recover` is called. */
   failAll(error: ApiError): void;
   recover(): void;
+  /** Delivers a server event to every subscriber. */
+  emit(event: ServerEvent): void;
+  /** How many listeners are subscribed right now. */
+  subscribers(): number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -41,6 +45,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
   const calls: string[] = [];
   let next: ApiError | null = null;
   let always: ApiError | null = null;
+  const listeners = new Set<(event: ServerEvent) => void>();
 
   async function begin(call: string): Promise<void> {
     calls.push(call);
@@ -110,6 +115,10 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       if (find(path) !== undefined) throw exists(path);
       state.files.push({ path: path as RelPath, kind: "file", size: bytes.length });
     },
+    subscribeEvents(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
   };
 
   return {
@@ -119,5 +128,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     failNext: (error) => void (next = error),
     failAll: (error) => void (always = error),
     recover: () => void (always = null),
+    emit: (event) => listeners.forEach((listener) => listener(event)),
+    subscribers: () => listeners.size,
   };
 }

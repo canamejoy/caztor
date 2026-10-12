@@ -36,10 +36,15 @@ export function useFileList(api: ApiClient): { list: FileList; reload: () => voi
   useEffect(() => {
     alive.current = true;
     reload();
+    // Changes made outside the tree (an agent, another editor) arrive as events; after a reconnect some may be missing.
+    const unsubscribe = api.subscribeEvents((event) => {
+      if (event.event === "file_changed" || event.event === "stream_resumed") reload();
+    });
     return () => {
       alive.current = false;
+      unsubscribe();
     };
-  }, [reload]);
+  }, [api, reload]);
 
   return { list, reload };
 }

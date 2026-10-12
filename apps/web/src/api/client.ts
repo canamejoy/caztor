@@ -1,4 +1,5 @@
-import type { ApiClient, FileContent, FileEntry, Session, Settings } from "./types.ts";
+import { createSseParser } from "./sse-parser.ts";
+import type { ApiClient, FileContent, FileEntry, ServerEvent, Session, Settings } from "./types.ts";
 
 export const TOKEN_HEADER = "X-Caztor-Token";
 
@@ -22,7 +23,12 @@ export class ApiError extends Error {
 export interface ApiClientOptions {
   token: string;
   fetch?: typeof fetch;
+  /** Pause between reconnection attempts. Tests replace it. */
+  wait?: (ms: number) => Promise<void>;
 }
+
+const FIRST_RETRY_MS = 1000;
+const LONGEST_RETRY_MS = 10_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -66,6 +72,36 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     return (await response.json()) as T;
   }
 
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  /** Reads the event stream until `signal` aborts, reconnecting with a growing pause after any failure. */
+  async function follow(listener: (event: ServerEvent) => void, signal: AbortSignal): Promise<void> {
+    let pause = FIRST_RETRY_MS;
+    let attempts = 0;
+    while (!signal.aborted) {
+      try {
+        const response = await doFetch("/api/events", { headers: { [TOKEN_HEADER]: options.token, Accept: "text/event-stream" }, signal });
+        if (!response.ok || response.body === null) throw new Error(`event stream refused (${response.status})`);
+        if (attempts > 0) listener({ id: null, event: "stream_resumed", data: null });
+        pause = FIRST_RETRY_MS;
+        const parser = createSseParser(listener);
+        const decoder = new TextDecoder();
+        const reader = response.body.getReader();
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          parser.feed(decoder.decode(chunk.value, { stream: true }));
+        }
+      } catch {
+        // Aborted, unreachable or refused: fall through to the pause below.
+      }
+      attempts += 1;
+      if (signal.aborted) return;
+      await wait(pause);
+      pause = Math.min(pause * 2, LONGEST_RETRY_MS);
+    }
+  }
+
   const json = (value: unknown) => ({ type: "application/json", data: JSON.stringify(value) });
   const query = (params: Record<string, string>) => new URLSearchParams(params).toString().replaceAll("+", "%20");
 
@@ -85,6 +121,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     async uploadFile(path, bytes) {
       await request("POST", `/api/files/upload?${query({ path })}`, { type: "application/octet-stream", data: bytes as Uint8Array<ArrayBuffer> });
+    },
+    subscribeEvents(listener) {
+      const controller = new AbortController();
+      void follow(listener, controller.signal);
+      return () => controller.abort();
     },
   };
 }

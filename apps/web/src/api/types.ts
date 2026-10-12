@@ -28,7 +28,7 @@ export interface FileContent {
   hash: string;
 }
 
-/** A server event as read from the stream. */
+/** A server event as read from the stream. The client also emits `stream_resumed` after it had to reconnect. */
 export interface ServerEvent {
   id: number | null;
   event: string;
@@ -48,4 +48,10 @@ export interface ApiClient {
   renameEntry(from: string, to: string): Promise<void>;
   deleteEntry(path: string, options: { recursive: boolean }): Promise<void>;
   uploadFile(path: string, bytes: Uint8Array): Promise<void>;
+  /**
+   * Streams server events to `listener` until the returned function is called. The connection is read with `fetch`
+   * (the token header cannot be sent by `EventSource`) and reopened after a failure; `stream_resumed` tells the
+   * listener that events may have been missed in between.
+   */
+  subscribeEvents(listener: (event: ServerEvent) => void): () => void;
 }
