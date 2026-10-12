@@ -1,6 +1,7 @@
 import { hashBytes, parseRelPath, RESERVED_ROOTS } from "@caztor/core";
-import type { ContentHash, FileEntry, RelPath, Result, StoreError } from "@caztor/core";
-import type { FileSystem } from "./infra.ts";
+import type { ContentHash, FileChange, FileEntry, RelPath, Result, StoreError } from "@caztor/core";
+import type { Clock, DirectoryWatcher, FileSystem } from "./infra.ts";
+import { createProjectWatch } from "./project-watch.ts";
 
 /** Largest file the editor opens. Bigger files are listed but refused by `readText`. */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
@@ -20,9 +21,13 @@ export interface ProjectStoreOptions {
   root: string;
   /** Whether the top-level `AGENTS.md` was created by Caztor; only then is it hidden from the tree. */
   agentsMdCreatedByCaztor?: boolean | (() => boolean | Promise<boolean>);
+  /** Needed by `watch`: reports file system changes below the project folder. */
+  watcher?: DirectoryWatcher;
+  /** Needed by `watch`: times the merging of events and the periodic rescan. */
+  clock?: Clock;
 }
 
-/** The file operations of the local project store (the watcher is added with the editor conflict slice). */
+/** The file operations of the local project store. */
 export interface ProjectStore {
   list(): Promise<FileEntry[]>;
   read(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
@@ -40,6 +45,15 @@ export interface ProjectStore {
   rename(from: RelPath, to: RelPath): Promise<Result<void, StoreError>>;
   /** A folder with content needs `recursive: true`. A link is removed itself, never its target. */
   remove(path: RelPath, opts?: { recursive: boolean }): Promise<Result<void, StoreError>>;
+  /**
+   * Reports changes made to the project by anyone (the user's editor, an agent, this store). Each change names a
+   * file with its new content hash, or a null hash when it is gone. Needs the `watcher` and `clock` options.
+   * Events from the operating system are hints that are confirmed against the files, and a periodic rescan backs
+   * them up. Hidden and reserved paths and temporary files are never reported. Returns the function that stops it.
+   */
+  watch(onChange: (change: FileChange) => void): () => void;
+  /** Looks at every file now and reports what changed since it was last seen. Does nothing while nobody watches. */
+  rescan(): Promise<void>;
 }
 
 type Failure = { ok: false; error: StoreError };
@@ -284,7 +298,36 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     return { ok: true, value: { hash: await hashBytes(bytes) } };
   }
 
-  return {
+  const projectWatch =
+    options.watcher === undefined || options.clock === undefined
+      ? null
+      : createProjectWatch({
+          watcher: options.watcher,
+          clock: options.clock,
+          host: {
+            root: () => fs.realpath(root),
+            list: () => store.list(),
+            async signature(path) {
+              const located = await locate(path, false);
+              if (!located.ok) return null;
+              if (path === "AGENTS.md" && (await hidesAgentsMd())) return null;
+              try {
+                const stats = await fs.lstat(located.value);
+                if (stats.isSymbolicLink()) return null;
+                if (stats.isDirectory()) return "dir";
+                return stats.isFile() ? `${stats.size}:${stats.mtimeMs}` : null;
+              } catch {
+                return null;
+              }
+            },
+            async hash(path) {
+              const read = await readRegular(path as RelPath, false);
+              return read.ok ? read.value.hash : null;
+            },
+          },
+        });
+
+  const store: ProjectStore = {
     async list() {
       const out: FileEntry[] = [];
       await walk(await fs.realpath(root), "", await hidesAgentsMd(), out);
@@ -345,7 +388,17 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
         return fromFsError(error, path);
       }
     },
+
+    watch(onChange) {
+      if (projectWatch === null) throw new Error("Watching the project needs a watcher and a clock in the store options.");
+      return projectWatch.watch(onChange);
+    },
+
+    async rescan() {
+      await projectWatch?.rescan();
+    },
   };
+  return store;
 }
 
 function isUtf8Text(bytes: Uint8Array): boolean {

@@ -1,0 +1,232 @@
+import type { ContentHash, FileChange, FileEntry, RelPath } from "@caztor/core";
+import type { Clock, DirectoryWatcher } from "./infra.ts";
+
+/** Pause that merges a burst of file system events into one look at the files. */
+export const WATCH_DEBOUNCE_MS = 100;
+
+/** Period of the rescan that backs up the watcher, which can miss changes (or see nothing at all) on some file systems. */
+export const RESCAN_INTERVAL_MS = 5000;
+
+/** What the watcher needs to know about the project; the project store provides it with all its containment rules. */
+export interface WatchHost {
+  /** Real path of the project folder, the folder to watch. */
+  root(): Promise<string>;
+  /** The visible files and folders: no hidden or reserved entries, no links. */
+  list(): Promise<FileEntry[]>;
+  /**
+   * Identifies the current version of the entry at a path given by the file system, or null when there is nothing
+   * to report there: it is missing, hidden, reserved, outside the project, a link or a temporary file. A file is
+   * identified by its size and modification time, a folder by `"dir"`.
+   */
+  signature(path: string): Promise<string | null>;
+  /** The content hash of a visible file, or null when it cannot be read as one. */
+  hash(path: string): Promise<ContentHash | null>;
+}
+
+export interface ProjectWatchOptions {
+  host: WatchHost;
+  watcher: DirectoryWatcher;
+  clock: Clock;
+  debounceMs?: number;
+  rescanMs?: number;
+}
+
+export interface ProjectWatch {
+  /**
+   * Starts watching with the first listener and stops with the last. Each change names a path with the hash of its
+   * new content, or a null hash when the file is gone (or the path is a folder).
+   */
+  watch(onChange: (change: FileChange) => void): () => void;
+  /** Compares every visible file with what was last seen and reports the differences. Does nothing while nobody watches. */
+  rescan(): Promise<void>;
+}
+
+/** Everything that belongs to one period of watching; a stopped run can never report again. */
+interface Run {
+  active: boolean;
+  /** Version identity of every known file, and the folders known to exist. */
+  files: Map<string, string>;
+  dirs: Set<string>;
+  pending: Set<string>;
+  /** An event named no file, so the whole project must be looked at. */
+  everything: boolean;
+  cancelFlush: (() => void) | null;
+  cancelRescan: (() => void) | null;
+  closeWatcher: (() => void) | null;
+  queue: Promise<void>;
+}
+
+export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
+  const { host, watcher, clock } = options;
+  const debounceMs = options.debounceMs ?? WATCH_DEBOUNCE_MS;
+  const rescanMs = options.rescanMs ?? RESCAN_INTERVAL_MS;
+  const listeners = new Set<(change: FileChange) => void>();
+  let run: Run | null = null;
+
+  function emit(current: Run, path: string, hash: ContentHash | null): void {
+    if (!current.active) return;
+    const change: FileChange = { path: path as RelPath, hash };
+    for (const listener of [...listeners]) {
+      try {
+        listener(change);
+      } catch {
+        // One failing listener must not stop the others or the watch.
+      }
+    }
+  }
+
+  /** Tasks of one run never overlap, so the known state is only ever changed by one of them at a time. */
+  function enqueue(current: Run, task: () => Promise<void>): Promise<void> {
+    const next = current.queue.then(() => (current.active ? task() : undefined)).catch(() => {});
+    current.queue = next;
+    return next;
+  }
+
+  /** Looks at every visible entry. With `report` off it only learns what exists. */
+  async function scan(current: Run, report: boolean): Promise<void> {
+    const entries = await host.list();
+    const seenFiles = new Set<string>();
+    const seenDirs = new Set<string>();
+    const changed: Array<[string, ContentHash | null]> = [];
+    for (const entry of entries) {
+      if (!current.active) return;
+      if (entry.kind === "dir") {
+        seenDirs.add(entry.path);
+        if (report && !current.dirs.has(entry.path)) changed.push([entry.path, null]);
+        continue;
+      }
+      const signature = await host.signature(entry.path);
+      if (signature === null) continue;
+      seenFiles.add(entry.path);
+      if (current.files.get(entry.path) === signature) continue;
+      current.files.set(entry.path, signature);
+      if (!report) continue;
+      const hash = await host.hash(entry.path);
+      if (hash !== null) changed.push([entry.path, hash]);
+    }
+    if (!current.active) return;
+    for (const path of [...current.files.keys()]) {
+      if (seenFiles.has(path)) continue;
+      current.files.delete(path);
+      if (report) changed.push([path, null]);
+    }
+    for (const path of current.dirs) {
+      if (!seenDirs.has(path) && report) changed.push([path, null]);
+    }
+    current.dirs = seenDirs;
+    for (const [path, hash] of changed) emit(current, path, hash);
+  }
+
+  /** Looks at one path named by an event. Returns true when the whole project has to be scanned to find what changed. */
+  async function refresh(current: Run, path: string): Promise<boolean> {
+    const signature = await host.signature(path);
+    if (!current.active) return false;
+    if (signature === null) {
+      // Gone, or never something to report. A folder that went away takes the files known below it along.
+      const prefix = `${path}/`;
+      for (const known of [...current.files.keys()]) {
+        if (known !== path && !known.startsWith(prefix)) continue;
+        current.files.delete(known);
+        emit(current, known, null);
+      }
+      for (const known of [...current.dirs]) {
+        if (known !== path && !known.startsWith(prefix)) continue;
+        current.dirs.delete(known);
+        emit(current, known, null);
+      }
+      return false;
+    }
+    if (signature === "dir") return !current.dirs.has(path);
+    if (current.files.get(path) === signature) return false;
+    const hash = await host.hash(path);
+    current.files.set(path, signature);
+    if (hash !== null) emit(current, path, hash);
+    return false;
+  }
+
+  function flush(current: Run): void {
+    current.cancelFlush = null;
+    const paths = [...current.pending];
+    current.pending.clear();
+    let everything = current.everything;
+    current.everything = false;
+    void enqueue(current, async () => {
+      for (const path of paths) everything = (await refresh(current, path)) || everything;
+      if (everything) await scan(current, true);
+    });
+  }
+
+  function onEvent(current: Run, path: string | null): void {
+    if (!current.active) return;
+    // An event without a file name could be anything: look at the whole project.
+    if (path === null) current.everything = true;
+    else current.pending.add(path);
+    current.cancelFlush ??= clock.setTimeout(() => flush(current), debounceMs);
+  }
+
+  function armRescan(current: Run): void {
+    if (!current.active) return;
+    current.cancelRescan = clock.setTimeout(() => {
+      current.cancelRescan = null;
+      void enqueue(current, () => scan(current, true)).then(() => armRescan(current));
+    }, rescanMs);
+  }
+
+  function start(): Run {
+    const current: Run = {
+      active: true,
+      files: new Map(),
+      dirs: new Set(),
+      pending: new Set(),
+      everything: false,
+      cancelFlush: null,
+      cancelRescan: null,
+      closeWatcher: null,
+      queue: Promise.resolve(),
+    };
+    void enqueue(current, async () => {
+      const root = await host.root();
+      if (!current.active) return;
+      try {
+        current.closeWatcher = watcher.watch(
+          root,
+          (path) => onEvent(current, path),
+          // A watcher that fails while running leaves the periodic rescan as the only source of changes.
+          () => {},
+        );
+      } catch {
+        // Recursive watching is not available here; the periodic rescan covers it.
+      }
+      await scan(current, false);
+      armRescan(current);
+    });
+    return current;
+  }
+
+  function stop(current: Run): void {
+    current.active = false;
+    current.cancelFlush?.();
+    current.cancelRescan?.();
+    current.closeWatcher?.();
+    current.pending.clear();
+    current.files.clear();
+    current.dirs.clear();
+  }
+
+  return {
+    watch(onChange) {
+      listeners.add(onChange);
+      run ??= start();
+      return () => {
+        if (!listeners.delete(onChange) || listeners.size > 0 || run === null) return;
+        stop(run);
+        run = null;
+      };
+    },
+    async rescan() {
+      const current = run;
+      if (current === null) return;
+      await enqueue(current, () => scan(current, true));
+    },
+  };
+}
