@@ -55,6 +55,24 @@
   --color-success: #1a7f4b;
   --color-backdrop: rgb(15 20 28 / 0.45);
   --shadow-dialog: 0 12px 32px rgb(15 20 28 / 0.22);
+
+  /* Editor surface and syntax colors */
+  --editor-font-size: 0.875rem;
+  --editor-line-height: 1.6;
+  --editor-active-line: #f0f4fc;
+  --editor-selection: #b9d0fb;
+  --editor-selection-inactive: #dde3ee;
+  --editor-gutter-text: #7b8695;
+  --editor-added: #dff3e8;
+  --editor-removed: #fbe3e0;
+  --syntax-command: #1f4fc4;
+  --syntax-keyword: #7a35b5;
+  --syntax-comment: #66717f;
+  --syntax-string: #17703f;
+  --syntax-number: #a8500a;
+  --syntax-property: #0c6a82;
+  --syntax-bracket: #7a8493;
+  --syntax-variable: #8a3a63;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -76,5 +94,20 @@
     --color-success: #5fd197;
     --color-backdrop: rgb(0 0 0 / 0.6);
     --shadow-dialog: 0 12px 32px rgb(0 0 0 / 0.55);
+
+    --editor-active-line: #1e242d;
+    --editor-selection: #2f4f8f;
+    --editor-selection-inactive: #29313d;
+    --editor-gutter-text: #6f7b8c;
+    --editor-added: #1c3a2b;
+    --editor-removed: #43211f;
+    --syntax-command: #8db2ff;
+    --syntax-keyword: #c9a0f0;
+    --syntax-comment: #8793a4;
+    --syntax-string: #7fd6a2;
+    --syntax-number: #f0a766;
+    --syntax-property: #6fcfe6;
+    --syntax-bracket: #8a95a5;
+    --syntax-variable: #f09bc2;
   }
 }
