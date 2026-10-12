@@ -110,6 +110,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     patchSettings: async (patch) => (await request<{ settings: Settings }>("PATCH", "/api/settings", json(patch))).settings,
     listFiles: async () => (await request<{ entries: FileEntry[] }>("GET", "/api/files")).entries,
     readFile: (path) => request<FileContent>("GET", `/api/files/content?${query({ path })}`),
+    async writeFile(path, content, baseHash) {
+      const saved = await request<{ hash: string }>("PUT", `/api/files/content?${query({ path })}`, json({ content, baseHash }));
+      return { hash: saved.hash };
+    },
     async createEntry(path, kind) {
       await request("POST", "/api/files", json({ path, kind }));
     },

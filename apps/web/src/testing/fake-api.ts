@@ -20,6 +20,10 @@ export interface FakeApi {
   /** Makes every request fail until `recover` is called. */
   failAll(error: ApiError): void;
   recover(): void;
+  /** Changes a file the way another program would: new text and a new hash, without any event. */
+  changeOnDisk(path: string, content: string): string;
+  /** The text and hash currently on the fake disk, or undefined. */
+  disk(path: string): { content: string; hash: string } | undefined;
   /** Delivers a server event to every subscriber. */
   emit(event: ServerEvent): void;
   /** How many listeners are subscribed right now. */
@@ -42,6 +46,9 @@ export function apiError(code: string, message: string, status = 400, path?: str
 export function createFakeApi(init: FakeApiInit = {}): FakeApi {
   const state = { files: [...(init.files ?? [])], settings: { ...DEFAULT_SETTINGS, ...init.settings } };
   const contents = { ...init.contents };
+  const revisions: Record<string, number> = {};
+  const hashOf = (path: string) => `sha256:${path}#${revisions[path] ?? 0}`;
+  const touch = (path: string) => void (revisions[path] = (revisions[path] ?? 0) + 1);
   const calls: string[] = [];
   let next: ApiError | null = null;
   let always: ApiError | null = null;
@@ -80,7 +87,19 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     async readFile(path) {
       await begin(`readFile ${path}`);
       if (find(path) === undefined) throw missing(path);
-      return { path, content: contents[path] ?? "", hash: "sha256:fake" };
+      return { path, content: contents[path] ?? "", hash: hashOf(path) };
+    },
+    async writeFile(path, content, baseHash) {
+      await begin(`writeFile ${path} ${baseHash ?? "null"}`);
+      const entry = find(path);
+      if (entry === undefined && baseHash !== null) throw missing(path);
+      if (entry !== undefined && baseHash !== hashOf(path)) {
+        throw new ApiError({ status: 409, code: "conflict", message: `"${path}" changed on disk since it was opened.`, path, currentHash: hashOf(path) });
+      }
+      if (entry === undefined) state.files.push({ path: path as RelPath, kind: "file", size: content.length });
+      contents[path] = content;
+      touch(path);
+      return { hash: hashOf(path) };
     },
     async createEntry(path, kind) {
       await begin(`createEntry ${path} ${kind}`);
@@ -128,6 +147,12 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     failNext: (error) => void (next = error),
     failAll: (error) => void (always = error),
     recover: () => void (always = null),
+    changeOnDisk(path, content) {
+      contents[path] = content;
+      touch(path);
+      return hashOf(path);
+    },
+    disk: (path) => (path in contents ? { content: contents[path] ?? "", hash: hashOf(path) } : undefined),
     emit: (event) => listeners.forEach((listener) => listener(event)),
     subscribers: () => listeners.size,
   };

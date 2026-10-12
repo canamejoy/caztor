@@ -125,4 +125,22 @@ describe("api client", () => {
     expect(await createApiClient({ token: TOKEN, fetch: fetchFn }).getSession()).toEqual(session);
     expect(requests[0]?.url).toBe("/api/session");
   });
+
+  it("saves text with the hash it was based on and returns the new hash", async () => {
+    const { fetchFn, requests } = fakeFetch(json({ path: "my dir/a.tex", hash: "sha256:bb" }), json({ path: "n.tex", hash: "sha256:cc" }));
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    expect(await client.writeFile("my dir/a.tex", "text", "sha256:aa")).toEqual({ hash: "sha256:bb" });
+    expect(await client.writeFile("n.tex", "", null)).toEqual({ hash: "sha256:cc" });
+
+    expect(requests.map((request) => [request.method, request.url, request.headers["content-type"], request.body])).toEqual([
+      ["PUT", "/api/files/content?path=my%20dir%2Fa.tex", "application/json", JSON.stringify({ content: "text", baseHash: "sha256:aa" })],
+      ["PUT", "/api/files/content?path=n.tex", "application/json", JSON.stringify({ content: "", baseHash: null })],
+    ]);
+  });
+
+  it("reports a save conflict with the hash now on disk", async () => {
+    const { fetchFn } = fakeFetch(json({ error: "conflict", message: '"a.tex" changed on disk.', path: "a.tex", currentHash: "sha256:new" }, 409));
+    const failure = await createApiClient({ token: TOKEN, fetch: fetchFn }).writeFile("a.tex", "x", "sha256:old").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ status: 409, code: "conflict", currentHash: "sha256:new" });
+  });
 });

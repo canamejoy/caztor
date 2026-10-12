@@ -81,7 +81,7 @@ describe("FileTree opening files", () => {
     await user.click(await screen.findByRole("button", { name: /^main\.tex/ }));
 
     expect(fake.calls).toContain("readFile main.tex");
-    expect(onOpen).toHaveBeenCalledWith({ path: "main.tex", content: "\\documentclass{article}", hash: "sha256:fake" });
+    expect(onOpen).toHaveBeenCalledWith({ path: "main.tex", content: "\\documentclass{article}", hash: "sha256:main.tex#0" });
   });
 
   it("marks the selected file for assistive technology", async () => {

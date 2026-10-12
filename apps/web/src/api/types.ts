@@ -44,6 +44,11 @@ export interface ApiClient {
   patchSettings(patch: Partial<Settings>): Promise<Settings>;
   listFiles(): Promise<FileEntry[]>;
   readFile(path: string): Promise<FileContent>;
+  /**
+   * Replaces the text of a file if its hash is still `baseHash` (null: the file must not exist yet). A file that
+   * changed on disk meanwhile fails with an `ApiError` whose code is `conflict` and whose `currentHash` is the new hash.
+   */
+  writeFile(path: string, content: string, baseHash: string | null): Promise<{ hash: string }>;
   createEntry(path: string, kind: "file" | "dir"): Promise<void>;
   renameEntry(from: string, to: string): Promise<void>;
   deleteEntry(path: string, options: { recursive: boolean }): Promise<void>;
