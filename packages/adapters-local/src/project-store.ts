@@ -31,6 +31,12 @@ export interface ProjectStore {
     bytes: Uint8Array,
     expect: ContentHash | null | "any",
   ): Promise<Result<{ hash: ContentHash }, StoreError>>;
+  /** Creates one folder; the parent must exist. */
+  mkdir(path: RelPath): Promise<Result<void, StoreError>>;
+  /** Files and folders. Never replaces an existing entry. */
+  rename(from: RelPath, to: RelPath): Promise<Result<void, StoreError>>;
+  /** A folder with content needs `recursive: true`. A link is removed itself, never its target. */
+  remove(path: RelPath, opts?: { recursive: boolean }): Promise<Result<void, StoreError>>;
 }
 
 type Failure = { ok: false; error: StoreError };
@@ -232,6 +238,49 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
         return fromFsError(error, path);
       }
       return { ok: true, value: { hash: await hashBytes(bytes) } };
+    },
+
+    async mkdir(path) {
+      const located = await locate(path);
+      if (!located.ok) return located;
+      try {
+        await fs.mkdir(located.value);
+        return { ok: true, value: undefined };
+      } catch (error) {
+        return fromFsError(error, path);
+      }
+    },
+
+    async rename(from, to) {
+      const source = await locate(from, false);
+      if (!source.ok) return source;
+      const destination = await locate(to, false);
+      if (!destination.ok) return destination;
+      if (to.startsWith(`${from}/`)) return failure("invalid_path", to);
+      try {
+        await fs.lstat(source.value);
+        if (await exists(destination.value)) return failure("exists", to);
+        await fs.rename(source.value, destination.value);
+        return { ok: true, value: undefined };
+      } catch (error) {
+        return fromFsError(error, from);
+      }
+    },
+
+    async remove(path, opts) {
+      const located = await locate(path, false);
+      if (!located.ok) return located;
+      try {
+        const stats = await fs.lstat(located.value);
+        const recursive = opts?.recursive ?? false;
+        if (stats.isDirectory() && !recursive && (await fs.readdir(located.value)).length > 0) {
+          return failure("invalid_path", path);
+        }
+        await fs.rm(located.value, { recursive: stats.isDirectory() });
+        return { ok: true, value: undefined };
+      } catch (error) {
+        return fromFsError(error, path);
+      }
     },
   };
 }

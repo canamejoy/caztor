@@ -161,4 +161,121 @@ describe.each(implementations)("project store writes and containment: %s", (_nam
       expect((await store.list()).map((entry) => entry.path)).toEqual(["a.tex"]);
     });
   });
+
+  describe("mkdir", () => {
+    it("creates a folder and refuses an existing one, a missing parent and reserved or escaping locations", async () => {
+      const { store, project, outside, fs, symlink } = await setup();
+      expect(await store.mkdir(rel("chapters"))).toEqual({ ok: true, value: undefined });
+      expect((await fs.stat(`${project}/chapters`)).isDirectory()).toBe(true);
+      expect(await store.mkdir(rel("chapters"))).toMatchObject({ ok: false, error: { code: "exists" } });
+      expect(await store.mkdir(rel("a/b"))).toMatchObject({ ok: false, error: { code: "not_found" } });
+      expect(await store.mkdir(rel(".git"))).toMatchObject({ ok: false, error: { code: "hidden" } });
+
+      symlink(outside, `${project}/escape`);
+      expect(await store.mkdir(rel("escape/made"))).toMatchObject({ ok: false, error: { code: "outside_root" } });
+      expect(await store.mkdir(rel("../made"))).toMatchObject({ ok: false, error: { code: "outside_root" } });
+      expect((await fs.readdir(outside)).map((entry) => entry.name)).toEqual(["secret.txt"]);
+    });
+  });
+
+  describe("rename", () => {
+    it("renames a file and a folder together with its children", async () => {
+      const { store, project, fs, text } = await setup();
+      await fs.writeFile(`${project}/refs.bib`, encode("bib"));
+      await fs.mkdir(`${project}/old`);
+      await fs.writeFile(`${project}/old/a.tex`, encode("a"));
+
+      expect(await store.rename(rel("refs.bib"), rel("bib.bib"))).toEqual({ ok: true, value: undefined });
+      expect(await store.rename(rel("old"), rel("new"))).toEqual({ ok: true, value: undefined });
+      expect(await text(`${project}/bib.bib`)).toBe("bib");
+      expect(await text(`${project}/new/a.tex`)).toBe("a");
+      expect((await store.list()).map((entry) => entry.path)).toEqual(["bib.bib", "new", "new/a.tex"]);
+    });
+
+    it("rejects a name collision for a file or a folder and leaves both untouched", async () => {
+      const { store, project, fs, text } = await setup();
+      await fs.writeFile(`${project}/a.tex`, encode("a"));
+      await fs.writeFile(`${project}/b.tex`, encode("b"));
+      await fs.mkdir(`${project}/dir`);
+
+      expect(await store.rename(rel("b.tex"), rel("a.tex"))).toMatchObject({ ok: false, error: { code: "exists" } });
+      expect(await store.rename(rel("b.tex"), rel("dir"))).toMatchObject({ ok: false, error: { code: "exists" } });
+      expect(await text(`${project}/a.tex`)).toBe("a");
+      expect(await text(`${project}/b.tex`)).toBe("b");
+    });
+
+    it("reports a missing source or destination folder", async () => {
+      const { store, project, fs } = await setup();
+      await fs.writeFile(`${project}/a.tex`, encode("a"));
+      expect(await store.rename(rel("nope.tex"), rel("x.tex"))).toMatchObject({ ok: false, error: { code: "not_found" } });
+      expect(await store.rename(rel("a.tex"), rel("missing/x.tex"))).toMatchObject({ ok: false, error: { code: "not_found" } });
+    });
+
+    it("refuses reserved sources and destinations, escaping destinations and moving a folder into itself", async () => {
+      const { store, project, outside, fs, symlink } = await setup();
+      await fs.writeFile(`${project}/a.tex`, encode("a"));
+      await fs.mkdir(`${project}/dir`);
+      await fs.mkdir(`${project}/.git`);
+      symlink(outside, `${project}/escape`);
+
+      expect(await store.rename(rel("a.tex"), rel(".git/a.tex"))).toMatchObject({ ok: false, error: { code: "hidden" } });
+      expect(await store.rename(rel(".git"), rel("git"))).toMatchObject({ ok: false, error: { code: "hidden" } });
+      expect(await store.rename(rel("a.tex"), rel("escape/a.tex"))).toMatchObject({ ok: false, error: { code: "outside_root" } });
+      expect(await store.rename(rel("a.tex"), rel("../a.tex"))).toMatchObject({ ok: false, error: { code: "outside_root" } });
+      expect(await store.rename(rel("dir"), rel("dir/inner"))).toMatchObject({ ok: false, error: { code: "invalid_path" } });
+      expect((await fs.readdir(outside)).map((entry) => entry.name)).toEqual(["secret.txt"]);
+    });
+
+    it("moves a link that points outside as a link, without touching its target", async () => {
+      const { store, project, outside, symlink, fs } = await setup();
+      symlink(`${outside}/secret.txt`, `${project}/leak.txt`);
+      expect((await store.rename(rel("leak.txt"), rel("moved.txt"))).ok).toBe(true);
+      expect((await fs.lstat(`${project}/moved.txt`)).isSymbolicLink()).toBe(true);
+      expect(decode(await fs.readFile(`${outside}/secret.txt`))).toBe("secret");
+    });
+  });
+
+  describe("remove", () => {
+    it("removes a file, an empty folder and, when asked, a folder with everything in it", async () => {
+      const { store, project, fs } = await setup();
+      await fs.writeFile(`${project}/a.tex`, encode("a"));
+      await fs.mkdir(`${project}/empty`);
+      await fs.mkdir(`${project}/full/deep`, { recursive: true });
+      await fs.writeFile(`${project}/full/deep/b.tex`, encode("b"));
+
+      expect(await store.remove(rel("a.tex"))).toEqual({ ok: true, value: undefined });
+      expect(await store.remove(rel("empty"))).toEqual({ ok: true, value: undefined });
+      expect(await store.remove(rel("full"), { recursive: true })).toEqual({ ok: true, value: undefined });
+      expect(await fs.readdir(project)).toEqual([]);
+    });
+
+    it("keeps a folder with content when recursive is not requested", async () => {
+      const { store, project, fs } = await setup();
+      await fs.mkdir(`${project}/full`);
+      await fs.writeFile(`${project}/full/b.tex`, encode("b"));
+      expect(await store.remove(rel("full"))).toMatchObject({ ok: false, error: { code: "invalid_path" } });
+      expect(await store.remove(rel("full"), { recursive: false })).toMatchObject({ ok: false, error: { code: "invalid_path" } });
+      expect((await fs.readdir(`${project}/full`)).length).toBe(1);
+    });
+
+    it("reports a missing path and refuses reserved or escaping locations", async () => {
+      const { store, project, outside, fs, symlink } = await setup();
+      await fs.mkdir(`${project}/.git`);
+      symlink(outside, `${project}/escape`);
+
+      expect(await store.remove(rel("missing.tex"))).toMatchObject({ ok: false, error: { code: "not_found" } });
+      expect(await store.remove(rel(".git"), { recursive: true })).toMatchObject({ ok: false, error: { code: "hidden" } });
+      expect(await store.remove(rel("escape/secret.txt"))).toMatchObject({ ok: false, error: { code: "outside_root" } });
+      expect(await store.remove(rel("../outside/secret.txt"))).toMatchObject({ ok: false, error: { code: "outside_root" } });
+      expect(decode(await fs.readFile(`${outside}/secret.txt`))).toBe("secret");
+    });
+
+    it("removes only the link when a link to the outside is deleted, even recursively", async () => {
+      const { store, project, outside, symlink, fs } = await setup();
+      symlink(outside, `${project}/escape`);
+      expect(await store.remove(rel("escape"), { recursive: true })).toEqual({ ok: true, value: undefined });
+      expect(await fs.readdir(project)).toEqual([]);
+      expect(decode(await fs.readFile(`${outside}/secret.txt`))).toBe("secret");
+    });
+  });
 });
