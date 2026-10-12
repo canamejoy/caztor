@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LineReader, MAX_LINE_CHARS, phaseOfLine } from "../../src/tectonic/line-reader.ts";
+import { LineReader, MAX_LINE_CHARS, mergedLines, phaseOfLine } from "../../src/tectonic/line-reader.ts";
 import { splitBytes } from "../fakes/fake-spawner.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -60,5 +60,37 @@ describe("phaseOfLine", () => {
     expect(phaseOfLine('note: generating format "latex"')).toBeNull();
     expect(phaseOfLine("warning: downloading is slow")).toBeNull();
     expect(phaseOfLine("error: note: Running TeX")).toBeNull();
+  });
+});
+
+async function* stream(...chunks: string[]): AsyncGenerator<Uint8Array> {
+  for (const chunk of chunks) {
+    await Promise.resolve();
+    yield bytes(chunk);
+  }
+}
+
+describe("mergedLines", () => {
+  it("yields the lines of every stream and the unterminated last line of each", async () => {
+    const seen: string[] = [];
+    for await (const line of mergedLines([stream("note: a\nnote: ", "b\n"), stream("error: x\nwarning: y")])) seen.push(line);
+    expect(seen.sort()).toEqual(["error: x", "note: a", "note: b", "warning: y"]);
+  });
+
+  it("keeps the order of lines within one stream", async () => {
+    const seen: string[] = [];
+    for await (const line of mergedLines([stream("1\n2\n", "3\n"), stream("a\n", "b\n")])) seen.push(line);
+    expect(seen.filter((line) => /\d/.test(line))).toEqual(["1", "2", "3"]);
+    expect(seen.filter((line) => /[a-z]/.test(line))).toEqual(["a", "b"]);
+  });
+
+  it("finishes when every stream has ended, and survives a stream that throws", async () => {
+    async function* broken(): AsyncGenerator<Uint8Array> {
+      yield bytes("before\n");
+      throw new Error("pipe closed");
+    }
+    const seen: string[] = [];
+    for await (const line of mergedLines([broken(), stream("other\n")])) seen.push(line);
+    expect(seen.sort()).toEqual(["before", "other"]);
   });
 });

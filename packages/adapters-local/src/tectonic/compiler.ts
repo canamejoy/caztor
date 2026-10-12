@@ -12,7 +12,7 @@ import type {
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../infra.ts";
 import { buildCompileArgs, buildCompileEnv, LAST_LOG, OUT_DIR, PREVIEW_PDF } from "./command.ts";
 import { finalizeRun, parseStderr, type FileResolver } from "./diagnostics.ts";
-import { LineReader, phaseOfLine } from "./line-reader.ts";
+import { mergedLines, phaseOfLine } from "./line-reader.ts";
 import { outsideReads, parseLog } from "./log-parser.ts";
 
 /** Wall-clock limit of a run, in milliseconds. */
@@ -193,7 +193,6 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     const onAbort = () => terminate("cancelled");
     signal.addEventListener("abort", onAbort, { once: true });
 
-    const reader = new LineReader();
     const lines: string[] = [];
     let storedBytes = 0;
     let truncated = false;
@@ -223,21 +222,15 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
       child = spawner.spawn({ file: binary, args, cwd: root, env });
       armLimit(TIME_LIMIT_MS);
       if (signal.aborted) terminate("cancelled");
-      void drainQuietly(child.stdout);
       const settled = child.exit.then(
         (value) => value,
         (error: unknown) => ({ error }),
       );
-      try {
-        for await (const chunk of child.stderr) {
-          for (const line of reader.push(chunk)) take(line);
-          while (phases.length > 0) yield phases.shift()!;
-        }
-      } catch {
-        // A broken stderr stream ends the reading; the exit result still decides the run.
+      // tectonic prints notes on stdout and warnings and errors on stderr when they are separate pipes.
+      for await (const line of mergedLines([child.stderr, child.stdout])) {
+        take(line);
+        while (phases.length > 0) yield phases.shift()!;
       }
-      for (const line of reader.flush()) take(line);
-      while (phases.length > 0) yield phases.shift()!;
       exit = await settled;
     } finally {
       cancelLimit();

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { CompileEvent } from "@caztor/core";
+import { describe, expect, it, vi } from "vitest";
 import { buildCompileArgs, buildCompileEnv } from "../../src/tectonic/command.ts";
 import { fixture } from "../support/fixtures.ts";
 import { drain, finishedOf, harness, phasesOf, request, ROOT, text } from "../support/compile-harness.ts";
@@ -73,6 +74,50 @@ describe("TectonicCompiler events and phases", () => {
     const stderr = "note: Running TeX ...\nnote: Running BibTeX on main.aux ...\n";
     h.child({ stderr: [stderr.slice(0, 30), stderr.slice(30)], exit: { code: 0, signal: null } }, { ".caztor/build/out/main.pdf": PDF });
     expect(phasesOf(await drain(h.compiler.compile(request(), new AbortController().signal)))).toEqual(["typesetting", "bibliography"]);
+  });
+});
+
+describe("TectonicCompiler with the engine's output split over both streams", () => {
+  // Observed with tectonic 0.17.0 when stdout and stderr are separate pipes: notes on stdout, warnings and errors on stderr.
+  const notes = [
+    "note: Running TeX ...\nnote: Rerunning TeX because \"err.aux\" changed ...\n",
+    "note: Running xdvipdfmx ...\nnote: Writing `.caztor/build/out/err.pdf` (4.0 KiB)\n",
+  ];
+
+  it("reads phases from stdout and errors from stderr", async () => {
+    const h = harness({ "/proj/err.tex": "x" });
+    h.child(
+      {
+        stdout: notes,
+        stderr: ["error: err.tex:3: Undefined control sequence\n", "warning: errors were issued by the TeX engine, but were ignored; use --print and/or --keep-logs for details.\n"],
+        exit: { code: 0, signal: null },
+      },
+      { ".caztor/build/out/err.pdf": PDF },
+    );
+    const events = await drain(h.compiler.compile(request({ main: "err.tex" as never }), new AbortController().signal));
+
+    expect(phasesOf(events)).toEqual(["typesetting", "finalizing"]);
+    const result = finishedOf(events);
+    expect(result.status).toBe("failed-with-errors");
+    expect(result.diagnostics).toEqual([
+      { severity: "error", file: "err.tex", line: 3, message: "Undefined control sequence", source: "stderr" },
+    ]);
+  });
+
+  it("sees the downloading phase from stdout so the time limit extends", async () => {
+    const h = harness();
+    h.child({ stdout: ["note: downloading latex.ltx\n"] });
+    const events: CompileEvent[] = [];
+    const run = (async () => {
+      for await (const event of h.compiler.compile(request(), new AbortController().signal)) events.push(event);
+      return events;
+    })();
+    await vi.waitFor(() => expect(events.some((event) => event.type === "phase")).toBe(true));
+    h.clock.advance(180_000);
+    expect(h.fake.signals).toEqual([]);
+    h.clock.advance(420_000);
+    expect(h.fake.signals).toEqual(["SIGTERM"]);
+    expect(phasesOf(await run)).toEqual(["downloading"]);
   });
 });
 

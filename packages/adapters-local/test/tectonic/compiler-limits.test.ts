@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { CompileEvent } from "@caztor/core";
 import { drain, finishedOf, harness, request } from "../support/compile-harness.ts";
 
 const HUNG = { stderr: ["note: Running TeX ...\n"] };
@@ -48,11 +49,15 @@ describe("time limit", () => {
     const h = harness();
     // Output arrives after 170 s of silence: the download note comes late.
     h.child({});
-    const run = drain(h.compiler.compile(request(), new AbortController().signal));
+    const events: CompileEvent[] = [];
+    const run = (async () => {
+      for await (const event of h.compiler.compile(request(), new AbortController().signal)) events.push(event);
+      return events;
+    })();
     await vi.waitFor(() => expect(h.clock.pendingTimers).toBeGreaterThan(0));
     h.clock.advance(170_000);
     h.fake.pushStderr("note: downloading late.sty\n");
-    await vi.waitFor(() => expect(h.clock.pendingTimers).toBe(1));
+    await vi.waitFor(() => expect(events.some((event) => event.type === "phase")).toBe(true));
     h.clock.advance(429_999);
     expect(h.fake.signals).toEqual([]);
     h.clock.advance(1);

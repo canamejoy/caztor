@@ -59,3 +59,45 @@ export function phaseOfLine(line: string): CompilePhase | null {
   if (note.startsWith("Running xdvipdfmx") || note.startsWith("Writing ")) return "finalizing";
   return null;
 }
+
+/**
+ * The lines of several output streams as one sequence. The order inside a stream is kept; across streams it is the
+ * order of arrival. A stream that fails ends there without failing the others.
+ */
+export async function* mergedLines(streams: readonly AsyncIterable<Uint8Array>[]): AsyncGenerator<string> {
+  const queue: string[] = [];
+  let active = streams.length;
+  let wake: (() => void) | null = null;
+  const notify = (): void => {
+    wake?.();
+    wake = null;
+  };
+
+  for (const stream of streams) {
+    void (async () => {
+      const reader = new LineReader();
+      try {
+        for await (const chunk of stream) {
+          queue.push(...reader.push(chunk));
+          notify();
+        }
+      } catch {
+        // A broken stream ends the reading of that stream; the exit result still decides the run.
+      }
+      queue.push(...reader.flush());
+      active -= 1;
+      notify();
+    })();
+  }
+
+  for (;;) {
+    const next = queue.shift();
+    if (next !== undefined) {
+      yield next;
+    } else if (active === 0) {
+      return;
+    } else {
+      await new Promise<void>((resolve) => (wake = resolve));
+    }
+  }
+}
