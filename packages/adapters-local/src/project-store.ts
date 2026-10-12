@@ -5,6 +5,12 @@ import type { FileSystem } from "./infra.ts";
 /** Largest file the editor opens. Bigger files are listed but refused by `readText`. */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
+/** Largest payload accepted by `write` (uploads are limited to 20 MB). */
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+/** Prefix of the temporary files used for atomic writes; they are never listed. */
+const TEMP_PREFIX = ".caztor-tmp-";
+
 export interface ProjectStoreOptions {
   fs: FileSystem;
   /** Absolute path of the project folder. */
@@ -19,6 +25,12 @@ export interface ProjectStore {
   read(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
   /** Like `read`, but only for UTF-8 text up to 2 MB: `too_large` and `not_text` otherwise. */
   readText(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
+  /** expect: a hash = must match; null = must not exist; "any" = unconditional. Replaces the file atomically. */
+  write(
+    path: RelPath,
+    bytes: Uint8Array,
+    expect: ContentHash | null | "any",
+  ): Promise<Result<{ hash: ContentHash }, StoreError>>;
 }
 
 type Failure = { ok: false; error: StoreError };
@@ -108,8 +120,11 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     }
   }
 
-  /** Validates `input` and returns its real location inside the project. */
-  async function locate(input: string): Promise<Result<string, StoreError>> {
+  /**
+   * Validates `input` and returns its real location inside the project. With `followFinal: false` a final
+   * link is not resolved, so rename and remove act on the link itself.
+   */
+  async function locate(input: string, followFinal = true): Promise<Result<string, StoreError>> {
     const parsed = parseRelPath(input);
     if (!parsed.ok) return parsed;
     let rootReal: string;
@@ -118,9 +133,10 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     } catch {
       return failure("io", input);
     }
-    const resolved = await resolveDeep(joinPath(rootReal, parsed.value));
+    const full = joinPath(rootReal, parsed.value);
+    const resolved = await resolveDeep(followFinal ? full : dirname(full));
     if (!resolved.ok) return failure(resolved.error, input);
-    const real = resolved.value;
+    const real = followFinal ? resolved.value : joinPath(resolved.value, basename(full));
     if (real !== rootReal && !real.startsWith(`${rootReal}/`)) return failure("outside_root", input);
     const first = real.slice(rootReal.length + 1).split("/")[0] ?? "";
     if (reservedRoots.includes(first.toLowerCase())) return failure("hidden", input);
@@ -142,10 +158,21 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     }
   }
 
+  async function exists(path: string): Promise<boolean> {
+    try {
+      await fs.lstat(path);
+      return true;
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return false;
+      throw error;
+    }
+  }
+
   async function walk(dir: string, prefix: string, hideAgents: boolean, out: FileEntry[]): Promise<void> {
     const entries = (await fs.readdir(dir)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       const path = prefix + entry.name;
+      if (entry.name.startsWith(TEMP_PREFIX)) continue;
       if (prefix === "") {
         if (reservedRoots.includes(entry.name.toLowerCase())) continue;
         if (hideAgents && entry.name === "AGENTS.md") continue;
@@ -169,6 +196,43 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     },
     read: (path) => readRegular(path, false),
     readText: (path) => readRegular(path, true),
+
+    async write(path, bytes, expect) {
+      if (bytes.length > MAX_FILE_BYTES) return failure("too_large", path);
+      const located = await locate(path);
+      if (!located.ok) return located;
+      const target = located.value;
+      let current: ContentHash | null = null;
+      try {
+        const stats = await fs.stat(target).catch((error: unknown) => {
+          if (codeOf(error) === "ENOENT") return null;
+          throw error;
+        });
+        if (stats !== null && !stats.isFile()) return failure("invalid_path", path);
+        current = stats === null ? null : await hashBytes(await fs.readFile(target));
+      } catch (error) {
+        return fromFsError(error, path);
+      }
+      if (expect === null && current !== null) return failure("exists", path);
+      if (typeof expect === "string" && expect !== "any" && expect !== current) {
+        return { ok: false, error: { code: "conflict", path: path, currentHash: current } };
+      }
+
+      const temp = joinPath(dirname(target), `${TEMP_PREFIX}${crypto.randomUUID()}`);
+      try {
+        await fs.writeFile(temp, bytes, { exclusive: true });
+        // A file created since the check above must not be replaced when the caller asked for a create.
+        if (expect === null && (await exists(target))) {
+          await fs.rm(temp, { force: true });
+          return failure("exists", path);
+        }
+        await fs.rename(temp, target);
+      } catch (error) {
+        await fs.rm(temp, { force: true }).catch(() => {});
+        return fromFsError(error, path);
+      }
+      return { ok: true, value: { hash: await hashBytes(bytes) } };
+    },
   };
 }
 
