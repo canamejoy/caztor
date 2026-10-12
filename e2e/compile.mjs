@@ -31,6 +31,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 try {
   const { page, problems } = await openApp(browser, server.url);
+  globalThis.__shot = () => page.screenshot({ path: join(outDir, "99-failure.png") });
   const preview = page.getByRole("region", { name: "PDF preview" });
   const status = () => preview.locator(".compile-toolbar__status").innerText();
   const waitIdle = async (ms = 120000) => preview.getByRole("button", { name: "Compile" }).waitFor({ timeout: ms });
@@ -138,6 +139,29 @@ try {
   check("it is marked out of date", (await preview.getByText(/Out of date/).count()) === 1);
   await page.screenshot({ path: join(outDir, "05-failed-out-of-date.png") });
 
+  // 3. The log panel: the error with file and line, click-to-line, the raw log.
+  const logPanel = preview.getByRole("group", { name: "Compile log" });
+  const entryButton = logPanel.getByRole("button", { name: /^Go to sections\/intro\.tex line \d+$/ }).first();
+  console.log("LOG PANEL:", (await logPanel.innerText()).replace(/\s+/g, " "));
+  check("the log panel lists the error with its file and line", (await entryButton.count()) >= 1, (await logPanel.innerText()).replace(/\s+/g, " ").slice(0, 160));
+  check("the log header counts the error", /1 error/.test(await logPanel.getByRole("button", { name: /^Log/ }).innerText()));
+  const errorLine = Number(/line (\d+)$/.exec((await entryButton.getAttribute("aria-label")) ?? "")?.[1]);
+  await page.getByRole("button", { name: /^main\.tex/ }).click();
+  await editor.getByRole("textbox", { name: "main.tex" }).waitFor();
+  await entryButton.click();
+  await editor.getByRole("textbox", { name: "sections/intro.tex" }).waitFor();
+  await pause(300);
+  const gutter = await page.locator(".cm-activeLineGutter").first().innerText();
+  const activeText = await page.locator(".cm-activeLine").first().innerText();
+  check("clicking the error opens its file with the cursor on that line", Number(gutter) === errorLine && /undefinedcontrolsequence/.test(activeText), `line ${gutter} of ${errorLine}: ${activeText.slice(0, 50)}`);
+  check("the editor has focus after the jump", await page.evaluate(() => document.activeElement?.classList.contains("cm-content") ?? false));
+  await logPanel.getByRole("button", { name: "Show raw log" }).click();
+  const rawLog = await logPanel.getByLabel("Raw compile log").innerText();
+  check("the raw log can be read", /undefinedcontrolsequence|Undefined control sequence/i.test(rawLog) || rawLog.length > 50, `${rawLog.length} characters`);
+  await page.screenshot({ path: join(outDir, "06-log-raw.png") });
+  await logPanel.getByRole("button", { name: "Show errors and warnings" }).click();
+  await page.screenshot({ path: join(outDir, "07-log-panel.png") });
+
   // Persistence of the switches and the zoom after a reload.
   await preview.getByRole("checkbox", { name: "Auto-compile" }).uncheck();
   await pause(500);
@@ -150,8 +174,29 @@ try {
   check("zoom is remembered after a reload", (await page.locator(".preview__percent").innerText()) === zoomLabel, await page.locator(".preview__percent").innerText());
   check("scroll is remembered after a reload", Math.abs((await page.evaluate(() => document.querySelector(".pdf-viewer").scrollTop)) - before) < 4);
 
+  // 8. The whole app with a compiled PDF, in the light and the dark theme.
+  writeFileSync(join(dir, "sections", "intro.tex"), intro);
+  await pause(1500);
+  await page.getByRole("checkbox", { name: "Stop on first error" }).uncheck();
+  await page.getByRole("button", { name: /^intro\.tex/ }).click();
+  await preview.getByRole("button", { name: "Compile" }).click();
+  await preview.getByRole("button", { name: "Cancel" }).waitFor({ timeout: 5000 });
+  await waitIdle();
+  await pause(1500);
+  check("a clean compile after the fix", /^Compiled/.test(await status()), await status());
+  await preview.getByRole("button", { name: "Fit width" }).click();
+  await pause(800);
+  await page.screenshot({ path: join(outDir, "08-final-light.png") });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await pause(800);
+  await page.screenshot({ path: join(outDir, "09-final-dark.png") });
+
   console.log(`\nScreenshots: ${outDir}`);
   check("no console errors or CSP violations", problems.length === 0, problems.join(" | "));
+} catch (error) {
+  await globalThis.__shot?.().catch(() => {});
+  console.log(`\nFAILED: ${String(error).split("\n")[0]}`);
+  failed = true;
 } finally {
   await browser.close();
   await server.stop();

@@ -15,6 +15,9 @@
 }
 
 .preview-pane__body {
-  flex: 1 1 auto;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
