@@ -149,6 +149,62 @@ describe("createNodeSpawner child handle", () => {
   });
 });
 
+describe("createNodeSpawner failure containment", () => {
+  it("turns a synchronous spawn throw into a rejecting exit with empty output", async () => {
+    const throwing = createNodeSpawner({
+      spawn: (() => {
+        throw Object.assign(new TypeError("The argument 'args[0]' must be a string without null bytes"), {
+          code: "ERR_INVALID_ARG_VALUE",
+        });
+      }) as unknown as SpawnImpl,
+    });
+
+    const handle = throwing.spawn(spec);
+    await expect(handle.exit).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
+    const drain = async (stream: AsyncIterable<Uint8Array>) => {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of stream) chunks.push(chunk);
+      return chunks;
+    };
+    expect(await drain(handle.stdout)).toEqual([]);
+    expect(await drain(handle.stderr)).toEqual([]);
+    expect(() => handle.killGroup("SIGKILL")).not.toThrow();
+  });
+
+  it("rejects a NUL byte in the arguments without spawning anything", async () => {
+    const handle = createNodeSpawner().spawn({ file: process.execPath, args: ["-e", "a\0b"], cwd: tmpdir(), env: {} });
+    await expect(handle.exit).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
+  });
+
+  it("rejects exit for a binary that does not exist", async () => {
+    const handle = createNodeSpawner().spawn({
+      file: join(tmpdir(), "caztor-no-such-binary"),
+      args: [],
+      cwd: tmpdir(),
+      env: {},
+    });
+    await expect(handle.exit).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("does not signal the process group once the child has exited", () => {
+    const exited = harness();
+    const first = exited.spawner.spawn(spec);
+    exited.child.emit("exit", 0, null);
+    first.killGroup("SIGKILL");
+    expect(exited.kills).toEqual([]);
+
+    const closed = harness();
+    const second = closed.spawner.spawn(spec);
+    closed.child.emit("close", 0, null);
+    second.killGroup("SIGTERM");
+    expect(closed.kills).toEqual([]);
+
+    const running = harness();
+    running.spawner.spawn(spec).killGroup("SIGTERM");
+    expect(running.kills).toEqual([{ pid: -4242, signal: "SIGTERM" }]);
+  });
+});
+
 describe("systemClock", () => {
   it("reports wall-clock time and fires or cancels timers", async () => {
     expect(Math.abs(systemClock.now() - Date.now())).toBeLessThan(50);

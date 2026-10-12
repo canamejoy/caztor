@@ -15,11 +15,15 @@ export interface ChildHandle {
   stderr: AsyncIterable<Uint8Array>;
   /** Rejects when the process could not be started (for example ENOENT). */
   exit: Promise<{ code: number | null; signal: string | null }>;
-  /** Signals the whole process group of the child. Never throws when the group is already gone. */
+  /** Signals the whole process group of the child. Never throws when the group is already gone and does nothing once the child has exited. */
   killGroup(signal: "SIGINT" | "SIGTERM" | "SIGKILL"): void;
 }
 
 export interface ProcessSpawner {
+  /**
+   * Never throws for a process that cannot start: invalid arguments (such as a NUL byte) and a missing
+   * binary both surface as a rejected `exit` with empty output streams.
+   */
   spawn(spec: SpawnSpec): ChildHandle;
 }
 

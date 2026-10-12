@@ -1,10 +1,20 @@
-import { spawn as nodeSpawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn as nodeSpawn } from "node:child_process";
 import * as fsp from "node:fs/promises";
 import type { ChildHandle, Clock, FileSystem, FsDirent, FsStats, ProcessSpawner, SpawnSpec } from "./infra.ts";
 
 export interface NodeSpawnerDeps {
   spawn?: typeof nodeSpawn;
   kill?: (pid: number, signal: NodeJS.Signals) => void;
+}
+
+const emptyOutput: AsyncIterable<Uint8Array> = {
+  [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ value: undefined, done: true }) }),
+};
+
+function failedHandle(error: unknown): ChildHandle {
+  const exit = Promise.reject<{ code: number | null; signal: string | null }>(error);
+  exit.catch(() => {});
+  return { stdout: emptyOutput, stderr: emptyOutput, exit, killGroup() {} };
 }
 
 /**
@@ -17,13 +27,19 @@ export function createNodeSpawner(deps: NodeSpawnerDeps = {}): ProcessSpawner {
 
   return {
     spawn(spec: SpawnSpec): ChildHandle {
-      const child = spawnProcess(spec.file, [...spec.args], {
-        cwd: spec.cwd,
-        env: { ...spec.env },
-        shell: false,
-        detached: true,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      let child: ChildProcessWithoutNullStreams;
+      try {
+        child = spawnProcess(spec.file, [...spec.args], {
+          cwd: spec.cwd,
+          env: { ...spec.env },
+          shell: false,
+          detached: true,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (error) {
+        // Node throws synchronously for invalid arguments (for example a NUL byte); report it like any other start failure.
+        return failedHandle(error);
+      }
 
       // The child may exit before reading its input; that is reported through `exit`, not here.
       child.stdin.on("error", () => {});
@@ -36,12 +52,17 @@ export function createNodeSpawner(deps: NodeSpawnerDeps = {}): ProcessSpawner {
       });
       exit.catch(() => {});
 
+      // Once the child has been reaped its pid may be reused, so the group must not be signalled any more.
+      let exited = false;
+      child.once("exit", () => (exited = true));
+      child.once("close", () => (exited = true));
+
       return {
         stdout: child.stdout,
         stderr: child.stderr,
         exit,
         killGroup(signal) {
-          if (child.pid === undefined) return;
+          if (child.pid === undefined || exited) return;
           try {
             kill(-child.pid, signal);
           } catch (error) {

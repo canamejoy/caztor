@@ -95,6 +95,17 @@ describe("FakeSpawner", () => {
     await expect(child.exit).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("scripts a synchronous-style spawn failure as a rejected exit with empty output and no throw", async () => {
+    const spawner = new FakeSpawner();
+    spawner.enqueue({ spawnError: "ERR_INVALID_ARG_VALUE" });
+    const child = spawner.spawn(spec);
+
+    await expect(child.exit).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
+    expect(await collect(child.stdout)).toEqual([]);
+    expect(await collect(child.stderr)).toEqual([]);
+    expect(spawner.calls).toEqual([spec]);
+  });
+
   it("fails loudly when more children are spawned than scripted", () => {
     const spawner = new FakeSpawner();
     expect(() => spawner.spawn(spec)).toThrow("FakeSpawner: no script queued for spawn #1");
