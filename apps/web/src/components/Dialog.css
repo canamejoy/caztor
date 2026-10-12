@@ -42,3 +42,7 @@
   gap: var(--space-2);
   margin-top: var(--space-4);
 }
+
+.dialog:focus {
+  outline: none;
+}

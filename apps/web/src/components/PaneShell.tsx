@@ -12,7 +12,7 @@ interface PaneShellProps {
 /** The frame every pane shares: one header style, one body. */
 export function PaneShell({ title, actions, children }: PaneShellProps) {
   return (
-    <section className="pane" aria-label={title}>
+    <section className="pane" aria-label={title} tabIndex={-1} data-focus-home>
       <header className="pane__header">
         <h2 className="pane__title">{title}</h2>
         {actions === undefined ? null : <div className="pane__actions">{actions}</div>}

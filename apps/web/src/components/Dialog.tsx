@@ -10,18 +10,75 @@ interface DialogProps {
   onDismiss?: () => void;
 }
 
+const FOCUSABLE_ACTION = "button:not(:disabled)";
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
-/** A modal dialog: labelled, focus moves in on open, Tab stays inside and focus returns to where it was. */
+/** Marks every region outside `backdrop` inert and returns the function that undoes only what it changed. */
+function makeBackgroundInert(backdrop: HTMLElement): () => void {
+  const changed: HTMLElement[] = [];
+  for (let node: HTMLElement = backdrop; node.parentElement !== null; node = node.parentElement) {
+    for (const sibling of node.parentElement.children) {
+      if (sibling === node || !(sibling instanceof HTMLElement) || sibling.hasAttribute("inert")) continue;
+      sibling.setAttribute("inert", "");
+      changed.push(sibling);
+    }
+  }
+  return () => {
+    for (const element of changed) element.removeAttribute("inert");
+  };
+}
+
+/** Where focus goes when the element that opened a dialog is gone: the pane it lived in, else any pane. */
+function focusHome(origin: HTMLElement | null, home: HTMLElement | null): void {
+  if (origin?.isConnected) {
+    origin.focus();
+    return;
+  }
+  const target = home?.isConnected ? home : document.querySelector<HTMLElement>("[data-focus-home]");
+  target?.focus();
+}
+
+/**
+ * A modal dialog: labelled, focus moves in on open, Tab stays inside, the rest of the page is inert, and focus
+ * returns to where it was (or to the pane it was in when that element has been removed).
+ */
 export function Dialog({ title, children, actions, onDismiss }: DialogProps) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+
+  /** Puts focus back on an enabled control inside the dialog (or the dialog itself) when it has left. */
+  function keepFocusInside(): void {
+    const current = panel.current;
+    if (current === null || current.contains(document.activeElement)) return;
+    const target = current.querySelector<HTMLElement>(`.dialog__actions ${FOCUSABLE_ACTION}`) ?? current;
+    target.focus();
+  }
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    panel.current?.querySelector<HTMLElement>(".dialog__actions button:not(:disabled)")?.focus();
-    return () => previous?.focus();
+    const home = previous?.closest<HTMLElement>("[data-focus-home]") ?? null;
+    const current = panel.current;
+    const outside = backdrop.current;
+    if (current === null || outside === null) return;
+    const restoreBackground = makeBackgroundInert(outside);
+    current.querySelector<HTMLElement>(`.dialog__actions ${FOCUSABLE_ACTION}`)?.focus();
+    // A control that becomes disabled loses focus without any event in some browsers, so watch for the attribute too.
+    const observer = new MutationObserver(keepFocusInside);
+    observer.observe(current, { attributes: true, attributeFilter: ["disabled"], subtree: true, childList: true });
+    document.addEventListener("focusin", keepFocusInside);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("focusin", keepFocusInside);
+      restoreBackground();
+      focusHome(previous, home);
+    };
   }, []);
+
+  function onBlur(): void {
+    // After the blur has settled: a disabled control leaves focus on the body.
+    queueMicrotask(keepFocusInside);
+  }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     if (event.key === "Escape" && onDismiss !== undefined) {
@@ -43,8 +100,8 @@ export function Dialog({ title, children, actions, onDismiss }: DialogProps) {
   }
 
   return (
-    <div className="dialog__backdrop" onKeyDown={onKeyDown}>
-      <div ref={panel} className="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div ref={backdrop} className="dialog__backdrop" onKeyDown={onKeyDown} onBlur={onBlur}>
+      <div ref={panel} className="dialog" role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby={titleId}>
         <h2 id={titleId} className="dialog__title">
           {title}
         </h2>

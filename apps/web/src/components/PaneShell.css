@@ -40,3 +40,8 @@
   min-height: 0;
   overflow: auto;
 }
+
+/* A pane is a programmatic focus target (after a dialog closes) but not a tab stop, so it draws no ring. */
+.pane:focus {
+  outline: none;
+}
