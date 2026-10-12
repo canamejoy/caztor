@@ -1,0 +1,66 @@
+import { parseRelPath } from "@caztor/core";
+import type { ProjectState } from "@caztor/core";
+import type { Context, Hono } from "hono";
+import type { ApiDeps } from "../deps.ts";
+import { errorResponse, isRecord, readJson } from "../http.ts";
+
+const BOOLEAN_SETTINGS = ["stopOnFirstError", "autoCompile", "sandboxedCompile", "disclosureAcknowledged"] as const;
+type SettingsPatch = Partial<Pick<ProjectState, (typeof BOOLEAN_SETTINGS)[number] | "mainFile">>;
+
+function settingsOf(state: ProjectState) {
+  return {
+    stopOnFirstError: state.stopOnFirstError,
+    autoCompile: state.autoCompile,
+    sandboxedCompile: state.sandboxedCompile,
+    mainFile: state.mainFile,
+    disclosureAcknowledged: state.disclosureAcknowledged,
+  };
+}
+
+/** Validates a settings patch. Only the user-editable settings are accepted; anything else is refused. */
+function parseSettingsPatch(body: unknown): { ok: true; patch: SettingsPatch } | { ok: false; message: string } {
+  if (!isRecord(body)) return { ok: false, message: "The request body must be a JSON object." };
+  const patch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if ((BOOLEAN_SETTINGS as readonly string[]).includes(key)) {
+      if (typeof value !== "boolean") return { ok: false, message: `The setting "${key}" must be true or false.` };
+      patch[key] = value;
+    } else if (key === "mainFile") {
+      if (value !== null) {
+        const parsed = typeof value === "string" ? parseRelPath(value) : null;
+        if (parsed === null || !parsed.ok) return { ok: false, message: 'The setting "mainFile" must be a project file path or null.' };
+        patch[key] = parsed.value;
+      } else patch[key] = null;
+    } else {
+      return { ok: false, message: `"${key}" is not a setting that can be changed.` };
+    }
+  }
+  return { ok: true, patch: patch as SettingsPatch };
+}
+
+async function probe(run: ApiDeps["engine"]): Promise<{ available: boolean; version?: string }> {
+  if (run === undefined) return { available: false };
+  const result = await run();
+  return result.version === undefined ? { available: result.ok } : { available: result.ok, version: result.version };
+}
+
+/** `GET /api/session` and `PATCH /api/settings`. Registered behind the security gate by `createApp`. */
+export function sessionRoutes(app: Hono, deps: ApiDeps): void {
+  app.get("/api/session", async (c: Context) => {
+    const state = await deps.state.load();
+    return c.json({
+      project: { name: deps.projectName },
+      engine: await probe(deps.engine),
+      sandbox: await probe(deps.sandbox),
+      settings: settingsOf(state),
+    });
+  });
+
+  app.patch("/api/settings", async (c: Context) => {
+    const body = await readJson(c);
+    if (!body.ok) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
+    const parsed = parseSettingsPatch(body.value);
+    if (!parsed.ok) return errorResponse(c, 400, "invalid_settings", parsed.message);
+    return c.json({ settings: settingsOf(await deps.state.update(parsed.patch)) });
+  });
+}

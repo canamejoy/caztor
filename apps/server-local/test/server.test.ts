@@ -108,6 +108,15 @@ describe("startServer", () => {
     expect((await request("/", { host: "evil.example" })).status).toBe(403);
   });
 
+  it("mounts the API behind the token: 401 without it, the session with it", async () => {
+    const { server, request } = await start();
+    const host = `127.0.0.1:${server.port}`;
+    expect((await request("/api/session", { host })).status).toBe(401);
+    const response = await request("/api/session", { host, "x-caztor-token": server.token });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ project: { name: expect.stringMatching(/^caztor-main-/) } });
+  });
+
   it("reports the loopback URL and closes the listener", async () => {
     const { server, closedCount } = await start();
     expect(server.url).toBe(`http://127.0.0.1:${server.port}`);

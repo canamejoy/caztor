@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { createApp, UPLOAD_PATH, type SecurityConfig } from "../src/app.ts";
+import { createApp, UPLOAD_PATH, type ApiDeps, type SecurityConfig } from "../src/app.ts";
 
 export const TOKEN = "launch-token-0123456789abcdef";
 export const HOST = "127.0.0.1:4173";
@@ -11,9 +11,22 @@ export const security: SecurityConfig = {
   allowedOrigins: ["http://127.0.0.1:4173", "http://localhost:4173"],
 };
 
+/** Deps for tests that only exercise the security gate; no probe route reads them. */
+export const gateDeps: ApiDeps = {
+  projectName: "probe",
+  state: {
+    load: async () => {
+      throw new Error("state is not used by the gate tests");
+    },
+    update: async () => {
+      throw new Error("state is not used by the gate tests");
+    },
+  },
+};
+
 /** An app with probe routes whose handlers record that they ran. */
 export function probeApp(config: SecurityConfig = security): { app: Hono; calls: string[] } {
-  const app = createApp({}, config);
+  const app = createApp(gateDeps, config);
   const calls: string[] = [];
   app.get("/api/ping", (c) => {
     calls.push("GET /api/ping");

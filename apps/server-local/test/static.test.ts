@@ -10,7 +10,7 @@ const HOST = "127.0.0.1:4317";
 
 function build(root: string = webRoot) {
   const app = createApp(
-    {},
+    { projectName: "fixture", state: { load: async () => { throw new Error("unused"); }, update: async () => { throw new Error("unused"); } } },
     { token: TOKEN, allowedHosts: [HOST], allowedOrigins: [`http://${HOST}`] },
   );
   registerStatic(app, { webRoot: root, fs: nodeFileSystem, token: TOKEN });
