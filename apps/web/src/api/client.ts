@@ -102,6 +102,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
   }
 
+  const subscribers = new Set<(event: ServerEvent) => void>();
+  let stream: AbortController | null = null;
+
   const json = (value: unknown) => ({ type: "application/json", data: JSON.stringify(value) });
   const query = (params: Record<string, string>) => new URLSearchParams(params).toString().replaceAll("+", "%20");
 
@@ -127,9 +130,25 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       await request("POST", `/api/files/upload?${query({ path })}`, { type: "application/octet-stream", data: bytes as Uint8Array<ArrayBuffer> });
     },
     subscribeEvents(listener) {
-      const controller = new AbortController();
-      void follow(listener, controller.signal);
-      return () => controller.abort();
+      // One connection serves every subscriber: it opens with the first and closes with the last.
+      subscribers.add(listener);
+      if (stream === null) {
+        stream = new AbortController();
+        void follow((event) => {
+          for (const subscriber of [...subscribers]) {
+            try {
+              subscriber(event);
+            } catch {
+              // One failing subscriber must not stop the others or the stream.
+            }
+          }
+        }, stream.signal);
+      }
+      return () => {
+        if (!subscribers.delete(listener) || subscribers.size > 0) return;
+        stream?.abort();
+        stream = null;
+      };
     },
   };
 }

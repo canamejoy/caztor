@@ -109,4 +109,70 @@ describe("subscribeEvents", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(connections).toBe(1);
   });
+
+  it("opens one connection for any number of subscribers and delivers every event to each", async () => {
+    let connections = 0;
+    const fetchFn = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      connections += 1;
+      return streamOf([frame(1, "file_changed", { path: "a.tex" })], true, init?.signal ?? undefined);
+    };
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    const first = collector(1);
+    const second = collector(1);
+    const stopFirst = client.subscribeEvents(first.listener);
+    const stopSecond = client.subscribeEvents(second.listener);
+    await Promise.all([first.reached, second.reached]);
+    stopFirst();
+    stopSecond();
+    expect(connections).toBe(1);
+    expect(first.events).toEqual([{ id: 1, event: "file_changed", data: { path: "a.tex" } }]);
+    expect(second.events).toEqual(first.events);
+  });
+
+  it("keeps the connection while one subscriber remains and closes it after the last leaves", async () => {
+    const signals: AbortSignal[] = [];
+    const fetchFn = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal as AbortSignal);
+      return streamOf([], true, init?.signal ?? undefined);
+    };
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    const stopFirst = client.subscribeEvents(() => {});
+    const stopSecond = client.subscribeEvents(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    stopFirst();
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    stopSecond();
+    expect(signals[0]?.aborted).toBe(true);
+    stopSecond();
+  });
+
+  it("opens a new connection when someone subscribes again after everyone left", async () => {
+    let connections = 0;
+    const fetchFn = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      connections += 1;
+      return streamOf([], true, init?.signal ?? undefined);
+    };
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    client.subscribeEvents(() => {})();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    client.subscribeEvents(() => {})();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(connections).toBe(2);
+  });
+
+  it("does not let a failing subscriber stop the others", async () => {
+    const fetchFn = async (_input: RequestInfo | URL, init?: RequestInit) =>
+      streamOf([frame(1, "file_changed", { path: "a.tex" })], true, init?.signal ?? undefined);
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn });
+    const healthy = collector(1);
+    const stopBad = client.subscribeEvents(() => {
+      throw new Error("subscriber failure");
+    });
+    const stopGood = client.subscribeEvents(healthy.listener);
+    await healthy.reached;
+    stopBad();
+    stopGood();
+    expect(healthy.events).toHaveLength(1);
+  });
 });
