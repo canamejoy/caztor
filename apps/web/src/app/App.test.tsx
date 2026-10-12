@@ -59,6 +59,20 @@ describe("App", () => {
     expect(await editor.findByText("thesis.tex")).toBeInTheDocument();
   });
 
+  it("closes the open file in the editor pane when it is deleted", async () => {
+    const user = userEvent.setup();
+    const fake = createFakeApi({ files: [{ path: "main.tex" as RelPath, kind: "file", size: 5 }], contents: { "main.tex": "hello" } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    const tree = within(await screen.findByRole("region", { name: "Files" }));
+    await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+    const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
+    expect(await editor.findByText(/Opened, 5 characters/)).toBeInTheDocument();
+
+    await user.click(tree.getByRole("button", { name: "Delete main.tex" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect(await editor.findByText("No file open")).toBeInTheDocument();
+  });
+
   it("shows the disclosure notice when it was not acknowledged for this project", async () => {
     const fake = createFakeApi({ settings: { disclosureAcknowledged: false } });
     render(<App api={fake.api} layoutStore={layoutStore()} />);

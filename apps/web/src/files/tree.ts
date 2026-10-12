@@ -82,3 +82,8 @@ export function movedPath(path: string, from: string, to: string): string {
   if (path === from) return to;
   return path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : path;
 }
+
+/** Whether `path` is `removed` itself or lies inside the folder `removed`. */
+export function isWithin(path: string, removed: string): boolean {
+  return path === removed || path.startsWith(`${removed}/`);
+}

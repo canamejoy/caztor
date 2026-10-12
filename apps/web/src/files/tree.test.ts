@@ -1,6 +1,6 @@
 import type { FileEntry, RelPath } from "@caztor/core";
 import { describe, expect, it } from "vitest";
-import { buildTree, classifyFile, MAX_TEXT_BYTES, movedPath, type TreeNode } from "./tree.ts";
+import { buildTree, classifyFile, MAX_TEXT_BYTES, isWithin, movedPath, type TreeNode } from "./tree.ts";
 
 const file = (path: string, size = 10): FileEntry => ({ path: path as RelPath, kind: "file", size });
 const dir = (path: string): FileEntry => ({ path: path as RelPath, kind: "dir", size: 0 });
@@ -63,5 +63,16 @@ describe("movedPath", () => {
     ["other.tex", "main.tex", "thesis.tex", "other.tex"],
   ])("moves %s when %s becomes %s", (path, from, to, expected) => {
     expect(movedPath(path, from, to)).toBe(expected);
+  });
+});
+
+describe("isWithin", () => {
+  it.each([
+    ["main.tex", "main.tex", true],
+    ["chapters/intro.tex", "chapters", true],
+    ["chapters2/intro.tex", "chapters", false],
+    ["chapters", "chapters/intro.tex", false],
+  ])("%s within %s is %s", (path, removed, expected) => {
+    expect(isWithin(path, removed)).toBe(expected);
   });
 });

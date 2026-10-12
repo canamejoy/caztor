@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type { ApiClient, FileContent } from "../api/types.ts";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { Icon } from "../components/Icon.tsx";
+import { DeleteDialog } from "./DeleteDialog.tsx";
 import { NameForm } from "./NameForm.tsx";
 import { buildTree, classifyFile, MAX_TEXT_BYTES, type TreeNode } from "./tree.ts";
+import { uploadProblem } from "./upload.ts";
 import { useFileList } from "./useFileList.ts";
 import "./FileTree.css";
 
@@ -15,6 +17,8 @@ interface FileTreeProps {
   onOpen: (file: FileContent) => void;
   /** Called after a file or folder was renamed, so the app can follow an open file. */
   onRenamed?: (from: string, to: string) => void;
+  /** Called after a file or folder was deleted. */
+  onDeleted?: (path: string) => void;
 }
 
 type Notice = { tone: "info" | "error"; text: string };
@@ -23,7 +27,7 @@ type Notice = { tone: "info" | "error"; text: string };
 const UNOPENABLE_CODES = new Set(["not_text", "too_large"]);
 
 /** The project's files as a tree: select a text file to open it. */
-export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps) {
+export function FileTree({ api, selectedPath, onOpen, onRenamed, onDeleted }: FileTreeProps) {
   const { list, reload } = useFileList(api);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [learnedBinary, setLearnedBinary] = useState<ReadonlySet<string>>(new Set());
@@ -31,6 +35,8 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps
   const [contextDir, setContextDir] = useState("");
   const [creating, setCreating] = useState<"file" | "dir" | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<TreeNode | null>(null);
+  const uploadInput = useRef<HTMLInputElement>(null);
 
   if (list.status === "loading") {
     return (
@@ -50,7 +56,8 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps
     );
   }
 
-  const tree = buildTree(list.entries);
+  const entries = list.entries;
+  const tree = buildTree(entries);
 
   function toggle(path: string): void {
     setContextDir(path);
@@ -61,7 +68,7 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps
     });
   }
 
-  const folderPaths = new Set(list.entries.filter((entry) => entry.kind === "dir").map((entry) => entry.path as string));
+  const folderPaths = new Set(entries.filter((entry) => entry.kind === "dir").map((entry) => entry.path as string));
   // A folder that was renamed or deleted since it was selected no longer exists: new entries then go to the root.
   const targetDir = folderPaths.has(contextDir) ? contextDir : "";
   const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
@@ -103,6 +110,37 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps
     return failure;
   }
 
+  async function remove(node: TreeNode): Promise<string | null> {
+    const failure = await attempt(() => api.deleteEntry(node.path, { recursive: node.kind === "dir" }));
+    if (failure === null) {
+      setDeleting(null);
+      reload();
+      onDeleted?.(node.path);
+    }
+    return failure;
+  }
+
+  async function upload(event: ChangeEvent<HTMLInputElement>): Promise<void> {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = "";
+    const existing = new Set<string>(entries.map((entry) => entry.path));
+    const problems: string[] = [];
+    let uploaded = false;
+    for (const file of files) {
+      const destination = join(targetDir, file.name);
+      const problem = uploadProblem(file, destination, existing);
+      if (problem !== null) {
+        problems.push(problem);
+        continue;
+      }
+      const failure = await attempt(async () => api.uploadFile(destination, new Uint8Array(await file.arrayBuffer())));
+      if (failure === null) uploaded = true;
+      else problems.push(failure);
+    }
+    if (uploaded) reload();
+    setNotice(problems.length === 0 ? null : { tone: "error", text: problems.join(" ") });
+  }
+
   async function open(node: TreeNode): Promise<void> {
     setNotice(null);
     setContextDir(parentOf(node.path));
@@ -130,6 +168,9 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps
       <span className="file-tree__actions">
         <button type="button" className="icon-button" aria-label={`Rename ${node.path}`} title="Rename" onClick={() => setRenaming(node.path)}>
           <Icon name="pencil" />
+        </button>
+        <button type="button" className="icon-button" aria-label={`Delete ${node.path}`} title="Delete" onClick={() => setDeleting(node)}>
+          <Icon name="trash" />
         </button>
       </span>
     );
@@ -202,6 +243,10 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps
         <button type="button" className="icon-button" aria-label="New folder" title="New folder" onClick={() => setCreating("dir")}>
           <Icon name="folder-plus" />
         </button>
+        <button type="button" className="icon-button" aria-label="Upload files" title="Upload files" onClick={() => uploadInput.current?.click()}>
+          <Icon name="upload" />
+        </button>
+        <input ref={uploadInput} type="file" multiple className="visually-hidden" tabIndex={-1} aria-label="Choose files to upload" onChange={(event) => void upload(event)} />
       </div>
       {creating === null ? null : (
         <NameForm
@@ -219,6 +264,9 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed }: FileTreeProps
         <nav aria-label="Project files">
           <ul className="file-tree__list file-tree__list--root">{tree.map(renderNode)}</ul>
         </nav>
+      )}
+      {deleting === null ? null : (
+        <DeleteDialog node={deleting} onConfirm={() => remove(deleting)} onCancel={() => setDeleting(null)} />
       )}
       {notice === null ? null : (
         <p role={notice.tone === "error" ? "alert" : "status"} className={`file-tree__notice file-tree__notice--${notice.tone}`}>
