@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ApiClient, Session } from "../api/types.ts";
+import type { ApiClient, FileContent, Session } from "../api/types.ts";
+import { EmptyState } from "../components/EmptyState.tsx";
 import { DisclosureNotice } from "../disclosure/DisclosureNotice.tsx";
+import { FileTree } from "../files/FileTree.tsx";
 import { Workspace } from "../layout/Workspace.tsx";
 import type { LayoutStore } from "../layout/storage.ts";
 import "./App.css";
@@ -15,6 +17,7 @@ type Load = { state: "loading" } | { state: "failed"; message: string } | { stat
 /** The application frame: a slim header, the four-pane workspace and the first-use notice. */
 export function App({ api, layoutStore }: AppProps) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
+  const [openFile, setOpenFile] = useState<FileContent | null>(null);
 
   const open = useCallback(() => {
     setLoad({ state: "loading" });
@@ -59,7 +62,22 @@ export function App({ api, layoutStore }: AppProps) {
         <span className="app__project">{session.project.name}</span>
       </header>
       <main className="app__main">
-        <Workspace layoutStore={layoutStore} />
+        <Workspace
+          layoutStore={layoutStore}
+          content={{
+            files: <FileTree api={api} selectedPath={openFile?.path ?? null} onOpen={setOpenFile} />,
+            // The editor replaces this summary; until then it confirms which file is open.
+            ...(openFile === null
+              ? {}
+              : {
+                  editor: (
+                    <EmptyState title={openFile.path}>
+                      Opened, {openFile.content.length.toLocaleString("en-US")} characters. Editing is not available yet.
+                    </EmptyState>
+                  ),
+                }),
+          }}
+        />
       </main>
       {session.settings.disclosureAcknowledged ? null : <DisclosureNotice onAcknowledge={acknowledge} />}
     </div>

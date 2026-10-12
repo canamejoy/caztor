@@ -1,3 +1,4 @@
+import type { RelPath } from "@caztor/core";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -24,6 +25,21 @@ describe("App", () => {
     expect(await screen.findByText("thesis")).toBeInTheDocument();
     expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Files", "LaTeX editor", "PDF preview", "Chat"]);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("lists the project files in the file pane and opens one into the editor pane", async () => {
+    const user = userEvent.setup();
+    const fake = createFakeApi({
+      files: [{ path: "main.tex" as RelPath, kind: "file", size: 24 }],
+      contents: { "main.tex": "\\documentclass{article}" },
+    });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+
+    const tree = within(await screen.findByRole("region", { name: "Files" }));
+    await user.click(await tree.findByRole("button", { name: /main\.tex/ }));
+    const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
+    expect(await editor.findByText("main.tex")).toBeInTheDocument();
+    expect(editor.getByText(/Opened, 23 characters/)).toBeInTheDocument();
   });
 
   it("shows the disclosure notice when it was not acknowledged for this project", async () => {

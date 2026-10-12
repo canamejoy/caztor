@@ -1,7 +1,7 @@
 import type { FileEntry, RelPath } from "@caztor/core";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, createFakeApi, type FakeApiInit } from "../testing/fake-api.ts";
 import { FileTree } from "./FileTree.tsx";
 
@@ -12,8 +12,9 @@ const PROJECT: FileEntry[] = [file("main.tex", 120), dir("chapters"), file("chap
 
 function setup(init: FakeApiInit = {}, selectedPath: string | null = null) {
   const fake = createFakeApi({ files: PROJECT, contents: { "main.tex": "\\documentclass{article}" }, ...init });
-  const view = render(<FileTree api={fake.api} selectedPath={selectedPath} />);
-  return { fake, view };
+  const onOpen = vi.fn();
+  const view = render(<FileTree api={fake.api} selectedPath={selectedPath} onOpen={onOpen} />);
+  return { fake, onOpen, view };
 }
 
 /** Visible file and folder names in document order. */
@@ -56,7 +57,7 @@ describe("FileTree listing", () => {
     const user = userEvent.setup();
     const fake = createFakeApi({ files: PROJECT });
     fake.failAll(apiError("network", "Cannot reach the Caztor server. Check that it is still running.", 0));
-    render(<FileTree api={fake.api} selectedPath={null} />);
+    render(<FileTree api={fake.api} selectedPath={null} onOpen={() => {}} />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the Caztor server.");
     fake.recover();
@@ -65,17 +66,66 @@ describe("FileTree listing", () => {
   });
 });
 
-describe("FileTree rows", () => {
+describe("FileTree opening files", () => {
+  it("reads a text file and hands its content over, marking it as the current file", async () => {
+    const user = userEvent.setup();
+    const { fake, onOpen } = setup();
+    await user.click(await screen.findByRole("button", { name: /main\.tex/ }));
+
+    expect(fake.calls).toContain("readFile main.tex");
+    expect(onOpen).toHaveBeenCalledWith({ path: "main.tex", content: "\\documentclass{article}", hash: "sha256:fake" });
+  });
+
   it("marks the selected file for assistive technology", async () => {
     setup({}, "refs.bib");
     expect(await screen.findByRole("button", { name: /refs\.bib/ })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("button", { name: /main\.tex/ })).not.toHaveAttribute("aria-current");
   });
 
-  it("lists a binary file as binary and a text file over 2 MB as too large, and a plain text file with no badge", async () => {
-    setup({ files: [file("figure.png", 4000), file("huge.tex", 3 * 1024 * 1024), file("main.tex", 12)] });
-    expect(await screen.findByRole("button", { name: /figure\.png/ })).toHaveTextContent("Binary");
-    expect(screen.getByRole("button", { name: /huge\.tex/ })).toHaveTextContent("Too large");
-    expect(screen.getByRole("button", { name: /main\.tex/ }).textContent).toBe("main.tex");
+  it("lists a binary file as binary and does not request it", async () => {
+    const user = userEvent.setup();
+    const { fake, onOpen } = setup();
+    const row = await screen.findByRole("button", { name: /figure\.png/ });
+    expect(row).toHaveTextContent("Binary");
+    await user.click(row);
+
+    expect(fake.calls).not.toContain("readFile figure.png");
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("figure.png is a binary file and cannot be opened in the editor.");
+  });
+
+  it("lists a text file over 2 MB as too large and does not request it", async () => {
+    const user = userEvent.setup();
+    const { fake, onOpen } = setup({ files: [file("huge.tex", 3 * 1024 * 1024)] });
+    const row = await screen.findByRole("button", { name: /huge\.tex/ });
+    expect(row).toHaveTextContent("Too large");
+    await user.click(row);
+
+    expect(fake.calls).not.toContain("readFile huge.tex");
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("huge.tex is larger than 2 MB and cannot be opened in the editor.");
+  });
+
+  it("learns from the server that a file is not text, shows its message and stops offering it", async () => {
+    const user = userEvent.setup();
+    const { fake, onOpen } = setup({ files: [file("data.dat", 50)] });
+    const row = await screen.findByRole("button", { name: /data\.dat/ });
+    fake.failNext(apiError("not_text", '"data.dat" is not a UTF-8 text file.', 415, "data.dat"));
+    await user.click(row);
+
+    expect(await screen.findByRole("status")).toHaveTextContent('"data.dat" is not a UTF-8 text file.');
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /data\.dat/ })).toHaveTextContent("Binary");
+    await user.click(screen.getByRole("button", { name: /data\.dat/ }));
+    expect(fake.calls.filter((call) => call === "readFile data.dat")).toHaveLength(1);
+  });
+
+  it("shows any other open failure as a readable message", async () => {
+    const user = userEvent.setup();
+    const { fake } = setup();
+    const row = await screen.findByRole("button", { name: /main\.tex/ });
+    fake.failNext(apiError("io", '"main.tex" could not be read or written.', 500, "main.tex"));
+    await user.click(row);
+    expect(await screen.findByRole("alert")).toHaveTextContent('"main.tex" could not be read or written.');
   });
 });
