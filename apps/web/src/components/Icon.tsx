@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type IconName = "file" | "folder" | "file-plus" | "folder-plus" | "upload" | "pencil" | "trash" | "chevron";
+export type IconName = "file" | "folder" | "file-plus" | "folder-plus" | "upload" | "pencil" | "trash" | "chevron" | "play" | "stop" | "zoom-in" | "zoom-out" | "fit-width" | "alert";
 
 const PATHS: Record<IconName, ReactNode> = {
   file: <path d="M4 1.75h5.5L13 5.25v9H4zM9.5 1.75v3.5H13" />,
@@ -11,6 +11,12 @@ const PATHS: Record<IconName, ReactNode> = {
   pencil: <path d="m10.5 2.5 3 3-8 8H2.5v-3zM9 4l3 3" />,
   trash: <path d="M2.5 4.25h11M6 4.25v-2h4v2M4 4.25l.5 9.5h7l.5-9.5M6.75 7v4.5M9.25 7v4.5" />,
   chevron: <path d="m6 3.5 4.5 4.5L6 12.5" />,
+  play: <path d="M4.5 2.75v10.5l8.5-5.25z" />,
+  stop: <path d="M3.75 3.75h8.5v8.5h-8.5z" />,
+  "zoom-in": <path d="M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.25 10.25l3.5 3.5M7 5v4M5 7h4" />,
+  "zoom-out": <path d="M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.25 10.25l3.5 3.5M5 7h4" />,
+  "fit-width": <path d="M2 3v10M14 3v10M4.5 8h7M6.5 6l-2 2 2 2M9.5 6l2 2-2 2" />,
+  alert: <path d="M8 2 14.25 13.25H1.75zM8 6.5v3M8 11.25v.01" />,
 };
 
 interface IconProps {
