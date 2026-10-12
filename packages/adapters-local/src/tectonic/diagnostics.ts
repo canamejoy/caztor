@@ -97,3 +97,58 @@ export function parseStderr(text: string, resolve: FileResolver = defaultFileRes
 
   return entries.map(({ diagnostic, causes }) => (causes.length === 0 ? diagnostic : { ...diagnostic, detail: causes.join("\n") }));
 }
+
+export type RunStatus = "success" | "failed-with-errors" | "failed" | "timed-out" | "cancelled";
+
+export interface RunOutcome {
+  /** Set when Caztor ended the run: the user cancelled it, or a time limit expired. */
+  killed: "cancelled" | "timed-out" | null;
+  exitCode: number | null;
+  /** Whether this run wrote a PDF (an older one left in the output folder does not count). */
+  hasPdf: boolean;
+  diagnostics: Diagnostic[];
+  /** The captured stderr, used to explain a failure that printed no located error. */
+  stderr: string;
+}
+
+const TAIL_LINES = 15;
+const TAIL_CHARS = 2000;
+
+/** The last non-empty lines of the engine's stderr, bounded in length. */
+export function stderrTail(text: string, maxLines = TAIL_LINES): string {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  return lines.slice(-maxLines).join("\n").slice(-TAIL_CHARS);
+}
+
+function synthetic(message: string, stderr: string): Diagnostic {
+  const detail = stderrTail(stderr);
+  return {
+    severity: "error",
+    file: null,
+    line: null,
+    message,
+    ...(detail === "" ? {} : { detail }),
+    source: "caztor",
+  };
+}
+
+/**
+ * Decides the status from what the run reported, never from the exit code alone:
+ * killed runs keep their cause, a run without a PDF failed, a PDF with an error failed-with-errors, otherwise success.
+ * A failure that printed no error gets one synthetic error carrying the stderr tail.
+ */
+export function finalizeRun(outcome: RunOutcome): { status: RunStatus; diagnostics: Diagnostic[] } {
+  if (outcome.killed !== null) return { status: outcome.killed, diagnostics: outcome.diagnostics };
+
+  const diagnostics = [...outcome.diagnostics];
+  if (!diagnostics.some((d) => d.severity === "error")) {
+    if (outcome.exitCode !== 0) {
+      diagnostics.push(synthetic(`The LaTeX engine failed (exit code ${outcome.exitCode ?? "none"}) without reporting an error.`, outcome.stderr));
+    } else if (!outcome.hasPdf) {
+      diagnostics.push(synthetic("The LaTeX engine finished without producing a PDF.", outcome.stderr));
+    }
+  }
+  const hasError = diagnostics.some((d) => d.severity === "error");
+  if (!outcome.hasPdf) return { status: "failed", diagnostics };
+  return { status: hasError ? "failed-with-errors" : "success", diagnostics };
+}
