@@ -1,6 +1,6 @@
 import { basename } from "node:path";
-import { createProjectStore, createStateStore, type FileSystem } from "@caztor/adapters-local";
-import { createApp, resolveLaunchToken } from "@caztor/api";
+import { createProjectStore, createStateStore, systemClock, type FileSystem } from "@caztor/adapters-local";
+import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
 
@@ -54,6 +54,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       projectName: basename(root),
       store: createProjectStore({ fs: options.fs, root }),
       state: createStateStore({ fs: options.fs, root }),
+      events: createEventHub(),
+      clock: systemClock,
     },
     { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`) },
   );

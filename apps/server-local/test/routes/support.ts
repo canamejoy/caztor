@@ -1,8 +1,8 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { createProjectStore, createStateStore, nodeFileSystem } from "@caztor/adapters-local";
-import { createApp, type ApiDeps } from "@caztor/api";
+import { createProjectStore, createStateStore, nodeFileSystem, systemClock } from "@caztor/adapters-local";
+import { createApp, createEventHub, type ApiDeps } from "@caztor/api";
 import { afterEach } from "vitest";
 
 export const TOKEN = "launch-token-0123456789abcdef";
@@ -35,6 +35,8 @@ export function harness(overrides: Partial<ApiDeps> = {}): Harness {
     projectName: basename(root),
     store: createProjectStore({ fs: nodeFileSystem, root }),
     state: createStateStore({ fs: nodeFileSystem, root }),
+    events: createEventHub(),
+    clock: systemClock,
     ...overrides,
   };
   const app = createApp(deps, { token: TOKEN, allowedHosts: [HOST], allowedOrigins: [ORIGIN] });

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { ApiDeps } from "./deps.ts";
+import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { DEFAULT_UPLOAD_PATH, securityMiddleware, type SecurityConfig } from "./security.ts";
@@ -7,6 +8,8 @@ import { DEFAULT_UPLOAD_PATH, securityMiddleware, type SecurityConfig } from "./
 export { DEFAULT_UPLOAD_PATH as UPLOAD_PATH, MAX_JSON_BYTES, MAX_UPLOAD_BYTES } from "./security.ts";
 export type { SecurityConfig } from "./security.ts";
 export type { ApiDeps, FileStore, Probe } from "./deps.ts";
+export { createEventHub, formatSseEvent, HEARTBEAT_MS } from "./sse.ts";
+export type { EventHub, HeartbeatClock } from "./sse.ts";
 
 /**
  * Builds the HTTP app. The security gate is registered first, so every route added afterwards,
@@ -17,5 +20,6 @@ export function createApp(deps: ApiDeps, security: SecurityConfig): Hono {
   for (const middleware of securityMiddleware(security)) app.use("*", middleware);
   sessionRoutes(app, deps);
   fileRoutes(app, deps, security.uploadPath ?? DEFAULT_UPLOAD_PATH);
+  eventRoutes(app, deps);
   return app;
 }

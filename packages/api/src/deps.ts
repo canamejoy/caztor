@@ -1,3 +1,4 @@
+import type { EventHub, HeartbeatClock } from "./sse.ts";
 import type { ContentHash, FileEntry, RelPath, Result, StatePort, StoreError } from "@caztor/core";
 
 /** A capability probe: whether an optional local tool is usable, and its version when known. */
@@ -26,6 +27,9 @@ export interface ApiDeps {
   projectName: string;
   store: FileStore;
   state: StatePort;
+  /** Where file and compile events are published for the SSE stream. */
+  events: EventHub;
+  clock: HeartbeatClock;
   /** The LaTeX engine probe. Until a compiler is wired the engine is reported as unavailable. */
   engine?: Probe;
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
