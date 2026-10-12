@@ -22,6 +22,8 @@ export interface FakeApi {
   recover(): void;
   /** Changes a file the way another program would: new text and a new hash, without any event. */
   changeOnDisk(path: string, content: string): string;
+  /** Removes a file the way another program would: no event, no tree change in the fake's own listing until `listFiles`. */
+  removeFromDisk(path: string): void;
   /** The text and hash currently on the fake disk, or undefined. */
   disk(path: string): { content: string; hash: string } | undefined;
   /** Delivers a server event to every subscriber. */
@@ -98,6 +100,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       await begin(`writeFile ${path} ${baseHash ?? "null"}`);
       const entry = find(path);
       if (entry === undefined && baseHash !== null) throw missing(path);
+      if (entry !== undefined && baseHash === null) throw exists(path);
       if (entry !== undefined && baseHash !== hashOf(path)) {
         throw new ApiError({ status: 409, code: "conflict", message: `"${path}" changed on disk since it was opened.`, path, currentHash: hashOf(path) });
       }
@@ -167,6 +170,10 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       contents[path] = content;
       touch(path);
       return hashOf(path);
+    },
+    removeFromDisk(path) {
+      delete contents[path];
+      state.files = state.files.filter((entry) => entry.path !== path);
     },
     disk: (path) => (path in contents ? { content: contents[path] ?? "", hash: hashOf(path) } : undefined),
     emit: (event) => listeners.forEach((listener) => listener(event)),
