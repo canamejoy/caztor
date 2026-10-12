@@ -1,12 +1,12 @@
 import { hashBytes, parseRelPath } from "@caztor/core";
-import type { ContentHash, RelPath, Result, SnapshotPort } from "@caztor/core";
+import type { ChangedFile, ContentHash, RelPath, Result, SnapshotPort, UserWrite } from "@caztor/core";
 import { codeOf, joinPath } from "./containment.ts";
 import type { Clock, FileSystem, FsStats } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
-import { TEMP_PREFIX } from "./project-store.ts";
+import { MAX_FILE_BYTES, TEMP_PREFIX } from "./project-store.ts";
 import type { ProjectStore } from "./project-store.ts";
 import { blobName, isTurnId, parseManifest, serializeManifest } from "./snapshot-manifest.ts";
-import type { Manifest, ManifestFile } from "./snapshot-manifest.ts";
+import type { Manifest, ManifestFile, StoredChange } from "./snapshot-manifest.ts";
 
 export interface SnapshotLimits {
   /** A larger file is tracked by size and modification time only, with no copy, so it cannot be undone. */
@@ -61,7 +61,7 @@ const signatureOf = (stats: FsStats): string => `${stats.size}:${stats.mtimeMs}:
  * Turn snapshots without git: content-addressed copies under `.caztor/snapshots`. A capture before the turn, a diff
  * after it, and (once restore exists) an undo that works as a last-in-first-out stack over the retained turns.
  */
-export function createSnapshotStore(options: SnapshotStoreOptions): Pick<SnapshotPort, "capture"> {
+export function createSnapshotStore(options: SnapshotStoreOptions): Pick<SnapshotPort, "capture" | "diff" | "undoable" | "prune"> {
   const { fs, clock } = options;
   const limits = { ...DEFAULT_SNAPSHOT_LIMITS, ...options.limits };
   const lockKey = `snapshots:${options.root}`;
@@ -231,6 +231,89 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
     return { previous, nextSeq: (previous?.seq ?? 0) + 1 };
   }
 
+  async function loadTurn(turns: string, turnId: string): Promise<Manifest | null> {
+    if (!isTurnId(turnId)) return null;
+    try {
+      return parseManifest(new TextDecoder().decode(await fs.readFile(joinPath(turns, `${turnId}.json`))), turnId);
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  const saveManifest = (folder: string, manifest: Manifest) =>
+    writeAtomic(joinPath(folder, `${manifest.turnId}.json`), new TextEncoder().encode(serializeManifest(manifest)));
+
+  /** What is on disk now compared with the snapshot, before any attribution to the user. */
+  async function compareWithDisk(manifest: Manifest): Promise<StoredChange[]> {
+    const walked = await walk();
+    const seen = new Set<RelPath>();
+    const changes: StoredChange[] = [];
+
+    for (const { path, full } of walked.files) {
+      seen.add(path);
+      const stats = await fs.lstat(full);
+      const before = manifest.files.get(path);
+      const sameSignature = before !== undefined && before.size === stats.size && before.mtimeMs === stats.mtimeMs && before.mode === stats.mode;
+      const trusted = sameSignature && before.mtimeMs < manifest.createdAt - RACY_WINDOW_MS;
+      if (trusted) continue;
+      if (sameSignature && before.hash === null) continue;
+
+      let hash: ContentHash | null = null;
+      if (stats.size <= MAX_FILE_BYTES) {
+        hash = await fs.readFile(full).then(hashBytes, () => null);
+      }
+      const after = { afterHash: hash, afterMode: stats.mode, afterSignature: signatureOf(stats) };
+      if (before === undefined) {
+        changes.push({ path, change: "created", beforeHash: null, beforeMode: null, ...after, undoable: true, mixed: false });
+        continue;
+      }
+      const changed = before.hash !== null ? hash !== before.hash || stats.mode !== before.mode : !sameSignature;
+      if (changed) {
+        changes.push({ path, change: "modified", beforeHash: before.hash, beforeMode: before.mode, ...after, undoable: before.undoable, mixed: false });
+      }
+    }
+    for (const [path, before] of manifest.files) {
+      if (seen.has(path)) continue;
+      changes.push({
+        path,
+        change: "deleted",
+        beforeHash: before.hash,
+        beforeMode: before.mode,
+        afterHash: null,
+        afterMode: null,
+        afterSignature: null,
+        undoable: before.undoable,
+        mixed: false,
+      });
+    }
+    return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /** Drops what only the user changed and flags what both changed. */
+  function attribute(changes: StoredChange[], userWrites: ReadonlyMap<RelPath, UserWrite>): StoredChange[] {
+    const kept: StoredChange[] = [];
+    for (const change of changes) {
+      const write = userWrites.get(change.path);
+      if (write === undefined) {
+        kept.push(change);
+      } else if (write.first !== change.beforeHash || write.last !== change.afterHash) {
+        kept.push({ ...change, mixed: true });
+      }
+    }
+    return kept;
+  }
+
+  const isOnStack = (manifest: Manifest) => manifest.state === "applied" && !(manifest.changes !== null && manifest.changes.length === 0);
+
+  function referencedBlobsOf(all: Manifest[]): Set<string> {
+    const referenced = new Set<string>();
+    for (const manifest of all) {
+      for (const file of manifest.files.values()) if (file.hash !== null) referenced.add(blobName(file.hash));
+    }
+    return referenced;
+  }
+
   return {
     capture(turnId) {
       return exclusive(async (): Promise<Result<{ partial: boolean; unprotected: RelPath[] }, { message: string }>> => {
@@ -246,6 +329,47 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
         } catch (error) {
           return { ok: false, error: { message: `The project snapshot could not be taken: ${errorText(error)}` } };
         }
+      });
+    },
+
+    diff(turnId, userWrites) {
+      return exclusive(async () => {
+        const { turns } = await storage();
+        const manifest = await loadTurn(turns, turnId);
+        if (manifest === null) return [];
+        const changes = attribute(await compareWithDisk(manifest), userWrites);
+        // The undo works from these records. If saving fails the list is still correct; a later undo recomputes it.
+        await saveManifest(turns, { ...manifest, changes }).catch(() => {});
+        return changes.map(
+          ({ path, change, beforeHash, afterHash, undoable, mixed }): ChangedFile => ({ path, change, beforeHash, afterHash, undoable, mixed }),
+        );
+      });
+    },
+
+    undoable() {
+      return exclusive(async () => {
+        const { turns } = await storage();
+        const stack = (await readManifests(turns)).filter(isOnStack);
+        const top = stack.reduce<Manifest | null>((best, candidate) => (best === null || candidate.seq > best.seq ? candidate : best), null);
+        return top?.turnId ?? null;
+      });
+    },
+
+    prune(keepTurns) {
+      return exclusive(async () => {
+        const { blobs, turns, safety } = await storage();
+        const newestFirst = (await readManifests(turns)).sort((a, b) => b.seq - a.seq);
+        const keep = Math.max(0, Math.floor(keepTurns));
+        const discarded = newestFirst.slice(keep);
+        for (const manifest of discarded) await fs.rm(joinPath(turns, `${manifest.turnId}.json`), { force: true });
+
+        const referenced = referencedBlobsOf([...newestFirst.slice(0, keep), ...(await readManifests(safety))]);
+        for (const entry of await fs.readdir(blobs)) {
+          if (entry.isFile() && /^[0-9a-f]{64}$/.test(entry.name) && !referenced.has(entry.name)) {
+            await fs.rm(joinPath(blobs, entry.name), { force: true });
+          }
+        }
+        return discarded.reverse().map((manifest) => manifest.turnId);
       });
     },
   };
