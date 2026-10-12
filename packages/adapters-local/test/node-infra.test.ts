@@ -1,6 +1,6 @@
 import type { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -337,5 +337,55 @@ describe.skipIf(process.env["CAZTOR_REAL_BIN"] !== "1")("real process harness (o
     writeFileSync(join(root, "chapters", "later.tex"), "y");
     await new Promise((r) => setTimeout(r, 300));
     expect(seen.length).toBe(count);
+  });
+
+  async function until(check: () => boolean, ms = 3000): Promise<boolean> {
+    const limit = Date.now() + ms;
+    while (!check() && Date.now() < limit) await new Promise((r) => setTimeout(r, 20));
+    return check();
+  }
+
+  it("still sees in-place writes to a file after it was replaced by rename (the store's own atomic save)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "caztor-watch-"));
+    watchDirs.push(root);
+    mkdirSync(join(root, "chapters"));
+    writeFileSync(join(root, "main.tex"), "one");
+    writeFileSync(join(root, "chapters", "intro.tex"), "one");
+    const seen: Array<string | null> = [];
+    const close = nodeDirectoryWatcher.watch(root, (path) => seen.push(path), () => {});
+    for (const name of ["main.tex", "chapters/intro.tex"]) {
+      writeFileSync(join(root, `${name}.tmp`), "two");
+      renameSync(join(root, `${name}.tmp`), join(root, name));
+      await new Promise((r) => setTimeout(r, 200));
+      seen.length = 0;
+      writeFileSync(join(root, name), "three");
+      expect(await until(() => seen.some((path) => path === name), 500), `in-place write to ${name}`).toBe(true);
+    }
+    close();
+  });
+
+  it("watches folders created later, stops reporting for removed ones and skips reserved folders", async () => {
+    const root = mkdtempSync(join(tmpdir(), "caztor-watch-"));
+    watchDirs.push(root);
+    mkdirSync(join(root, ".caztor"));
+    const seen: Array<string | null> = [];
+    const close = nodeDirectoryWatcher.watch(root, (path) => seen.push(path), () => {});
+    mkdirSync(join(root, "later", "deep"), { recursive: true });
+    await new Promise((r) => setTimeout(r, 200));
+    writeFileSync(join(root, "later", "deep", "x.tex"), "x");
+    expect(await until(() => seen.some((path) => path === "later/deep/x.tex"))).toBe(true);
+    seen.length = 0;
+    writeFileSync(join(root, ".caztor", "state.json"), "{}");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen.some((path) => path !== null && path.startsWith(".caztor/"))).toBe(false);
+    rmSync(join(root, "later"), { recursive: true });
+    await new Promise((r) => setTimeout(r, 300));
+    seen.length = 0;
+    mkdirSync(join(root, "later"));
+    // The folder's own watch is opened when its creation is reported; the project watcher scans new folders itself.
+    await new Promise((r) => setTimeout(r, 200));
+    writeFileSync(join(root, "later", "y.tex"), "y");
+    expect(await until(() => seen.some((path) => path === "later/y.tex"))).toBe(true);
+    close();
   });
 });

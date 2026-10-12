@@ -1,6 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn as nodeSpawn } from "node:child_process";
-import { watch as nodeWatch, type Stats } from "node:fs";
+import { type Dirent, type FSWatcher, lstatSync, readdirSync, watch as nodeWatch, type Stats } from "node:fs";
 import * as fsp from "node:fs/promises";
+import { join } from "node:path";
+import { RESERVED_ROOTS } from "@caztor/core";
 import type { ChildHandle, Clock, DirectoryWatcher, FileSystem, FsDirent, FsStats, ProcessSpawner, SpawnSpec } from "./infra.ts";
 
 export interface NodeSpawnerDeps {
@@ -126,14 +128,83 @@ export const nodeFileSystem: FileSystem = {
   chmod: (path, mode) => fsp.chmod(path, mode),
 };
 
+/** Top-level folders the store never shows or touches: no watcher is opened inside them. */
+const UNWATCHED_ROOTS: ReadonlySet<string> = new Set(RESERVED_ROOTS);
+
 /**
- * Recursive `fs.watch`. It does not keep the process alive. Recursive watching can be missing or silent on some
- * file systems (for example Windows folders seen from WSL2), which is why the project watcher also rescans.
+ * Watches a folder tree with one non-recursive `fs.watch` per folder, added as folders appear and removed as they
+ * disappear. Reserved top-level folders and symbolic links are never entered.
+ *
+ * A single recursive watch is not used because on Node 26 for Linux it stops reporting in-place writes to a path after
+ * that path was replaced by a rename, which is exactly how the project store saves a file. A watch on the parent
+ * folder keeps seeing the name whatever happens to the file behind it. Does not keep the process alive.
  */
+function watchTree(root: string, listener: (relativePath: string | null) => void, onError: (error: Error) => void): () => void {
+  const handles = new Map<string, FSWatcher>();
+  let closed = false;
+  const child = (rel: string, name: string) => (rel === "" ? name : `${rel}/${name}`);
+  const absolute = (rel: string) => (rel === "" ? root : join(root, ...rel.split("/")));
+
+  function drop(rel: string): void {
+    for (const [key, handle] of [...handles]) {
+      if (key !== rel && !key.startsWith(`${rel}/`)) continue;
+      handle.close();
+      handles.delete(key);
+    }
+  }
+
+  function arm(rel: string): void {
+    if (closed || handles.has(rel)) return;
+    let handle: FSWatcher;
+    try {
+      handle = nodeWatch(absolute(rel), { persistent: false }, (_event, name) => onEntry(rel, name === null ? null : String(name)));
+    } catch (error) {
+      if (rel === "") throw error;
+      return;
+    }
+    handle.on("error", (error) => {
+      if (rel === "") onError(error);
+      else drop(rel);
+    });
+    handles.set(rel, handle);
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(absolute(rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory() && !(rel === "" && UNWATCHED_ROOTS.has(entry.name))) arm(child(rel, entry.name));
+    }
+  }
+
+  function onEntry(rel: string, name: string | null): void {
+    if (closed) return;
+    if (name === null) {
+      listener(null);
+      return;
+    }
+    if (rel === "" && UNWATCHED_ROOTS.has(name)) return;
+    const path = child(rel, name);
+    listener(path);
+    let isFolder = false;
+    try {
+      isFolder = lstatSync(absolute(path)).isDirectory();
+    } catch {
+      // Gone: nothing below it can be watched any more.
+    }
+    if (isFolder) arm(path);
+    else drop(path);
+  }
+
+  arm("");
+  return () => {
+    closed = true;
+    for (const handle of handles.values()) handle.close();
+    handles.clear();
+  };
+}
+
 export const nodeDirectoryWatcher: DirectoryWatcher = {
-  watch(dir, listener, onError) {
-    const handle = nodeWatch(dir, { recursive: true, persistent: false }, (_event, name) => listener(name === null ? null : String(name)));
-    handle.on("error", onError);
-    return () => handle.close();
-  },
+  watch: watchTree,
 };
