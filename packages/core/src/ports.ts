@@ -1,0 +1,196 @@
+// Pure domain contracts. This file must not import Node built-ins (see import-guard.test.ts).
+
+export type RelPath = string & { readonly __brand: "RelPath" };
+export type ContentHash = `sha256:${string}`;
+export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+
+export const PROVIDER_IDS = ["claude", "opencode", "codex"] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+
+export interface FileEntry {
+  path: RelPath;
+  kind: "file" | "dir";
+  size: number;
+}
+export type StoreError =
+  | {
+      code: "not_found" | "invalid_path" | "outside_root" | "hidden" | "exists" | "too_large" | "not_text" | "io";
+      path: string;
+    }
+  | { code: "conflict"; path: RelPath; currentHash: ContentHash | null };
+export interface FileChange {
+  path: RelPath;
+  hash: ContentHash | null;
+}
+
+export interface ProjectStorePort {
+  list(): Promise<FileEntry[]>;
+  read(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
+  /** expect: a hash = must match; null = must not exist (create, upload); "any" = unconditional (undo only). */
+  write(
+    path: RelPath,
+    bytes: Uint8Array,
+    expect: ContentHash | null | "any",
+  ): Promise<Result<{ hash: ContentHash }, StoreError>>;
+  mkdir(path: RelPath): Promise<Result<void, StoreError>>;
+  /** Files and folders. */
+  rename(from: RelPath, to: RelPath): Promise<Result<void, StoreError>>;
+  remove(path: RelPath, opts?: { recursive: boolean }): Promise<Result<void, StoreError>>;
+  watch(onChange: (change: FileChange) => void): () => void;
+}
+
+export interface Diagnostic {
+  severity: "error" | "warning";
+  file: RelPath | null;
+  line: number | null;
+  message: string;
+  detail?: string;
+  source: "stderr" | "log" | "caztor";
+}
+export interface CompileRequest {
+  main: RelPath;
+  stopOnFirstError: boolean;
+}
+export interface CompileResult {
+  status: "success" | "failed-with-errors" | "failed" | "timed-out" | "cancelled" | "engine-missing";
+  pdfRev: string | null;
+  diagnostics: Diagnostic[];
+  durationMs: number;
+  logAvailable: boolean;
+}
+export type CompileEvent =
+  | { type: "started"; compileId: string }
+  | { type: "phase"; phase: "downloading" | "typesetting" | "bibliography" | "finalizing" }
+  | { type: "finished"; compileId: string; result: CompileResult };
+export interface CompilerPort {
+  available(): Promise<{ ok: boolean; version?: string }>;
+  /** Aborting the signal cancels the run. */
+  compile(req: CompileRequest, signal: AbortSignal): AsyncIterable<CompileEvent>;
+  readArtifact(kind: "pdf" | "log"): Promise<Uint8Array | null>;
+}
+
+export const TURN_ERROR_CODES = [
+  "not_installed",
+  "auth",
+  "model_unavailable",
+  "model_required",
+  "rate_limited",
+  "permission_denied",
+  "isolation_failed",
+  "snapshot_failed",
+  "malformed_output",
+  "timeout",
+  "provider_error",
+] as const;
+export type TurnErrorCode = (typeof TURN_ERROR_CODES)[number];
+export type ToolKind = "read" | "edit" | "write" | "search" | "command" | "other";
+export type AgentEvent =
+  | { type: "session"; sessionId: string }
+  | { type: "text_delta"; messageId: string; text: string }
+  /** Authoritative; replaces the deltas received so far for this message. */
+  | { type: "text"; messageId: string; text: string }
+  | { type: "tool_start"; toolId: string; name: string; kind: ToolKind; path?: string }
+  | { type: "tool_update"; toolId: string; path?: string; title?: string }
+  | { type: "tool_end"; toolId: string; status: "done" | "failed"; summary?: string }
+  | { type: "notice"; level: "info" | "warning"; message: string }
+  | { type: "error"; code: TurnErrorCode; message: string; detail?: string }
+  | {
+      type: "done";
+      reason: "completed" | "cancelled" | "failed";
+      usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
+    };
+
+export interface ProviderStatus {
+  provider: ProviderId;
+  installed: boolean;
+  unavailableReason?: string;
+  version?: string;
+  versionWarning?: string;
+  models?: string[];
+  requiresModel: boolean;
+}
+export interface AgentDefinition {
+  hash: ContentHash;
+  name: string;
+  description: string;
+  prompt: string;
+  tools: string[];
+}
+export interface TurnRequest {
+  prompt: string;
+  sessionId: string | null;
+  model: string | null;
+  agent: AgentDefinition;
+}
+export interface AgentRunnerPort {
+  readonly provider: ProviderId;
+  /** Isolation tier id; part of the session record. */
+  readonly isolation: string;
+  detect(): Promise<ProviderStatus>;
+  /** Emits exactly one "done" event, and it is the last one. */
+  runTurn(req: TurnRequest, signal: AbortSignal): AsyncIterable<AgentEvent>;
+}
+
+export interface ProvisionOutcome {
+  target: string;
+  status: "created" | "updated" | "unchanged" | "skipped_user_modified";
+}
+export interface ProvisionerPort {
+  /** Idempotent. Returns the definition actually present in the project. */
+  ensure(
+    provider: ProviderId,
+    opts?: { replace: boolean },
+  ): Promise<Result<{ outcomes: ProvisionOutcome[]; agent: AgentDefinition }, { message: string }>>;
+}
+
+export interface ChangedFile {
+  path: RelPath;
+  change: "created" | "modified" | "deleted";
+  beforeHash: ContentHash | null;
+  afterHash: ContentHash | null;
+  undoable: boolean;
+  mixed: boolean;
+}
+export type RestoreResult =
+  | { status: "restored"; files: RelPath[]; skipped: RelPath[] }
+  | { status: "conflict"; conflicts: { path: RelPath; expected: ContentHash | null; actual: ContentHash | null }[] }
+  | { status: "unavailable"; reason: "not_latest" | "discarded" | "already_undone" };
+export interface SnapshotPort {
+  capture(turnId: string): Promise<Result<{ partial: boolean; unprotected: RelPath[] }, { message: string }>>;
+  diff(turnId: string, userOnly: ReadonlySet<RelPath>): Promise<ChangedFile[]>;
+  /** Top of the LIFO stack. */
+  undoable(): Promise<string | null>;
+  restore(turnId: string, mode: "strict" | "skip_conflicts" | "force"): Promise<RestoreResult>;
+  /** Returns the discarded turn ids. */
+  prune(keepTurns: number): Promise<string[]>;
+}
+
+export interface SessionRecord {
+  sessionId: string;
+  agentHash: ContentHash;
+  isolation: string;
+}
+export interface ProjectState {
+  selectedProvider: ProviderId | null;
+  models: Partial<Record<ProviderId, string>>;
+  sessions: Partial<Record<ProviderId, SessionRecord>>;
+  mainFile: RelPath | null;
+  stopOnFirstError: boolean;
+  autoCompile: boolean;
+  sandboxedCompile: boolean;
+  disclosureAcknowledged: boolean;
+  projectClaudeConfigConfirmed: boolean;
+  provisioned: Record<string, { hash: ContentHash; createdByCaztor: boolean }>;
+}
+export interface StatePort {
+  /** Returns defaults when the file is missing or corrupt. */
+  load(): Promise<ProjectState>;
+  /** Atomic write of .caztor/state.json. */
+  update(patch: Partial<ProjectState>): Promise<ProjectState>;
+}
+
+export type TurnEvent =
+  | AgentEvent
+  | { type: "turn_started"; turnId: string; provider: ProviderId; snapshotPartial: boolean; unprotected: RelPath[] }
+  /** An empty list means "No files changed". */
+  | { type: "files_changed"; turnId: string; files: ChangedFile[] };
