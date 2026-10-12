@@ -45,6 +45,14 @@ describe("FileTree listing", () => {
     expect(screen.getByRole("button", { name: /^intro\.tex/ })).toBeInTheDocument();
   });
 
+  it("renders a file name that looks like HTML as plain text and creates no element from it", async () => {
+    const hostile = "<img src=x onerror=alert(1)>.tex";
+    const { view } = setup({ files: [file("main.tex"), file(hostile)] });
+    expect(await screen.findByRole("button", { name: new RegExp(`^${hostile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) })).toBeInTheDocument();
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.querySelectorAll("[onerror]")).toHaveLength(0);
+  });
+
   it("never shows reserved folders even if the server lists them", async () => {
     setup({ files: [file("main.tex"), file(".git/config"), dir(".caztor"), file("node_modules/x.js")] });
     await screen.findByRole("button", { name: /^main\.tex/ });
