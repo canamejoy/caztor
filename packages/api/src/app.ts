@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { ApiDeps } from "./deps.ts";
+import { compileRoutes } from "./routes/compile.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { sessionRoutes } from "./routes/session.ts";
@@ -21,5 +22,6 @@ export function createApp(deps: ApiDeps, security: SecurityConfig): Hono {
   sessionRoutes(app, deps);
   fileRoutes(app, deps, security.uploadPath ?? DEFAULT_UPLOAD_PATH);
   eventRoutes(app, deps);
+  compileRoutes(app, deps);
   return app;
 }

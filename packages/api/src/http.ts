@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 
-export type ErrorStatus = 400 | 401 | 403 | 404 | 409 | 413 | 415 | 500;
+export type ErrorStatus = 400 | 401 | 403 | 404 | 409 | 413 | 415 | 500 | 503;
 
 /** The one error shape every route returns: a stable code for clients and a readable message for people. */
 export function errorResponse(

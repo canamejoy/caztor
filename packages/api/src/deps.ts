@@ -1,5 +1,5 @@
 import type { EventHub, HeartbeatClock } from "./sse.ts";
-import type { ContentHash, FileEntry, RelPath, Result, StatePort, StoreError } from "@caztor/core";
+import type { CompileCoordinator, CompilerPort, ContentHash, FileEntry, RelPath, Result, StatePort, StoreError } from "@caztor/core";
 
 /** A capability probe: whether an optional local tool is usable, and its version when known. */
 export type Probe = () => Promise<{ ok: boolean; version?: string }>;
@@ -32,6 +32,11 @@ export interface ApiDeps {
   clock: HeartbeatClock;
   /** The LaTeX engine probe. Until a compiler is wired the engine is reported as unavailable. */
   engine?: Probe;
+  /** The compile pipeline. Until it is wired, compile requests are refused with a readable error. */
+  compile?: {
+    coordinator: CompileCoordinator;
+    compiler: Pick<CompilerPort, "available" | "readArtifact">;
+  };
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
   sandbox?: Probe;
 }
