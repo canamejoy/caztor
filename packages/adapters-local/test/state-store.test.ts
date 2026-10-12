@@ -192,4 +192,31 @@ describe.each(implementations)("state store: %s", (_name, create) => {
     expect(Object.keys(state.provisioned).sort()).toEqual(["AGENTS.md", "docs/notes.md"]);
     expect(state.provisioned["AGENTS.md" as RelPath]).toEqual(entry);
   });
+
+  it("keeps the records of the three agent definition paths, which lie in reserved folders, and no other reserved path", async () => {
+    const { store, writeRaw } = await setup();
+    const entry = { hash: hash("aa"), createdByCaztor: true };
+    await writeRaw(
+      JSON.stringify({
+        provisioned: {
+          ".claude/agents/caztor.md": entry,
+          ".opencode/agents/caztor.md": entry,
+          "AGENTS.md": entry,
+          ".claude/settings.json": entry,
+          ".claude/agents/other.md": entry,
+          ".git/config": entry,
+          "node_modules/x.js": entry,
+        },
+      }),
+    );
+    const state = await store.load();
+    expect(Object.keys(state.provisioned).sort()).toEqual([".claude/agents/caztor.md", ".opencode/agents/caztor.md", "AGENTS.md"]);
+  });
+
+  it("writes a record of a native definition and reads it back", async () => {
+    const { store } = await setup();
+    const record = { hash: hash("bb"), createdByCaztor: false };
+    await store.update({ provisioned: { ".claude/agents/caztor.md": record } });
+    expect((await store.load()).provisioned).toEqual({ ".claude/agents/caztor.md": record });
+  });
 });
