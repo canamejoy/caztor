@@ -1,0 +1,87 @@
+.file-tree {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.file-tree__message {
+  margin: 0;
+  padding: var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.file-tree__message--error {
+  color: var(--color-danger);
+}
+
+.file-tree__message p {
+  margin: 0 0 var(--space-2);
+}
+
+.file-tree__list {
+  margin: 0;
+  padding: 0 0 0 var(--space-3);
+  list-style: none;
+}
+
+.file-tree__list--root {
+  padding: var(--space-1) var(--space-2);
+}
+
+.file-tree__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 1.75rem;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-tree__row:hover {
+  background: var(--color-surface-hover);
+}
+
+.file-tree__row[aria-current="true"] {
+  background: var(--color-surface-selected);
+  font-weight: var(--weight-medium);
+}
+
+.file-tree__row--unopenable {
+  color: var(--color-text-muted);
+}
+
+.file-tree__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tree__badge {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
+.file-tree__chevron {
+  flex: 0 0 auto;
+  transition: transform var(--duration-fast);
+}
+
+.file-tree__chevron--open {
+  transform: rotate(90deg);
+}
+
+.file-tree__spacer {
+  flex: 0 0 16px;
+}
