@@ -3,7 +3,8 @@ import type { FileSystem, FsDirent, FsStats } from "../../src/infra.ts";
 type Node =
   | { kind: "file"; bytes: Uint8Array; mtimeMs: number }
   | { kind: "dir"; mtimeMs: number }
-  | { kind: "symlink"; target: string; mtimeMs: number };
+  | { kind: "symlink"; target: string; mtimeMs: number }
+  | { kind: "special"; mtimeMs: number };
 
 const MAX_SYMLINK_DEPTH = 40;
 
@@ -52,6 +53,12 @@ export class MemoryFileSystem implements FileSystem {
     this.nodes.set(path, { kind: "symlink", target, mtimeMs: this.tick() });
   }
 
+  /** Test helper: creates an entry that is not a regular file, directory or link (a socket or pipe on disk). */
+  special(path: string): void {
+    this.mkdirSync(parent(path));
+    this.nodes.set(path, { kind: "special", mtimeMs: this.tick() });
+  }
+
   private tick(): number {
     return ++this.clock;
   }
@@ -72,7 +79,7 @@ export class MemoryFileSystem implements FileSystem {
         current = next;
       } else if (node.kind === "symlink") {
         current = this.mkdirSync(node.target, depth + 1);
-      } else if (node.kind === "file") {
+      } else if (node.kind === "file" || node.kind === "special") {
         throw fsError("EEXIST", path);
       } else {
         current = next;
@@ -101,7 +108,7 @@ export class MemoryFileSystem implements FileSystem {
       }
       if (node.kind === "symlink" && (!isLast || followFinal)) {
         current = this.canonical(node.target, true, depth + 1);
-      } else if (node.kind === "file" && !isLast) {
+      } else if ((node.kind === "file" || node.kind === "special") && !isLast) {
         throw fsError("ENOTDIR", path);
       } else {
         current = next;
@@ -131,7 +138,7 @@ export class MemoryFileSystem implements FileSystem {
   async readFile(path: string): Promise<Uint8Array> {
     const { node } = this.require(path);
     if (node.kind === "dir") throw fsError("EISDIR", path);
-    if (node.kind !== "file") throw fsError("ENOENT", path);
+    if (node.kind !== "file") throw fsError("ENXIO", path);
     return node.bytes.slice();
   }
 

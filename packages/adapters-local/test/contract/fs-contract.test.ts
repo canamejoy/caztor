@@ -1,18 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import type { FileSystem } from "../../src/infra.ts";
-import { nodeFileSystem } from "../../src/node-infra.ts";
-import { MemoryFileSystem } from "../fakes/memory-fs.ts";
-
-interface Sandbox {
-  fs: FileSystem;
-  /** Absolute path of an empty, existing directory. */
-  root: string;
-  /** Creates a symbolic link at `path` (absolute) pointing at the absolute `target`. */
-  symlink(target: string, path: string): void;
-}
+import { describe, expect, it } from "vitest";
+import { cleanupSandboxes, implementations, type Sandbox } from "../support/fs-sandbox.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -26,28 +13,7 @@ async function codeOf(promise: Promise<unknown>): Promise<unknown> {
   return "no error";
 }
 
-const tempDirs: string[] = [];
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-const implementations: [string, () => Sandbox][] = [
-  [
-    "MemoryFileSystem",
-    () => {
-      const fs = new MemoryFileSystem();
-      return { fs, root: "/work", symlink: (target, path) => fs.symlink(target, path) };
-    },
-  ],
-  [
-    "nodeFileSystem",
-    () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "caztor-contract-")));
-      tempDirs.push(root);
-      return { fs: nodeFileSystem, root, symlink: (target, path) => symlinkSync(target, path) };
-    },
-  ],
-];
+cleanupSandboxes();
 
 describe.each(implementations)("FileSystem contract: %s", (_name, create) => {
   async function sandbox(): Promise<Sandbox> {
@@ -129,5 +95,13 @@ describe.each(implementations)("FileSystem contract: %s", (_name, create) => {
     await fs.mkdir(`${root}/dest`);
     await fs.rename(`${root}/src`, `${root}/dest`);
     expect(decode(await fs.readFile(`${root}/dest/in.txt`))).toBe("in");
+  });
+
+  it("reports a special file as neither regular, directory nor link and refuses to read it as a file", async () => {
+    const { fs, root, special } = await sandbox();
+    await special(`${root}/pipe`);
+    const stats = await fs.lstat(`${root}/pipe`);
+    expect([stats.isFile(), stats.isDirectory(), stats.isSymbolicLink()]).toEqual([false, false, false]);
+    expect((await fs.readdir(root)).map((entry) => entry.name)).toEqual(["pipe"]);
   });
 });
