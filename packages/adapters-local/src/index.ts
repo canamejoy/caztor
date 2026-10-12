@@ -7,3 +7,6 @@ export { createStateStore, defaultProjectState } from "./state-store.ts";
 export type { StateStoreOptions } from "./state-store.ts";
 export { createProjectWatch, RESCAN_INTERVAL_MS, WATCH_DEBOUNCE_MS } from "./project-watch.ts";
 export type { ProjectWatch, ProjectWatchOptions, WatchHost } from "./project-watch.ts";
+export { createTectonicCompiler, DOWNLOAD_TIME_LIMIT_MS, KILL_GRACE_MS, MAX_STDERR_BYTES, TIME_LIMIT_MS } from "./tectonic/compiler.ts";
+export type { TectonicCompilerOptions } from "./tectonic/compiler.ts";
+export { buildCompileArgs, buildCompileEnv, COMPILE_ENV_ALLOWLIST } from "./tectonic/command.ts";

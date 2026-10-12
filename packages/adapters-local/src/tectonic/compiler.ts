@@ -1,0 +1,325 @@
+import { biblatexNotice } from "@caztor/core";
+import type {
+  CompileEvent,
+  CompileRequest,
+  CompileResult,
+  CompilerPort,
+  Diagnostic,
+  ProjectStorePort,
+  RelPath,
+  TexSource,
+} from "@caztor/core";
+import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../infra.ts";
+import { buildCompileArgs, buildCompileEnv, LAST_LOG, OUT_DIR, PREVIEW_PDF } from "./command.ts";
+import { finalizeRun, parseStderr, type FileResolver } from "./diagnostics.ts";
+import { LineReader, phaseOfLine } from "./line-reader.ts";
+import { outsideReads, parseLog } from "./log-parser.ts";
+
+/** Wall-clock limit of a run, in milliseconds. */
+export const TIME_LIMIT_MS = 180_000;
+/** The limit once the run reports downloading support files, counted from the start of the run. */
+export const DOWNLOAD_TIME_LIMIT_MS = 600_000;
+/** How long the engine gets to stop after SIGTERM before the group is killed. */
+export const KILL_GRACE_MS = 2_000;
+/** Stderr beyond this is not kept. */
+export const MAX_STDERR_BYTES = 2 * 1024 * 1024;
+const PROBE_LIMIT_MS = 5_000;
+const MAX_SOURCE_FILES = 200;
+const MAX_SOURCE_BYTES = 1024 * 1024;
+const MAX_LOG_BYTES = 8 * 1024 * 1024;
+const TEX_SOURCE = /\.(tex|sty|cls)$/;
+
+export interface TectonicCompilerOptions {
+  spawner: ProcessSpawner;
+  clock: Clock;
+  fs: FileSystem;
+  /** Absolute path of the project folder. The engine runs there. */
+  root: string;
+  /** The project's files, used to attribute diagnostics and to scan for biblatex. */
+  store: Pick<ProjectStorePort, "list" | "read">;
+  /** The server's environment. Only the allowlisted names reach the engine. */
+  parentEnv: Readonly<Record<string, string | undefined>>;
+  binary?: string;
+  newCompileId?: () => string;
+}
+
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+function isMissing(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === "ENOENT";
+}
+
+async function drainQuietly(stream: AsyncIterable<Uint8Array>): Promise<void> {
+  try {
+    for await (const chunk of stream) void chunk;
+  } catch {
+    // Output that cannot be read is simply not read.
+  }
+}
+
+/** The compile adapter: runs `tectonic`, reports phases, derives the status and keeps the last good PDF. */
+export function createTectonicCompiler(options: TectonicCompilerOptions): CompilerPort {
+  const { spawner, clock, fs, root, store } = options;
+  const binary = options.binary ?? "tectonic";
+  const env = buildCompileEnv(options.parentEnv);
+  const newId = options.newCompileId ?? (() => crypto.randomUUID());
+  let lastRev = 0;
+
+  const path = (relative: string) => `${root}/${relative}`;
+  const jobName = (main: string) => (main.split("/").pop() ?? main).replace(/\.[^.]*$/, "");
+
+  async function readIfPresent(file: string): Promise<Uint8Array | null> {
+    try {
+      return await fs.readFile(file);
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  }
+
+  async function exists(file: string): Promise<boolean> {
+    try {
+      return (await fs.stat(file)).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  async function projectFiles(): Promise<{ resolve: FileResolver; sources: TexSource[] }> {
+    const entries = (await store.list()).filter((entry) => entry.kind === "file");
+    const known = new Set<string>(entries.map((entry) => entry.path));
+    const resolve: FileResolver = (raw) => {
+      const name = raw.startsWith("./") ? raw.slice(2) : raw;
+      for (const candidate of [name, `${name}.tex`]) if (known.has(candidate)) return candidate as RelPath;
+      return null;
+    };
+    const sources: TexSource[] = [];
+    for (const entry of entries.filter((candidate) => TEX_SOURCE.test(candidate.path) && candidate.size <= MAX_SOURCE_BYTES)) {
+      if (sources.length >= MAX_SOURCE_FILES) break;
+      const read = await store.read(entry.path);
+      if (read.ok) sources.push({ path: entry.path, text: decode(read.value.bytes) });
+    }
+    return { resolve, sources };
+  }
+
+  /** Copies the PDF beside the preview and renames it over it, so readers never see a half-written file. */
+  async function promote(job: string): Promise<string | null> {
+    const temporary = `${path(PREVIEW_PDF)}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.copyFile(path(`${OUT_DIR}/${job}.pdf`), temporary);
+      await fs.rename(temporary, path(PREVIEW_PDF));
+    } catch {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      return null;
+    }
+    lastRev = Math.max(lastRev + 1, clock.now());
+    return String(lastRev);
+  }
+
+  async function copyLog(job: string): Promise<boolean> {
+    const temporary = `${path(LAST_LOG)}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.copyFile(path(`${OUT_DIR}/${job}.log`), temporary);
+      await fs.rename(temporary, path(LAST_LOG));
+      return true;
+    } catch {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      return false;
+    }
+  }
+
+  async function* compile(req: CompileRequest, signal: AbortSignal): AsyncGenerator<CompileEvent> {
+    const compileId = newId();
+    const startedAt = clock.now();
+    yield { type: "started", compileId };
+
+    const finished = (status: CompileResult["status"], diagnostics: Diagnostic[], extra: Partial<CompileResult> = {}): CompileEvent => ({
+      type: "finished",
+      compileId,
+      result: { status, pdfRev: null, diagnostics, durationMs: clock.now() - startedAt, logAvailable: false, ...extra },
+    });
+    const failure = (message: string, detail?: string): Diagnostic => ({
+      severity: "error",
+      file: null,
+      line: null,
+      message,
+      ...(detail === undefined ? {} : { detail }),
+      source: "caztor",
+    });
+
+    let args: string[];
+    try {
+      args = buildCompileArgs(req);
+    } catch (error) {
+      yield finished("failed", [failure(error instanceof Error ? error.message : "The main file is not valid.")]);
+      return;
+    }
+    if (signal.aborted) {
+      yield finished("cancelled", []);
+      return;
+    }
+
+    let files: Awaited<ReturnType<typeof projectFiles>>;
+    try {
+      await fs.rm(path(OUT_DIR), { recursive: true, force: true });
+      await fs.mkdir(path(OUT_DIR), { recursive: true });
+      files = await projectFiles();
+    } catch (error) {
+      yield finished("failed", [failure("Could not prepare the build folder.", error instanceof Error ? error.message : undefined)]);
+      return;
+    }
+    const job = jobName(req.main);
+
+    // The limit, the kill escalation and the abort listener all end the same child; the first cause wins.
+    let killed: "cancelled" | "timed-out" | null = null;
+    let downloading = false;
+    let child: ChildHandle | undefined;
+    let cancelLimit: () => void = () => {};
+    let cancelKill: () => void = () => {};
+    let spawnedAt = clock.now();
+
+    const terminate = (cause: "cancelled" | "timed-out"): void => {
+      killed ??= cause;
+      if (child === undefined) return;
+      child.killGroup("SIGTERM");
+      cancelKill();
+      const handle = child;
+      cancelKill = clock.setTimeout(() => handle.killGroup("SIGKILL"), KILL_GRACE_MS);
+    };
+    const armLimit = (totalMs: number): void => {
+      cancelLimit();
+      cancelLimit = clock.setTimeout(() => terminate("timed-out"), Math.max(0, totalMs - (clock.now() - spawnedAt)));
+    };
+    const onAbort = () => terminate("cancelled");
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    const reader = new LineReader();
+    const lines: string[] = [];
+    let storedBytes = 0;
+    let truncated = false;
+    let phase: string | null = null;
+    const phases: CompileEvent[] = [];
+    const take = (line: string): void => {
+      if (storedBytes <= MAX_STDERR_BYTES) {
+        lines.push(line);
+        storedBytes += line.length + 1;
+      } else {
+        truncated = true;
+      }
+      const next = phaseOfLine(line);
+      if (next !== null && next !== phase) {
+        phase = next;
+        phases.push({ type: "phase", phase: next });
+        if (next === "downloading" && !downloading) {
+          downloading = true;
+          if (killed === null) armLimit(DOWNLOAD_TIME_LIMIT_MS);
+        }
+      }
+    };
+
+    let exit: { code: number | null; signal: string | null } | { error: unknown };
+    try {
+      spawnedAt = clock.now();
+      child = spawner.spawn({ file: binary, args, cwd: root, env });
+      armLimit(TIME_LIMIT_MS);
+      if (signal.aborted) terminate("cancelled");
+      void drainQuietly(child.stdout);
+      const settled = child.exit.then(
+        (value) => value,
+        (error: unknown) => ({ error }),
+      );
+      try {
+        for await (const chunk of child.stderr) {
+          for (const line of reader.push(chunk)) take(line);
+          while (phases.length > 0) yield phases.shift()!;
+        }
+      } catch {
+        // A broken stderr stream ends the reading; the exit result still decides the run.
+      }
+      for (const line of reader.flush()) take(line);
+      while (phases.length > 0) yield phases.shift()!;
+      exit = await settled;
+    } finally {
+      cancelLimit();
+      cancelKill();
+      signal.removeEventListener("abort", onAbort);
+    }
+
+    if ("error" in exit) {
+      if (isMissing(exit.error)) {
+        yield finished("engine-missing", [
+          failure("Tectonic was not found. Install Tectonic and make sure it is on the PATH, then compile again."),
+        ]);
+      } else {
+        yield finished("failed", [failure("The LaTeX engine could not be started.", exit.error instanceof Error ? exit.error.message : undefined)]);
+      }
+      return;
+    }
+
+    const stderr = lines.join("\n");
+    const hasPdf = killed === null && (await exists(path(`${OUT_DIR}/${job}.pdf`)));
+    const logBytes = killed === null ? await readIfPresent(path(`${OUT_DIR}/${job}.log`)).catch(() => null) : null;
+    const logText = logBytes !== null && logBytes.length <= MAX_LOG_BYTES ? decode(logBytes) : "";
+    const log = parseLog(logText, files.resolve);
+
+    const diagnostics: Diagnostic[] = [
+      ...parseStderr(stderr, files.resolve),
+      ...log.diagnostics,
+      ...outsideReads({ root, stderr, openedFiles: log.openedFiles }),
+    ];
+    const notice = biblatexNotice(files.sources);
+    if (notice !== null) diagnostics.push(notice);
+    if (truncated) {
+      diagnostics.push({
+        severity: "warning",
+        file: null,
+        line: null,
+        message: "The engine printed more than 2 MB of messages; the rest was ignored.",
+        source: "caztor",
+      });
+    }
+
+    let pdfRev: string | null = null;
+    if (hasPdf) {
+      pdfRev = await promote(job);
+      if (pdfRev === null) diagnostics.push(failure("The PDF was produced but could not be saved as the preview."));
+    }
+    const logAvailable = killed === null && logBytes !== null ? await copyLog(job) : false;
+
+    const outcome = finalizeRun({ killed, exitCode: exit.code, hasPdf, diagnostics, stderr, downloading });
+    const ordered = [...outcome.diagnostics.filter((d) => d.severity === "error"), ...outcome.diagnostics.filter((d) => d.severity === "warning")];
+    yield finished(outcome.status, ordered, { pdfRev, logAvailable });
+  }
+
+  return {
+    async available() {
+      const child = spawner.spawn({ file: binary, args: ["--version"], cwd: root, env });
+      let output = "";
+      const collect = (async () => {
+        const decoder = new TextDecoder();
+        try {
+          for await (const chunk of child.stdout) output += decoder.decode(chunk, { stream: true });
+        } catch {
+          // Treated as no output.
+        }
+      })();
+      void drainQuietly(child.stderr);
+      const cancelProbeLimit = clock.setTimeout(() => child.killGroup("SIGTERM"), PROBE_LIMIT_MS);
+      try {
+        const result = await child.exit;
+        await collect;
+        const version = /Tectonic\s+(\S+)/.exec(output)?.[1];
+        if (result.code !== 0) return { ok: false };
+        return version === undefined ? { ok: true } : { ok: true, version };
+      } catch {
+        return { ok: false };
+      } finally {
+        cancelProbeLimit();
+      }
+    },
+    compile,
+    async readArtifact(kind) {
+      return readIfPresent(path(kind === "pdf" ? PREVIEW_PDF : LAST_LOG));
+    },
+  };
+}
