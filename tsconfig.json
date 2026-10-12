@@ -5,6 +5,7 @@
     { "path": "packages/core/test" },
     { "path": "packages/api" },
     { "path": "packages/adapters-local" },
+    { "path": "packages/adapters-local/test" },
     { "path": "apps/server-local" },
     { "path": "apps/web" }
   ]

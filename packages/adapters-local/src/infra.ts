@@ -1,0 +1,67 @@
+// Infrastructure seams injected into every adapter. Adapters never import node:child_process or node:fs directly.
+
+export interface SpawnSpec {
+  file: string;
+  args: readonly string[];
+  cwd: string;
+  /** The complete child environment. Nothing is inherited from the server process. */
+  env: Readonly<Record<string, string>>;
+  /** Written to the child's stdin, which is then closed. */
+  stdin?: string;
+}
+
+export interface ChildHandle {
+  stdout: AsyncIterable<Uint8Array>;
+  stderr: AsyncIterable<Uint8Array>;
+  /** Rejects when the process could not be started (for example ENOENT). */
+  exit: Promise<{ code: number | null; signal: string | null }>;
+  /** Signals the whole process group of the child. Never throws when the group is already gone. */
+  killGroup(signal: "SIGINT" | "SIGTERM" | "SIGKILL"): void;
+}
+
+export interface ProcessSpawner {
+  spawn(spec: SpawnSpec): ChildHandle;
+}
+
+export interface Clock {
+  now(): number;
+  /** Returns a function that cancels the timer. */
+  setTimeout(fn: () => void, ms: number): () => void;
+}
+
+/** Identity, or the bubblewrap wrapper. */
+export type CommandWrapper = (spec: SpawnSpec) => SpawnSpec;
+
+export interface FsStats {
+  size: number;
+  mtimeMs: number;
+  isFile(): boolean;
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+}
+
+export interface FsDirent {
+  name: string;
+  isFile(): boolean;
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+}
+
+/**
+ * The narrow subset of `node:fs/promises` used by the store, state, snapshot and provisioner adapters.
+ * Failures carry a Node-style `code` property (`ENOENT`, `EEXIST`, `ENOTDIR`, ...).
+ */
+export interface FileSystem {
+  readFile(path: string): Promise<Uint8Array>;
+  /** `exclusive` fails with EEXIST when the file already exists. */
+  writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean }): Promise<void>;
+  mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
+  readdir(path: string): Promise<FsDirent[]>;
+  stat(path: string): Promise<FsStats>;
+  /** Like `stat` but does not follow a final symbolic link. */
+  lstat(path: string): Promise<FsStats>;
+  realpath(path: string): Promise<string>;
+  rename(from: string, to: string): Promise<void>;
+  rm(path: string, opts?: { recursive?: boolean; force?: boolean }): Promise<void>;
+  copyFile(from: string, to: string): Promise<void>;
+}
