@@ -56,21 +56,43 @@ export class MemoryFileSystem implements FileSystem {
     return ++this.clock;
   }
 
-  private mkdirSync(path: string): void {
+  /** Creates `path` and every missing ancestor, following links and resolving `.` and `..` like `mkdir -p`. */
+  private mkdirSync(path: string, depth = 0): string {
+    if (depth > MAX_SYMLINK_DEPTH) throw fsError("ELOOP", path);
     let current = "/";
-    for (const part of path.split("/").filter(Boolean)) {
-      current = join(current, part);
-      if (!this.nodes.has(current)) this.nodes.set(current, { kind: "dir", mtimeMs: this.tick() });
+    for (const part of path.split("/").filter((name) => name !== "" && name !== ".")) {
+      if (part === "..") {
+        current = parent(current);
+        continue;
+      }
+      const next = join(current, part);
+      const node = this.nodes.get(next);
+      if (node === undefined) {
+        this.nodes.set(next, { kind: "dir", mtimeMs: this.tick() });
+        current = next;
+      } else if (node.kind === "symlink") {
+        current = this.mkdirSync(node.target, depth + 1);
+      } else if (node.kind === "file") {
+        throw fsError("EEXIST", path);
+      } else {
+        current = next;
+      }
     }
+    return current;
   }
 
   /** Canonical path of `path` with every link resolved; the final link only when `followFinal`. */
   private canonical(path: string, followFinal: boolean, depth = 0): string {
     if (depth > MAX_SYMLINK_DEPTH) throw fsError("ELOOP", path);
-    const parts = path.split("/").filter(Boolean);
+    const parts = path.split("/").filter((part) => part !== "" && part !== ".");
     let current = "/";
     for (const [index, part] of parts.entries()) {
       const isLast = index === parts.length - 1;
+      if (part === "..") {
+        // The kernel applies `..` to the already resolved directory, so links before it are followed.
+        current = parent(current);
+        continue;
+      }
       const next = join(current, part);
       const node = this.nodes.get(next);
       if (node === undefined) {
@@ -114,7 +136,8 @@ export class MemoryFileSystem implements FileSystem {
   }
 
   async writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean }): Promise<void> {
-    const target = this.canonical(path, true);
+    // `O_EXCL` never follows a final link: a dangling link already counts as existing.
+    const target = this.canonical(path, !opts?.exclusive);
     this.requireParentDir(target);
     const existing = this.nodes.get(target);
     if (existing !== undefined && opts?.exclusive) throw fsError("EEXIST", path);
@@ -123,13 +146,12 @@ export class MemoryFileSystem implements FileSystem {
   }
 
   async mkdir(path: string, opts?: { recursive?: boolean }): Promise<void> {
-    const target = this.canonical(path, true);
-    const existing = this.nodes.get(target);
     if (opts?.recursive) {
-      if (existing !== undefined && existing.kind !== "dir") throw fsError("EEXIST", path);
-      this.mkdirSync(target);
+      this.mkdirSync(path);
       return;
     }
+    const target = this.canonical(path, true);
+    const existing = this.nodes.get(target);
     if (existing !== undefined) throw fsError("EEXIST", path);
     this.requireParentDir(target);
     this.nodes.set(target, { kind: "dir", mtimeMs: this.tick() });
@@ -160,6 +182,9 @@ export class MemoryFileSystem implements FileSystem {
     const target = this.canonical(to, false);
     this.requireParentDir(target);
     const existing = this.nodes.get(target);
+    const moving = this.nodes.get(source);
+    if (existing?.kind === "dir" && moving?.kind !== "dir") throw fsError("EISDIR", to);
+    if (existing !== undefined && existing.kind !== "dir" && moving?.kind === "dir") throw fsError("ENOTDIR", to);
     if (existing?.kind === "dir" && this.children(target).length > 0) throw fsError("ENOTEMPTY", to);
     const moved = [...this.nodes.entries()].filter(([key]) => key === source || key.startsWith(`${source}/`));
     for (const [key] of moved) this.nodes.delete(key);
