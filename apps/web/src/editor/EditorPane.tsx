@@ -1,6 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { CodeEditor } from "./CodeEditor.tsx";
+import { CompareView } from "./CompareView.tsx";
+import { ConflictBanner } from "./ConflictBanner.tsx";
 import type { BufferStatus, EditorSession } from "./session.ts";
 import "./EditorPane.css";
 
@@ -20,6 +22,12 @@ const STATUS_LABEL: Record<BufferStatus, string> = {
 export function EditorPane({ session }: EditorPaneProps) {
   const { buffers, active } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const buffer = active === null ? undefined : buffers.get(active);
+  const [comparing, setComparing] = useState(false);
+  const inConflict = buffer?.conflict != null;
+  // The comparison belongs to one conflict: a later conflict starts with the plain editor.
+  useEffect(() => {
+    if (!inConflict) setComparing(false);
+  }, [inConflict]);
 
   if (buffer === undefined) {
     return <EmptyState title="No file open">Select a LaTeX file in the project to start editing.</EmptyState>;
@@ -43,14 +51,26 @@ export function EditorPane({ session }: EditorPaneProps) {
           </button>
         </div>
       ) : null}
+      <ConflictBanner
+        buffer={buffer}
+        comparing={comparing}
+        onKeepMine={() => void session.keepMine(buffer.path)}
+        onLoadDisk={() => void session.takeDisk(buffer.path)}
+        onSaveCopy={() => void session.saveCopy(buffer.path)}
+        onToggleCompare={() => setComparing((current) => !current)}
+      />
       <div className="editor__body">
-        <CodeEditor
-          path={buffer.path}
-          text={buffer.text}
-          label={buffer.path}
-          onChange={(text) => session.edit(buffer.path, text)}
-          onSave={() => void session.saveNow(buffer.path)}
-        />
+        {comparing && buffer.conflict?.disk != null ? (
+          <CompareView path={buffer.path} disk={buffer.conflict.disk.text} mine={buffer.text} />
+        ) : (
+          <CodeEditor
+            path={buffer.path}
+            text={buffer.text}
+            label={buffer.path}
+            onChange={(text) => session.edit(buffer.path, text)}
+            onSave={() => void session.saveNow(buffer.path)}
+          />
+        )}
       </div>
     </div>
   );

@@ -31,6 +31,9 @@ export function App({ api, layoutStore }: AppProps) {
 
   useEffect(open, [open]);
 
+  // Changes made outside the editor (an agent, another program) arrive as events; a reconnect may have missed some.
+  useEffect(() => api.subscribeEvents((event) => void session.handleEvent(event)), [api, session]);
+
   // Leaving the page with an edit that is not saved yet asks the browser to confirm.
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {

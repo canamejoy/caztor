@@ -192,5 +192,39 @@ describe("App", () => {
       typeInEditor(" more");
       await waitFor(() => expect(fake.disk("thesis.tex")?.content).toBe("hello more"), { timeout: 3000 });
     });
+
+    it("reloads an open clean file when the server reports a change, and asks about a file with unsaved edits", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      render(<App api={fake.api} layoutStore={layoutStore()} />);
+      const tree = within(await screen.findByRole("region", { name: "Files" }));
+      await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+      const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
+      const box = await editor.findByRole("textbox", { name: "main.tex" });
+      expect(box).toHaveTextContent("hello");
+
+      const hash = fake.changeOnDisk("main.tex", "rewritten by the agent");
+      act(() => fake.emit({ id: 1, event: "file_changed", data: { path: "main.tex", hash } }));
+      await waitFor(() => expect(box).toHaveTextContent("rewritten by the agent"));
+      expect(screen.queryByText(/changed on disk while you have unsaved changes/)).toBeNull();
+
+      typeInEditor(" +mine");
+      const second = fake.changeOnDisk("main.tex", "rewritten again");
+      act(() => fake.emit({ id: 2, event: "file_changed", data: { path: "main.tex", hash: second } }));
+      expect(await screen.findByText(/changed on disk while you have unsaved changes/)).toBeInTheDocument();
+      expect(box).toHaveTextContent("rewritten by the agent +mine");
+    });
+
+    it("checks the open files again when the event stream reconnects", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      render(<App api={fake.api} layoutStore={layoutStore()} />);
+      const tree = within(await screen.findByRole("region", { name: "Files" }));
+      await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+      const box = await within(screen.getByRole("region", { name: "LaTeX editor" })).findByRole("textbox", { name: "main.tex" });
+      fake.changeOnDisk("main.tex", "changed while offline");
+      act(() => fake.emit({ id: null, event: "stream_resumed", data: null }));
+      await waitFor(() => expect(box).toHaveTextContent("changed while offline"));
+    });
   });
 });
