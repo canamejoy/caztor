@@ -28,7 +28,7 @@ createRoot(root).render(
         This page was not opened through the Caztor server. Start Caztor with a project folder and open the address it prints.
       </p>
     ) : (
-      <App api={createApiClient({ token })} layoutStore={createLayoutStore(browserStorage())} />
+      <App api={createApiClient({ token })} layoutStore={createLayoutStore(browserStorage())} previewStorage={browserStorage()} />
     )}
   </StrictMode>,
 );

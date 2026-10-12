@@ -2,9 +2,12 @@ import type { RelPath } from "@caztor/core";
 import { EditorView } from "@codemirror/view";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLayoutStore } from "../layout/storage.ts";
+import type { Settings } from "../api/types.ts";
+import { AUTOSAVE_MS } from "../editor/session.ts";
 import { apiError, createFakeApi } from "../testing/fake-api.ts";
+import { fakeDocument, fakeEngine, type FakeDocument } from "../testing/fake-pdf.ts";
 import { App } from "./App.tsx";
 
 beforeAll(() => {
@@ -225,6 +228,104 @@ describe("App", () => {
       fake.changeOnDisk("main.tex", "changed while offline");
       act(() => fake.emit({ id: null, event: "stream_resumed", data: null }));
       await waitFor(() => expect(box).toHaveTextContent("changed while offline"));
+    });
+  });
+
+  describe("compiling", () => {
+    const project = (settings: Partial<Settings> = {}, extra: Parameters<typeof createFakeApi>[0] = {}) =>
+      createFakeApi({
+        files: [{ path: "main.tex" as RelPath, kind: "file", size: 5 }],
+        contents: { "main.tex": "hello" },
+        settings,
+        ...extra,
+      });
+    const preview = () => within(screen.getByRole("region", { name: "PDF preview" }));
+    const ready = () => screen.findByRole("region", { name: "PDF preview" });
+    const renderApp = (fake: ReturnType<typeof createFakeApi>, documents: FakeDocument[] = [fakeDocument("v1", 3)]) => {
+      const engine = fakeEngine(...documents);
+      render(<App api={fake.api} layoutStore={layoutStore()} previewStorage={null} pdfEngine={engine} />);
+      return engine;
+    };
+
+    it("starts a compile from the button, shows it running and ends with the PDF on screen", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      fake.compile.pdf = new Uint8Array([1, 2, 3]);
+      const engine = renderApp(fake);
+      await ready();
+      await user.click(await preview().findByRole("button", { name: "Compile" }));
+      expect(fake.calls).toContain("startCompile");
+      expect(await preview().findByRole("button", { name: "Cancel" })).toBeInTheDocument();
+      act(() => fake.compile.phase("typesetting"));
+      expect(preview().getByText("Compiling")).toBeInTheDocument();
+      act(() => fake.compile.finish({ pdfRev: "4" }));
+      await waitFor(() => expect(preview().getByRole("button", { name: "Compile" })).toBeInTheDocument());
+      await waitFor(() => expect(engine.opened).toHaveLength(1));
+      expect(fake.calls).toContain("readPdf 4");
+      expect(await screen.findByRole("region", { name: "PDF pages" })).toBeInTheDocument();
+    });
+
+    it("cancels the running compile", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      renderApp(fake);
+      await ready();
+      await user.click(await preview().findByRole("button", { name: "Compile" }));
+      await user.click(await preview().findByRole("button", { name: "Cancel" }));
+      expect(fake.calls).toContain("cancelCompile");
+      expect(await preview().findByRole("button", { name: "Compile" })).toBeInTheDocument();
+      expect(preview().getByText("Compile cancelled")).toBeInTheDocument();
+    });
+
+    it("shows the preview that exists from an earlier run of the server without compiling", async () => {
+      const fake = project({}, { pdf: new Uint8Array([1]) });
+      renderApp(fake);
+      await waitFor(() => expect(fake.calls).toContain("readPdf current"));
+      expect(await screen.findByRole("region", { name: "PDF pages" })).toBeInTheDocument();
+    });
+
+    it("tells the user the engine is missing, with what to do, and does not offer a working Compile", async () => {
+      const fake = project({}, { engineAvailable: false });
+      renderApp(fake);
+      await ready();
+      expect(await preview().findByRole("alert")).toHaveTextContent(/Tectonic.*not found.*Install Tectonic/);
+      expect(preview().getByRole("button", { name: "Compile" })).toBeDisabled();
+    });
+
+    describe("auto-compile", () => {
+      const editAndSave = async (fake: ReturnType<typeof createFakeApi>) => {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        const tree = within(await screen.findByRole("region", { name: "Files" }));
+        await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+        await within(screen.getByRole("region", { name: "LaTeX editor" })).findByRole("textbox", { name: "main.tex" });
+        const dom = screen.getByRole("textbox", { name: "main.tex" }).closest<HTMLElement>(".cm-editor");
+        const view = dom === null ? null : EditorView.findFromDOM(dom);
+        act(() => view!.dispatch({ changes: { from: view!.state.doc.length, insert: "!" }, userEvent: "input.type" }));
+        await act(async () => void (await vi.advanceTimersByTimeAsync(AUTOSAVE_MS)));
+        expect(fake.calls.some((call) => call.startsWith("writeFile main.tex"))).toBe(true);
+      };
+
+      beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
+      afterEach(() => void vi.useRealTimers());
+
+      it("compiles 1.5 s after a successful save", async () => {
+        const fake = project();
+        renderApp(fake);
+        await editAndSave(fake);
+        expect(fake.compile.starts).toBe(0);
+        await act(async () => void (await vi.advanceTimersByTimeAsync(1300)));
+        expect(fake.compile.starts).toBe(0);
+        await act(async () => void (await vi.advanceTimersByTimeAsync(400)));
+        expect(fake.compile.starts).toBe(1);
+      });
+
+      it("does not compile after a save when auto-compile is switched off", async () => {
+        const fake = project({ autoCompile: false });
+        renderApp(fake);
+        await editAndSave(fake);
+        await act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+        expect(fake.compile.starts).toBe(0);
+      });
     });
   });
 });

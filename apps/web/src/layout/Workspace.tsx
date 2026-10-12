@@ -11,6 +11,8 @@ interface WorkspaceProps {
   layoutStore: LayoutStore;
   /** What each pane shows. A pane without content shows its empty state. */
   content?: Partial<Record<PaneId, ReactNode>>;
+  /** Controls shown in a pane's header, at its right end. */
+  headers?: Partial<Record<PaneId, ReactNode>>;
 }
 
 const EMPTY_STATES: Record<Exclude<PaneId, "files">, ReactNode> = {
@@ -24,7 +26,7 @@ function emptyStateFor(id: PaneId): ReactNode {
 }
 
 /** Four resizable vertical panes: file tree, editor, preview and chat. Sizes persist through `layoutStore`. */
-export function Workspace({ layoutStore, content = {} }: WorkspaceProps) {
+export function Workspace({ layoutStore, content = {}, headers = {} }: WorkspaceProps) {
   const saved = layoutStore.load();
 
   return (
@@ -38,7 +40,7 @@ export function Workspace({ layoutStore, content = {} }: WorkspaceProps) {
         <Fragment key={pane.id}>
           {index > 0 ? <Separator className="workspace__divider" /> : null}
           <Panel id={pane.id} defaultSize={`${saved[pane.id]}%`} minSize={pane.minWidth}>
-            <PaneShell title={pane.title}>{content[pane.id] ?? emptyStateFor(pane.id)}</PaneShell>
+            <PaneShell title={pane.title} actions={headers[pane.id]}>{content[pane.id] ?? emptyStateFor(pane.id)}</PaneShell>
           </Panel>
         </Fragment>
       ))}
