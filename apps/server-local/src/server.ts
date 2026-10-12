@@ -1,5 +1,12 @@
 import { basename } from "node:path";
-import { createProjectStore, createStateStore, systemClock, type FileSystem } from "@caztor/adapters-local";
+import {
+  createProjectStore,
+  createStateStore,
+  nodeDirectoryWatcher,
+  systemClock,
+  type DirectoryWatcher,
+  type FileSystem,
+} from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
@@ -13,6 +20,8 @@ export interface ServerOptions {
   fs: FileSystem;
   listen: ListenFn;
   startPort?: number;
+  /** Reports file system changes in the project folder. Tests replace it; the default is recursive `fs.watch`. */
+  watcher?: DirectoryWatcher;
 }
 
 export interface RunningServer {
@@ -49,18 +58,31 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     options.startPort ?? DEFAULT_PORT,
   );
   const authority = [`${LOOPBACK}:${listener.port}`, `localhost:${listener.port}`];
+  const events = createEventHub();
+  const store = createProjectStore({ fs: options.fs, root, watcher: options.watcher ?? nodeDirectoryWatcher, clock: systemClock });
   const built = createApp(
     {
       projectName: basename(root),
-      store: createProjectStore({ fs: options.fs, root }),
+      store,
       state: createStateStore({ fs: options.fs, root }),
-      events: createEventHub(),
+      events,
       clock: systemClock,
     },
     { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`) },
   );
   registerStatic(built, { webRoot: options.webRoot, fs: options.fs, token });
   app = built;
+  // Changes made outside the editor (an agent, another program) reach the browser as `file_changed` events.
+  const stopWatching = store.watch((change) => void events.publish("file_changed", change));
 
-  return { port: listener.port, url: `http://${LOOPBACK}:${listener.port}`, token, root, close: () => listener.close() };
+  return {
+    port: listener.port,
+    url: `http://${LOOPBACK}:${listener.port}`,
+    token,
+    root,
+    close: async () => {
+      stopWatching();
+      await listener.close();
+    },
+  };
 }
