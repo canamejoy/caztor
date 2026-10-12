@@ -4,6 +4,7 @@ import { basename, codeOf, createLocator, dirname, failure, fromFsError, joinPat
 import type { Clock, DirectoryWatcher, FileSystem } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
 import { createProjectWatch } from "./project-watch.ts";
+import type { UserWriteRecorder } from "./user-writes.ts";
 
 /** Largest file the editor opens. Bigger files are listed but refused by `readText`. */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
@@ -27,6 +28,8 @@ export interface ProjectStoreOptions {
   watcher?: DirectoryWatcher;
   /** Needed by `watch`: times the merging of events and the periodic rescan. */
   clock?: Clock;
+  /** Told about every change made through this store while a turn runs, so a file only the user changed can be told apart. */
+  userWrites?: UserWriteRecorder;
 }
 
 /** The file operations of the local project store. */
@@ -35,18 +38,25 @@ export interface ProjectStore {
   read(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
   /** Like `read`, but only for UTF-8 text up to 2 MB: `too_large` and `not_text` otherwise. */
   readText(path: RelPath): Promise<Result<{ bytes: Uint8Array; hash: ContentHash }, StoreError>>;
-  /** expect: a hash = must match; null = must not exist; "any" = unconditional. Replaces the file atomically. */
+  /**
+   * expect: a hash = must match; null = must not exist; "any" = unconditional. Replaces the file atomically.
+   * `mode` sets the permission bits of the written file; without it a replaced file keeps its bits.
+   */
   write(
     path: RelPath,
     bytes: Uint8Array,
     expect: ContentHash | null | "any",
+    opts?: { mode?: number },
   ): Promise<Result<{ hash: ContentHash }, StoreError>>;
   /** Creates one folder; the parent must exist. */
   mkdir(path: RelPath): Promise<Result<void, StoreError>>;
   /** Files and folders. Never replaces an existing entry. */
   rename(from: RelPath, to: RelPath): Promise<Result<void, StoreError>>;
-  /** A folder with content needs `recursive: true`. A link is removed itself, never its target. */
-  remove(path: RelPath, opts?: { recursive: boolean }): Promise<Result<void, StoreError>>;
+  /**
+   * A folder with content needs `recursive: true`. A link is removed itself, never its target. With `expect`, a file
+   * is removed only when its content hash matches (a conflict otherwise, with the current hash).
+   */
+  remove(path: RelPath, opts?: { recursive?: boolean; expect?: ContentHash }): Promise<Result<void, StoreError>>;
   /**
    * Reports changes made to the project by anyone (the user's editor, an agent, this store). Each change names a
    * file with its new content hash, or a null hash when it is gone. Needs the `watcher` and `clock` options.
@@ -66,6 +76,7 @@ const reservedRoots: readonly string[] = RESERVED_ROOTS;
  */
 export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
   const { fs, root } = options;
+  const recorder = options.userWrites;
   const withLocks = createKeyedLock();
 
   async function hidesAgentsMd(): Promise<boolean> {
@@ -126,8 +137,10 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     target: string,
     bytes: Uint8Array,
     expect: ContentHash | null | "any",
+    requestedMode?: number,
   ): Promise<Result<{ hash: ContentHash }, StoreError>> {
     let current: ContentHash | null = null;
+    let before: ContentHash | null = null;
     let mode: number | null = null;
     try {
       const stats = await fs.stat(target).catch((error: unknown) => {
@@ -139,6 +152,9 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       if (stats !== null && expect !== null && expect !== "any") {
         if (stats.size > MAX_FILE_BYTES) return failure("too_large", path);
         current = await hashBytes(await fs.readFile(target));
+        before = current;
+      } else if (stats !== null && recorder?.recording() === true && stats.size <= MAX_FILE_BYTES) {
+        before = await hashBytes(await fs.readFile(target));
       }
       if (expect === null && stats !== null) return failure("exists", path);
     } catch (error) {
@@ -152,7 +168,8 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     const temp = joinPath(parentDir, `${TEMP_PREFIX}${crypto.randomUUID()}`);
     try {
       // Created owner-only when a file is replaced: the content is never readable by others while the original was not.
-      await fs.writeFile(temp, bytes, mode === null ? { exclusive: true } : { exclusive: true, mode: TEMP_MODE });
+      const finalMode = requestedMode ?? mode;
+      await fs.writeFile(temp, bytes, finalMode === null ? { exclusive: true } : { exclusive: true, mode: TEMP_MODE });
       // The parent may have been swapped for a link since `locate`; this narrows that window to the gap before the rename.
       if ((await fs.realpath(parentDir)) !== parentDir) {
         await fs.rm(temp, { force: true });
@@ -164,13 +181,31 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
         return failure("exists", path);
       }
       // The replacement must not change who may read, write or run the file.
-      if (mode !== null) await fs.chmod(temp, mode);
+      if (finalMode !== null) await fs.chmod(temp, finalMode);
       await fs.rename(temp, target);
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => {});
       return fromFsError(error, path);
     }
-    return { ok: true, value: { hash: await hashBytes(bytes) } };
+    const hash = await hashBytes(bytes);
+    recorder?.record(path, before, hash);
+    return { ok: true, value: { hash } };
+  }
+
+  /** Content hashes of the file at `real`, or of every file below it; links and temporary files are skipped. */
+  async function hashesUnder(real: string, path: string): Promise<Map<RelPath, ContentHash>> {
+    const found = new Map<RelPath, ContentHash>();
+    const stats = await fs.lstat(real);
+    if (stats.isFile()) {
+      if (stats.size <= MAX_FILE_BYTES) found.set(path as RelPath, await hashBytes(await fs.readFile(real)));
+      return found;
+    }
+    if (!stats.isDirectory()) return found;
+    for (const entry of await fs.readdir(real)) {
+      if (entry.name.startsWith(TEMP_PREFIX) || entry.isSymbolicLink()) continue;
+      for (const [file, hash] of await hashesUnder(joinPath(real, entry.name), `${path}/${entry.name}`)) found.set(file, hash);
+    }
+    return found;
   }
 
   const projectWatch =
@@ -211,12 +246,12 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     read: (path) => readRegular(path, false),
     readText: (path) => readRegular(path, true),
 
-    async write(path, bytes, expect) {
+    async write(path, bytes, expect, opts) {
       if (bytes.length > MAX_FILE_BYTES) return failure("too_large", path);
       const located = await locate(path);
       if (!located.ok) return located;
       const target = located.value;
-      return withLocks([target], () => replaceFile(path, target, bytes, expect));
+      return withLocks([target], () => replaceFile(path, target, bytes, expect, opts?.mode));
     },
 
     async mkdir(path) {
@@ -240,7 +275,14 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
         try {
           await fs.lstat(source.value);
           if (await exists(destination.value)) return failure("exists", to);
+          const moved = recorder?.recording() === true ? await hashesUnder(source.value, from) : null;
           await fs.rename(source.value, destination.value);
+          if (moved !== null) {
+            for (const [path, hash] of moved) {
+              recorder?.record(path, hash, null);
+              recorder?.record((to + path.slice(from.length)) as RelPath, null, hash);
+            }
+          }
           return { ok: true as const, value: undefined };
         } catch (error) {
           return fromFsError(error, from);
@@ -251,17 +293,29 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     async remove(path, opts) {
       const located = await locate(path, false);
       if (!located.ok) return located;
-      try {
-        const stats = await fs.lstat(located.value);
-        const recursive = opts?.recursive ?? false;
-        if (stats.isDirectory() && !recursive && (await fs.readdir(located.value)).length > 0) {
-          return failure("invalid_path", path);
+      const target = located.value;
+      return withLocks([target], async () => {
+        try {
+          const stats = await fs.lstat(target);
+          const recursive = opts?.recursive ?? false;
+          if (stats.isDirectory() && !recursive && (await fs.readdir(target)).length > 0) {
+            return failure("invalid_path", path);
+          }
+          if (opts?.expect !== undefined) {
+            const current = stats.isFile() ? await hashBytes(await fs.readFile(target)) : null;
+            if (current !== opts.expect) return { ok: false as const, error: { code: "conflict" as const, path, currentHash: current } };
+          }
+          const removed = recorder?.recording() === true ? await hashesUnder(target, path) : null;
+          await fs.rm(target, { recursive: stats.isDirectory() });
+          if (removed !== null) for (const [file, hash] of removed) recorder?.record(file, hash, null);
+          return { ok: true as const, value: undefined };
+        } catch (error) {
+          if (opts?.expect !== undefined && codeOf(error) === "ENOENT") {
+            return { ok: false as const, error: { code: "conflict" as const, path, currentHash: null } };
+          }
+          return fromFsError(error, path);
         }
-        await fs.rm(located.value, { recursive: stats.isDirectory() });
-        return { ok: true, value: undefined };
-      } catch (error) {
-        return fromFsError(error, path);
-      }
+      });
     },
 
     watch(onChange) {

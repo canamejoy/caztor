@@ -151,13 +151,24 @@ export interface ChangedFile {
   undoable: boolean;
   mixed: boolean;
 }
+/**
+ * What the user did to one file through the file API while a turn ran: the content hash before the first change
+ * and after the last one (null = the file did not exist, or no longer does).
+ */
+export interface UserWrite {
+  first: ContentHash | null;
+  last: ContentHash | null;
+}
 export type RestoreResult =
   | { status: "restored"; files: RelPath[]; skipped: RelPath[] }
   | { status: "conflict"; conflicts: { path: RelPath; expected: ContentHash | null; actual: ContentHash | null }[] }
-  | { status: "unavailable"; reason: "not_latest" | "discarded" | "already_undone" };
+  | { status: "unavailable"; reason: "not_latest" | "discarded" | "already_undone" }
+  /** Nothing was undone because the safety snapshot could not be taken, or a write failed part-way. */
+  | { status: "failed"; message: string };
 export interface SnapshotPort {
   capture(turnId: string): Promise<Result<{ partial: boolean; unprotected: RelPath[] }, { message: string }>>;
-  diff(turnId: string, userOnly: ReadonlySet<RelPath>): Promise<ChangedFile[]>;
+  /** `userWrites`: what the user saved through the file API while the turn ran (see `UserWrite`). */
+  diff(turnId: string, userWrites: ReadonlyMap<RelPath, UserWrite>): Promise<ChangedFile[]>;
   /** Top of the LIFO stack. */
   undoable(): Promise<string | null>;
   restore(turnId: string, mode: "strict" | "skip_conflicts" | "force"): Promise<RestoreResult>;
