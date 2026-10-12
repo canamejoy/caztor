@@ -35,6 +35,36 @@ try {
   const preview = page.getByRole("region", { name: "PDF preview" });
   const status = () => preview.locator(".compile-toolbar__status").innerText();
   const waitIdle = async (ms = 120000) => preview.getByRole("button", { name: "Compile" }).waitFor({ timeout: ms });
+  // A short compile can finish before a poll sees the transient "Cancel" button, so runs are counted by a page-side
+  // observer that never misses a commit; the checks wait for that durable count and for the resulting state.
+  const installRunCounter = () =>
+    page.evaluate(() => {
+      window.__runsStarted = 0;
+      let running = false;
+      const isRunning = () => [...document.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Cancel");
+      new MutationObserver(() => {
+        const now = isRunning();
+        if (now && !running) window.__runsStarted += 1;
+        running = now;
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+  const runsStarted = () => page.evaluate(() => window.__runsStarted);
+  const waitForRun = (after, timeout = 8000) =>
+    page.waitForFunction((count) => window.__runsStarted > count, after, { timeout }).then(
+      () => true,
+      () => false,
+    );
+  const waitForStatus = (pattern, timeout = 20000) =>
+    page
+      .waitForFunction(
+        ({ source, flags }) => new RegExp(source, flags).test(document.querySelector(".compile-toolbar__status")?.textContent ?? ""),
+        { source: pattern.source, flags: pattern.flags },
+        { timeout },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
   const pageCount = () => page.locator(".pdf-viewer__page").count();
   const inkOnCanvas = () =>
     page.evaluate(() => {
@@ -46,14 +76,16 @@ try {
       return dark;
     });
 
+  await installRunCounter();
+
   // 2. Compile: running, then success, then the PDF on canvas.
   check("empty state before the first compile", (await preview.getByText("No preview yet").count()) === 1);
   await page.screenshot({ path: join(outDir, "01-empty.png") });
+  let runs = await runsStarted();
   await preview.getByRole("button", { name: "Compile" }).click();
-  await preview.getByRole("button", { name: "Cancel" }).waitFor({ timeout: 5000 });
-  check("Compile became Cancel while running", true, await status());
+  check("a compile started (the button became Cancel)", await waitForRun(runs), `${await runsStarted()} runs`);
   await waitIdle();
-  check("status after the run", /^Compiled/.test(await status()), await status());
+  check("status after the run", await waitForStatus(/^Compiled/), await status());
   await page.locator(".pdf-viewer__canvas").first().waitFor({ timeout: 15000 });
   await pause(500);
   const pages = await pageCount();
@@ -73,8 +105,9 @@ try {
   });
   await pause(800);
   const before = await page.evaluate(() => document.querySelector(".pdf-viewer").scrollTop);
+  runs = await runsStarted();
   await preview.getByRole("button", { name: "Compile" }).click();
-  await preview.getByRole("button", { name: "Cancel" }).waitFor({ timeout: 5000 });
+  await waitForRun(runs, 5000);
   await waitIdle();
   await pause(1500);
   const after = await page.evaluate(() => document.querySelector(".pdf-viewer").scrollTop);
@@ -112,6 +145,7 @@ try {
     await page.keyboard.press("End");
   };
   await goTo(5);
+  runs = await runsStarted();
   await page.keyboard.type(" extra words");
   await editor.getByText("Saved", { exact: true }).waitFor({ timeout: 5000 });
   const savedAt = Date.now();
@@ -119,23 +153,22 @@ try {
   await box.getByText("EXTERNAL EDIT 3:").waitFor({ timeout: 5000 });
   const reloadMs = Date.now() - savedAt;
   check("an external edit right after the app's own save reaches the editor within about a second", reloadMs < 1500, `${reloadMs} ms`);
-  const started = await preview
-    .getByRole("button", { name: "Cancel" })
-    .waitFor({ timeout: 8000 })
-    .then(() => true, () => false);
-  check("auto-compile started after the save", started, await status());
+  check("auto-compile started after the save", await waitForRun(runs), await status());
   await waitIdle();
-  check("auto-compile finished", /^Compiled/.test(await status()), await status());
+  check("auto-compile finished", await waitForStatus(/^Compiled/), await status());
 
   // Stop on first error: a failed run keeps the last good PDF, marked out of date.
   await preview.getByRole("checkbox", { name: "Stop on first error" }).check();
   await goTo(6);
+  runs = await runsStarted();
   await page.keyboard.type(" \\undefinedcontrolsequence");
   await editor.getByText("Saved", { exact: true }).waitFor({ timeout: 5000 });
-  await preview.getByRole("button", { name: "Cancel" }).waitFor({ timeout: 8000 });
+  // The halting compile can end before any poll sees "Cancel"; wait for the state it leaves behind instead.
+  await waitForRun(runs);
+  check("a run with an error and stop-on-first-error ends as failed", await waitForStatus(/failed/i), await status());
   await waitIdle();
-  check("a run with an error and stop-on-first-error ends as failed", /failed/i.test(await status()), await status());
   check("the last good PDF stays visible", (await pageCount()) >= 3 && (await inkOnCanvas()) > 0);
+  await preview.getByText(/Out of date/).waitFor({ timeout: 5000 }).catch(() => {});
   check("it is marked out of date", (await preview.getByText(/Out of date/).count()) === 1);
   await page.screenshot({ path: join(outDir, "05-failed-out-of-date.png") });
 
@@ -167,6 +200,7 @@ try {
   await pause(500);
   await page.reload({ waitUntil: "load" });
   await page.getByRole("region", { name: "PDF preview" }).waitFor();
+  await installRunCounter();
   check("stop-on-first-error is remembered", await page.getByRole("checkbox", { name: "Stop on first error" }).isChecked());
   check("auto-compile off is remembered", !(await page.getByRole("checkbox", { name: "Auto-compile" }).isChecked()));
   await page.locator(".pdf-viewer__canvas").first().waitFor({ timeout: 15000 });
@@ -179,11 +213,12 @@ try {
   await pause(1500);
   await page.getByRole("checkbox", { name: "Stop on first error" }).uncheck();
   await page.getByRole("button", { name: /^intro\.tex/ }).click();
+  runs = await runsStarted();
   await preview.getByRole("button", { name: "Compile" }).click();
-  await preview.getByRole("button", { name: "Cancel" }).waitFor({ timeout: 5000 });
+  await waitForRun(runs, 5000);
   await waitIdle();
   await pause(1500);
-  check("a clean compile after the fix", /^Compiled/.test(await status()), await status());
+  check("a clean compile after the fix", await waitForStatus(/^Compiled/), await status());
   await preview.getByRole("button", { name: "Fit width" }).click();
   await pause(800);
   await page.screenshot({ path: join(outDir, "08-final-light.png") });
