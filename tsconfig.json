@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/core" },
+    { "path": "packages/core/test" },
+    { "path": "packages/api" },
+    { "path": "packages/adapters-local" },
+    { "path": "apps/server-local" },
+    { "path": "apps/web" }
+  ]
+}

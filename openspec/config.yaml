@@ -8,10 +8,8 @@ context: |
   Future deploy target: Cloudflare or similar.
   Testing: Vitest planned (npx vitest run), not installed yet.
 
-# Strict TDD is the intended mode. It is effective only once a workspace-level
-# test command exists; the first apply batch MUST install Vitest, add the
-# "test" script, then flip strict_tdd to true.
-strict_tdd: false
+# Strict TDD is active: Vitest is installed and the workspace "test" script exists.
+strict_tdd: true
 intended_strict_tdd: true
 
 projects: []
@@ -19,7 +17,7 @@ projects: []
 testing:
   runner: vitest
   command: "npx vitest run"
-  status: "to be installed during the first apply batch"
+  status: "installed (vitest 5, npx vitest run)"
   layers:
     unit: planned
     integration: planned
@@ -47,7 +45,7 @@ rules:
   apply:
     guidelines:
       - Follow conventional commits; no AI attribution lines
-    tdd: false  # flip to true after Vitest is installed
+    tdd: true
     test_command: "npx vitest run"
   verify:
     test_command: "npx vitest run"
