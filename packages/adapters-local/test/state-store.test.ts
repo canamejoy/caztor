@@ -141,4 +141,55 @@ describe.each(implementations)("state store: %s", (_name, create) => {
     expect(await fs.readdir(`${root}/outside`)).toEqual([]);
     expect(await store.load()).toEqual(defaultProjectState());
   });
+
+  it("returns the defaults when .caztor links back to itself, and update still refuses to write", async () => {
+    const { store, project, symlink } = await setup();
+    symlink(`${project}/.caztor`, `${project}/.caztor`);
+
+    expect(await store.load()).toEqual(defaultProjectState());
+    await expect(store.update({ autoCompile: false })).rejects.toThrow();
+  });
+
+  it("returns the defaults when the state directory cannot be inspected, and update does not write", async () => {
+    const denied = (fs: FileSystem): FileSystem => ({
+      readFile: (p) => fs.readFile(p),
+      writeFile: (p, d, o) => fs.writeFile(p, d, o),
+      mkdir: (p, o) => fs.mkdir(p, o),
+      readdir: (p) => fs.readdir(p),
+      stat: (p) => fs.stat(p),
+      lstat: (p) => fs.lstat(p),
+      realpath: (p) => (p.endsWith("/.caztor") ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })) : fs.realpath(p)),
+      rename: (a, b) => fs.rename(a, b),
+      rm: (p, o) => fs.rm(p, o),
+      copyFile: (a, b) => fs.copyFile(a, b),
+      chmod: (p, m) => fs.chmod(p, m),
+    });
+    const { store, project, fs } = await setup(denied);
+    await fs.mkdir(`${project}/.caztor`);
+
+    expect(await store.load()).toEqual(defaultProjectState());
+    await expect(store.update({ autoCompile: false })).rejects.toMatchObject({ code: "EACCES" });
+    expect(await fs.readdir(`${project}/.caztor`)).toEqual([]);
+  });
+
+  it("keeps provisioned entries with valid project paths and drops the others", async () => {
+    const { store, writeRaw } = await setup();
+    const entry = { hash: hash("aa"), createdByCaztor: true };
+    await writeRaw(
+      JSON.stringify({
+        provisioned: {
+          "AGENTS.md": entry,
+          "docs/notes.md": entry,
+          "../escape.md": entry,
+          "/etc/passwd": entry,
+          "a/../b.md": entry,
+          ".caztor/state.json": entry,
+          "": entry,
+        },
+      }),
+    );
+    const state = await store.load();
+    expect(Object.keys(state.provisioned).sort()).toEqual(["AGENTS.md", "docs/notes.md"]);
+    expect(state.provisioned["AGENTS.md" as RelPath]).toEqual(entry);
+  });
 });

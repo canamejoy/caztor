@@ -67,7 +67,7 @@ function sanitize(raw: unknown): ProjectState {
   }
   if (isRecord(raw["provisioned"])) {
     for (const [path, entry] of Object.entries(raw["provisioned"])) {
-      if (isRecord(entry) && isHash(entry["hash"]) && typeof entry["createdByCaztor"] === "boolean") {
+      if (parseRelPath(path).ok && isRecord(entry) && isHash(entry["hash"]) && typeof entry["createdByCaztor"] === "boolean") {
         provisioned[path] = { hash: entry["hash"], createdByCaztor: entry["createdByCaztor"] };
       }
     }
@@ -130,7 +130,8 @@ export function createStateStore(options: StateStoreOptions): StatePort {
 
   return {
     async load() {
-      const dir = await stateDir();
+      // A state directory that cannot be inspected (a link loop, no permission) behaves like a corrupt file.
+      const dir = await stateDir().catch(() => null);
       return dir === null ? defaultProjectState() : read(dir);
     },
     update(patch) {
