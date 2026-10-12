@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { ApiClient, FileContent } from "../api/types.ts";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { Icon } from "../components/Icon.tsx";
+import { NameForm } from "./NameForm.tsx";
 import { buildTree, classifyFile, MAX_TEXT_BYTES, type TreeNode } from "./tree.ts";
 import { useFileList } from "./useFileList.ts";
 import "./FileTree.css";
@@ -25,6 +26,8 @@ export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [learnedBinary, setLearnedBinary] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [contextDir, setContextDir] = useState("");
+  const [creating, setCreating] = useState<"file" | "dir" | null>(null);
 
   if (list.status === "loading") {
     return (
@@ -47,6 +50,7 @@ export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
   const tree = buildTree(list.entries);
 
   function toggle(path: string): void {
+    setContextDir(path);
     setCollapsed((current) => {
       const next = new Set(current);
       if (!next.delete(path)) next.add(path);
@@ -54,8 +58,36 @@ export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
     });
   }
 
+  const folderPaths = new Set(list.entries.filter((entry) => entry.kind === "dir").map((entry) => entry.path as string));
+  // A folder that was renamed or deleted since it was selected no longer exists: new entries then go to the root.
+  const targetDir = folderPaths.has(contextDir) ? contextDir : "";
+  const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+  const join = (dir: string, name: string) => (dir === "" ? name : `${dir}/${name}`);
+
+  /** The message to show in a form when an API call fails, or null when it worked. */
+  async function attempt(run: () => Promise<void>): Promise<string | null> {
+    try {
+      await run();
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : "The operation failed.";
+    }
+  }
+
+  async function create(kind: "file" | "dir", name: string): Promise<string | null> {
+    const failure = await attempt(() => api.createEntry(join(targetDir, name), kind));
+    if (failure === null) {
+      setCreating(null);
+      // Show the new entry even when its folder was collapsed.
+      setCollapsed((current) => new Set([...current].filter((path) => path !== targetDir)));
+      reload();
+    }
+    return failure;
+  }
+
   async function open(node: TreeNode): Promise<void> {
     setNotice(null);
+    setContextDir(parentOf(node.path));
     const kind = learnedBinary.has(node.path) ? "binary" : classifyFile(node);
     if (kind === "binary") {
       setNotice({ tone: "info", text: `${node.name} is a binary file and cannot be opened in the editor.` });
@@ -109,6 +141,24 @@ export function FileTree({ api, selectedPath, onOpen }: FileTreeProps) {
 
   return (
     <div className="file-tree">
+      <div className="file-tree__toolbar" role="toolbar" aria-label="File actions">
+        <button type="button" className="icon-button" aria-label="New file" title="New file" onClick={() => setCreating("file")}>
+          <Icon name="file-plus" />
+        </button>
+        <button type="button" className="icon-button" aria-label="New folder" title="New folder" onClick={() => setCreating("dir")}>
+          <Icon name="folder-plus" />
+        </button>
+      </div>
+      {creating === null ? null : (
+        <NameForm
+          key={creating}
+          label={creating === "file" ? "New file name" : "New folder name"}
+          caption={`${creating === "file" ? "New file" : "New folder"} in ${targetDir === "" ? "the project root" : targetDir}`}
+          submitLabel="Create"
+          onSubmit={(name) => create(creating, name)}
+          onCancel={() => setCreating(null)}
+        />
+      )}
       {tree.length === 0 ? (
         <EmptyState title="This project has no files yet">Create a file or upload one to get started.</EmptyState>
       ) : (

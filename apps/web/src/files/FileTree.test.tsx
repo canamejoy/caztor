@@ -23,7 +23,7 @@ const rows = () => screen.getAllByRole("listitem").map((item) => within(item).ge
 describe("FileTree listing", () => {
   it("shows folders first, then files by name, with folder content nested", async () => {
     setup();
-    expect(await screen.findByRole("button", { name: /main\.tex/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^main\.tex/ })).toBeInTheDocument();
     expect(rows().map((name) => name.replace(/Binary|Too large/, ""))).toEqual(["chapters", "intro.tex", "figure.png", "main.tex", "refs.bib"]);
   });
 
@@ -36,18 +36,18 @@ describe("FileTree listing", () => {
   it("collapses and expands a folder", async () => {
     const user = userEvent.setup();
     setup();
-    const folder = await screen.findByRole("button", { name: /chapters/ });
+    const folder = await screen.findByRole("button", { name: /^chapters/ });
     expect(folder).toHaveAttribute("aria-expanded", "true");
     await user.click(folder);
     expect(folder).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: /intro\.tex/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^intro\.tex/ })).toBeNull();
     await user.click(folder);
-    expect(screen.getByRole("button", { name: /intro\.tex/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^intro\.tex/ })).toBeInTheDocument();
   });
 
   it("never shows reserved folders even if the server lists them", async () => {
     setup({ files: [file("main.tex"), file(".git/config"), dir(".caztor"), file("node_modules/x.js")] });
-    await screen.findByRole("button", { name: /main\.tex/ });
+    await screen.findByRole("button", { name: /^main\.tex/ });
     expect(screen.queryByText(".git")).toBeNull();
     expect(screen.queryByText(".caztor")).toBeNull();
     expect(screen.queryByText("node_modules")).toBeNull();
@@ -62,7 +62,7 @@ describe("FileTree listing", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the Caztor server.");
     fake.recover();
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: /main\.tex/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^main\.tex/ })).toBeInTheDocument();
   });
 });
 
@@ -70,7 +70,7 @@ describe("FileTree opening files", () => {
   it("reads a text file and hands its content over, marking it as the current file", async () => {
     const user = userEvent.setup();
     const { fake, onOpen } = setup();
-    await user.click(await screen.findByRole("button", { name: /main\.tex/ }));
+    await user.click(await screen.findByRole("button", { name: /^main\.tex/ }));
 
     expect(fake.calls).toContain("readFile main.tex");
     expect(onOpen).toHaveBeenCalledWith({ path: "main.tex", content: "\\documentclass{article}", hash: "sha256:fake" });
@@ -78,14 +78,14 @@ describe("FileTree opening files", () => {
 
   it("marks the selected file for assistive technology", async () => {
     setup({}, "refs.bib");
-    expect(await screen.findByRole("button", { name: /refs\.bib/ })).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("button", { name: /main\.tex/ })).not.toHaveAttribute("aria-current");
+    expect(await screen.findByRole("button", { name: /^refs\.bib/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: /^main\.tex/ })).not.toHaveAttribute("aria-current");
   });
 
   it("lists a binary file as binary and does not request it", async () => {
     const user = userEvent.setup();
     const { fake, onOpen } = setup();
-    const row = await screen.findByRole("button", { name: /figure\.png/ });
+    const row = await screen.findByRole("button", { name: /^figure\.png/ });
     expect(row).toHaveTextContent("Binary");
     await user.click(row);
 
@@ -97,7 +97,7 @@ describe("FileTree opening files", () => {
   it("lists a text file over 2 MB as too large and does not request it", async () => {
     const user = userEvent.setup();
     const { fake, onOpen } = setup({ files: [file("huge.tex", 3 * 1024 * 1024)] });
-    const row = await screen.findByRole("button", { name: /huge\.tex/ });
+    const row = await screen.findByRole("button", { name: /^huge\.tex/ });
     expect(row).toHaveTextContent("Too large");
     await user.click(row);
 
@@ -109,21 +109,21 @@ describe("FileTree opening files", () => {
   it("learns from the server that a file is not text, shows its message and stops offering it", async () => {
     const user = userEvent.setup();
     const { fake, onOpen } = setup({ files: [file("data.dat", 50)] });
-    const row = await screen.findByRole("button", { name: /data\.dat/ });
+    const row = await screen.findByRole("button", { name: /^data\.dat/ });
     fake.failNext(apiError("not_text", '"data.dat" is not a UTF-8 text file.', 415, "data.dat"));
     await user.click(row);
 
     expect(await screen.findByRole("status")).toHaveTextContent('"data.dat" is not a UTF-8 text file.');
     expect(onOpen).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /data\.dat/ })).toHaveTextContent("Binary");
-    await user.click(screen.getByRole("button", { name: /data\.dat/ }));
+    expect(screen.getByRole("button", { name: /^data\.dat/ })).toHaveTextContent("Binary");
+    await user.click(screen.getByRole("button", { name: /^data\.dat/ }));
     expect(fake.calls.filter((call) => call === "readFile data.dat")).toHaveLength(1);
   });
 
   it("shows any other open failure as a readable message", async () => {
     const user = userEvent.setup();
     const { fake } = setup();
-    const row = await screen.findByRole("button", { name: /main\.tex/ });
+    const row = await screen.findByRole("button", { name: /^main\.tex/ });
     fake.failNext(apiError("io", '"main.tex" could not be read or written.', 500, "main.tex"));
     await user.click(row);
     expect(await screen.findByRole("alert")).toHaveTextContent('"main.tex" could not be read or written.');

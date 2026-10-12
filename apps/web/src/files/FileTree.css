@@ -98,3 +98,36 @@
   background: var(--color-danger-surface);
   color: var(--color-danger);
 }
+
+.file-tree__toolbar {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.name-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-border);
+  background: var(--color-surface-muted);
+}
+
+.name-form__caption {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.name-form__buttons {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.name-form__error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}

@@ -36,7 +36,7 @@ describe("App", () => {
     render(<App api={fake.api} layoutStore={layoutStore()} />);
 
     const tree = within(await screen.findByRole("region", { name: "Files" }));
-    await user.click(await tree.findByRole("button", { name: /main\.tex/ }));
+    await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
     const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
     expect(await editor.findByText("main.tex")).toBeInTheDocument();
     expect(editor.getByText(/Opened, 23 characters/)).toBeInTheDocument();
