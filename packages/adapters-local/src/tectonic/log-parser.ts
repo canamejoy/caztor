@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { Diagnostic } from "@caztor/core";
 import type { FileResolver } from "./diagnostics.ts";
 
@@ -112,4 +113,42 @@ export function parseLog(text: string, resolve: FileResolver): LogReport {
   }
 
   return { diagnostics, openedFiles: opened };
+}
+
+const ABSOLUTE_PATH_WARNING = /^warning: accessing absolute path `(.+)`; build may not be reproducible/;
+const OUTSIDE_DETAIL =
+  "Compiling can read any file you can read, and its content can end up in the PDF and the log. Shell escape stays disabled.";
+
+function isInside(root: string, absolute: string): boolean {
+  return absolute === root || absolute.startsWith(`${root}/`);
+}
+
+/**
+ * Warnings for files the engine read from outside the project: the engine's own absolute-path warning, and any file
+ * the log shows opening outside the root (a `../` path gives no engine warning). Best effort: reads through `\openin`
+ * and graphics are not covered. Each file is named once, as its absolute path.
+ */
+export function outsideReads(input: { root: string; stderr: string; openedFiles: readonly string[] }): Diagnostic[] {
+  const root = posix.normalize(input.root).replace(/\/+$/, "");
+  const found = new Map<string, Diagnostic>();
+
+  const note = (name: string, source: "stderr" | "log"): void => {
+    const absolute = posix.resolve(root, name);
+    if (isInside(root, absolute) || found.has(absolute)) return;
+    found.set(absolute, {
+      severity: "warning",
+      file: null,
+      line: null,
+      message: `The document reads a file outside the project: ${absolute}`,
+      detail: OUTSIDE_DETAIL,
+      source,
+    });
+  };
+
+  for (const line of input.stderr.split(/\r?\n/)) {
+    const match = ABSOLUTE_PATH_WARNING.exec(line);
+    if (match !== null) note(match[1]!, "stderr");
+  }
+  for (const name of input.openedFiles) note(name, "log");
+  return [...found.values()];
 }

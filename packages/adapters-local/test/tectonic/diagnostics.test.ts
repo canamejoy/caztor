@@ -128,6 +128,10 @@ describe("parseStderr warnings", () => {
     ]);
   });
 
+  it("leaves the absolute-path warning to the outside-read check", () => {
+    expect(parseStderr(fixture("outside-read.stderr"), resolverFor("main.tex"))).toEqual([]);
+  });
+
   it("reports a warning without a location as a file-less warning", () => {
     const found = parseStderr("warning: something to know\n", resolverFor());
     expect(found).toEqual([{ severity: "warning", file: null, line: null, message: "something to know", source: "stderr" }]);

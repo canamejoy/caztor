@@ -17,6 +17,8 @@ const WRAPPER_END = "the XeTeX engine had an unrecoverable error";
 const IGNORED_ERRORS_MARKER = "errors were issued by the TeX engine, but were ignored";
 const WARNINGS_MARKER = "warnings were issued by the TeX engine";
 const CAUSED_BY = "caused by: ";
+/** Reported by `outsideReads`, which can tell a file outside the project from one inside it. */
+const ABSOLUTE_PATH_WARNING = "accessing absolute path ";
 
 interface Entry {
   diagnostic: Diagnostic;
@@ -82,6 +84,7 @@ export function parseStderr(text: string, resolve: FileResolver = defaultFileRes
     } else if (line.startsWith("warning: ")) {
       const rest = line.slice("warning: ".length);
       if (rest.startsWith(IGNORED_ERRORS_MARKER) || rest.startsWith(WARNINGS_MARKER)) continue;
+      if (rest.startsWith(ABSOLUTE_PATH_WARNING)) continue;
       add(located("warning", rest, resolve) ?? unlocated("warning", rest));
     } else if (line.startsWith(CAUSED_BY)) {
       (last as Entry | null)?.causes.push(line.slice(CAUSED_BY.length));

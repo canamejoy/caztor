@@ -1,7 +1,7 @@
 import { parseRelPath, type RelPath } from "@caztor/core";
 import { describe, expect, it } from "vitest";
 import type { FileResolver } from "../../src/tectonic/diagnostics.ts";
-import { parseLog } from "../../src/tectonic/log-parser.ts";
+import { outsideReads, parseLog } from "../../src/tectonic/log-parser.ts";
 import { fixture } from "../support/fixtures.ts";
 
 function rel(path: string): RelPath {
@@ -88,5 +88,58 @@ describe("parseLog opened files", () => {
       expect.arrayContaining(["main.tex", "article.cls", "main.aux", "../outside/secret.tex", "/work/outside/secret.tex"]),
     );
     expect(openedFiles.indexOf("../outside/secret.tex")).toBeLessThan(openedFiles.indexOf("/work/outside/secret.tex"));
+  });
+});
+
+describe("outsideReads", () => {
+  const root = "/work/proj";
+  const message = "The document reads a file outside the project: /work/outside/secret.tex";
+
+  it("turns the absolute-path warning into a warning naming the file", () => {
+    const found = outsideReads({ root, stderr: fixture("outside-read.stderr"), openedFiles: [] });
+    expect(found).toEqual([
+      {
+        severity: "warning",
+        file: null,
+        line: null,
+        message,
+        detail: "Compiling can read any file you can read, and its content can end up in the PDF and the log. Shell escape stays disabled.",
+        source: "stderr",
+      },
+    ]);
+  });
+
+  it("reports a file the log shows resolving outside the root, even when the engine printed no warning", () => {
+    const found = outsideReads({ root, stderr: "", openedFiles: ["main.tex", "article.cls", "../outside/secret.tex"] });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ severity: "warning", file: null, line: null, message, source: "log" });
+  });
+
+  it("names one file once however many ways the run showed it", () => {
+    const { openedFiles } = parseLog(fixture("outside-read.log"), resolverFor("main.tex"));
+    const found = outsideReads({ root, stderr: fixture("outside-read.stderr"), openedFiles });
+    expect(found.map((d) => d.message)).toEqual([message]);
+  });
+
+  it("reports each different outside file", () => {
+    const found = outsideReads({ root, stderr: "", openedFiles: ["../a.tex", "/etc/hosts"] });
+    expect(found.map((d) => d.message)).toEqual([
+      "The document reads a file outside the project: /work/a.tex",
+      "The document reads a file outside the project: /etc/hosts",
+    ]);
+  });
+
+  it("ignores files inside the project, including absolute and dotted spellings", () => {
+    const found = outsideReads({
+      root,
+      stderr: "warning: accessing absolute path `/work/proj/sub/x.tex`; build may not be reproducible in other environments\n",
+      openedFiles: ["sections/../intro.tex", "./a.tex", "/work/proj/b.tex", "article.cls"],
+    });
+    expect(found).toEqual([]);
+  });
+
+  it("does not take a project folder that merely shares the root's prefix for the project", () => {
+    const found = outsideReads({ root, stderr: "", openedFiles: ["/work/proj-other/x.tex"] });
+    expect(found.map((d) => d.message)).toEqual(["The document reads a file outside the project: /work/proj-other/x.tex"]);
   });
 });
