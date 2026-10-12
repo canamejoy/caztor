@@ -19,6 +19,8 @@ interface CodeEditorProps {
   label: string;
   /** Called when the user asks to save now (Ctrl or Cmd+S). */
   onSave?: () => void;
+  /** Moves the cursor to the start of `line` (1-based) and scrolls it into view. A request is applied once, whatever the `id`. */
+  reveal?: { line: number; id: number };
 }
 
 /** Marks a change that came from outside the user's typing, so it is not reported back as an edit. */
@@ -49,7 +51,7 @@ function baseExtensions(path: string, label: string, save: () => void): Extensio
  * A thin wrapper around a CodeMirror 6 view. It owns the view and nothing else: documents, hashes and saving
  * live in the editor session, which feeds this component `text` and listens to `onChange`.
  */
-export function CodeEditor({ path, text, onChange, label, onSave }: CodeEditorProps) {
+export function CodeEditor({ path, text, onChange, label, onSave, reveal }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const shown = useRef({ path, text });
@@ -109,6 +111,18 @@ export function CodeEditor({ path, text, onChange, label, onSave }: CodeEditorPr
     // The scroll snapshot keeps the visible lines where they are; the selection follows the change.
     editor.dispatch({ changes: change, effects: editor.scrollSnapshot(), annotations: External.of(true) });
   }, [path, text, label, save]);
+
+  // A jump asked for from outside (a log entry). It runs after the text sync above, so it lands in the right file.
+  const revealed = useRef<number | null>(null);
+  useEffect(() => {
+    const editor = view.current;
+    if (editor === null || reveal === undefined || revealed.current === reveal.id) return;
+    if (shown.current.path !== path || editor.state.doc.toString() !== text) return;
+    revealed.current = reveal.id;
+    const line = editor.state.doc.line(Math.min(Math.max(reveal.line, 1), editor.state.doc.lines));
+    editor.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+    editor.focus();
+  }, [reveal, path, text]);
 
   return <div ref={host} className="code-editor" />;
 }

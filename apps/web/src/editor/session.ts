@@ -32,10 +32,20 @@ export interface BufferView {
   readonly conflict: ConflictView | null;
 }
 
+/** A request to put the cursor on a line of a file, for example from a compile error. `id` changes with every request. */
+export interface Jump {
+  readonly path: string;
+  /** 1-based. */
+  readonly line: number;
+  readonly id: number;
+}
+
 export interface SessionSnapshot {
   readonly buffers: ReadonlyMap<string, BufferView>;
   /** The file currently shown in the editor. */
   readonly active: string | null;
+  /** The latest request to move the cursor, or null. The editor applies each request once. */
+  readonly jump: Jump | null;
 }
 
 export interface EditorSessionOptions {
@@ -95,7 +105,8 @@ export class EditorSession {
   private readonly listeners = new Set<() => void>();
   private readonly savedListeners = new Set<(path: string) => void>();
   private active: string | null = null;
-  private snapshot: SessionSnapshot = { buffers: new Map(), active: null };
+  private snapshot: SessionSnapshot = { buffers: new Map(), active: null, jump: null };
+  private jump: Jump | null = null;
   private disposed = false;
 
   constructor(options: EditorSessionOptions) {
@@ -203,6 +214,12 @@ export class EditorSession {
     }
     this.setConflict(buffer, { problem: "No free name was found for a copy." });
     return null;
+  }
+
+  /** Asks the editor to put the cursor at the start of `line` (1-based) of `path`, once that file is shown. */
+  reveal(path: string, line: number): void {
+    this.jump = { path, line, id: (this.jump?.id ?? 0) + 1 };
+    this.publish();
   }
 
   /** Chooses the file shown in the editor. A previous file with nothing unsaved is let go; any other keeps its buffer. */
@@ -424,7 +441,7 @@ export class EditorSession {
         conflict: buffer.conflict,
       });
     }
-    this.snapshot = { buffers, active: this.active };
+    this.snapshot = { buffers, active: this.active, jump: this.jump };
     for (const listener of this.listeners) listener();
   }
 }

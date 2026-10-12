@@ -301,3 +301,26 @@ describe("EditorSession saved notifications", () => {
     expect(saved).toEqual([]);
   });
 });
+
+describe("EditorSession reveal", () => {
+  it("publishes a jump with the path, the line and a new id for every request", async () => {
+    const { session, open } = setup();
+    await open("main.tex");
+    expect(session.getSnapshot().jump).toBeNull();
+    session.reveal("main.tex", 7);
+    const first = session.getSnapshot().jump;
+    expect(first).toMatchObject({ path: "main.tex", line: 7 });
+    session.reveal("main.tex", 7);
+    const second = session.getSnapshot().jump;
+    expect(second).toMatchObject({ path: "main.tex", line: 7 });
+    expect(second!.id).toBeGreaterThan(first!.id);
+  });
+
+  it("tells subscribers about the jump", async () => {
+    const { session } = setup();
+    let notified = 0;
+    session.subscribe(() => (notified += 1));
+    session.reveal("refs.bib", 2);
+    expect(notified).toBe(1);
+  });
+});

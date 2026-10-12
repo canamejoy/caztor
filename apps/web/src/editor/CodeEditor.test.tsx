@@ -108,4 +108,55 @@ describe("CodeEditor", () => {
     act(() => unmount());
     expect(container.querySelector(".cm-editor")).toBeNull();
   });
+
+  describe("revealing a line", () => {
+    const text = "line one\nline two\nline three\nline four";
+    const show = (reveal?: { line: number; id: number }) => (
+      <CodeEditor path="main.tex" text={text} label="a" onChange={() => {}} {...(reveal === undefined ? {} : { reveal })} />
+    );
+
+    it("puts the cursor at the start of the requested line (1-based) and focuses the editor", () => {
+      const { container, rerender } = render(show());
+      const view = viewOf(container);
+      rerender(show({ line: 3, id: 1 }));
+      expect(view.state.selection.main.head).toBe(text.indexOf("line three"));
+      expect(view.state.selection.main.empty).toBe(true);
+      expect(view.hasFocus).toBe(true);
+    });
+
+    it("moves to another line for a new request, and again for the same line with a new id", () => {
+      const { container, rerender } = render(show({ line: 2, id: 1 }));
+      const view = viewOf(container);
+      expect(view.state.selection.main.head).toBe(text.indexOf("line two"));
+      rerender(show({ line: 4, id: 2 }));
+      expect(view.state.selection.main.head).toBe(text.indexOf("line four"));
+      view.dispatch({ selection: { anchor: 0 } });
+      rerender(show({ line: 4, id: 3 }));
+      expect(view.state.selection.main.head).toBe(text.indexOf("line four"));
+    });
+
+    it("does not jump again when the same request is still passed after the user moved the cursor", () => {
+      const { container, rerender } = render(show({ line: 3, id: 1 }));
+      const view = viewOf(container);
+      view.dispatch({ selection: { anchor: 2 } });
+      rerender(show({ line: 3, id: 1 }));
+      expect(view.state.selection.main.head).toBe(2);
+    });
+
+    it("clamps a line beyond the end of the file to the last line, and a line below 1 to the first", () => {
+      const { container, rerender } = render(show());
+      const view = viewOf(container);
+      rerender(show({ line: 99, id: 1 }));
+      expect(view.state.selection.main.head).toBe(text.indexOf("line four"));
+      rerender(show({ line: 0, id: 2 }));
+      expect(view.state.selection.main.head).toBe(0);
+    });
+
+    it("applies a request that comes with the file it belongs to, after that file's text is shown", () => {
+      const { container, rerender } = render(<CodeEditor path="a.tex" text="a1\na2" label="a" onChange={() => {}} />);
+      rerender(<CodeEditor path="b.tex" text={"b1\nb2\nb3"} label="b" onChange={() => {}} reveal={{ line: 3, id: 1 }} />);
+      expect(viewOf(container).state.doc.toString()).toBe("b1\nb2\nb3");
+      expect(viewOf(container).state.selection.main.head).toBe("b1\nb2\n".length);
+    });
+  });
 });

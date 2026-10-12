@@ -123,4 +123,25 @@ describe("EditorPane", () => {
     expect(view.state.readOnly).toBe(false);
     expect(view.contentDOM.getAttribute("contenteditable")).toBe("true");
   });
+
+  it("moves the cursor to the line a jump asks for, in the file it names", async () => {
+    const { fake, session } = setup();
+    fake.state.files.push({ path: "chapter.tex" as RelPath, kind: "file", size: 20 });
+    fake.changeOnDisk("chapter.tex", "one\ntwo\nthree\nfour");
+    const { container } = render(<EditorPane session={session} />);
+    await act(async () => {
+      session.open(await fake.api.readFile("chapter.tex"));
+      session.setActive("chapter.tex");
+      session.reveal("chapter.tex", 3);
+    });
+    expect(viewOf(container).state.selection.main.head).toBe("one\ntwo\n".length);
+  });
+
+  it("ignores a jump that names another file than the one shown", async () => {
+    const { fake, session } = setup();
+    const { container } = render(<EditorPane session={session} />);
+    await openMain(session, fake.api);
+    act(() => session.reveal("chapter.tex", 3));
+    expect(viewOf(container).state.selection.main.head).toBe(0);
+  });
 });
