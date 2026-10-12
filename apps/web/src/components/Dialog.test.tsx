@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Dialog } from "./Dialog.tsx";
 import { PaneShell } from "./PaneShell.tsx";
 
-function Harness({ removeTriggerOnClose = false }: { removeTriggerOnClose?: boolean }) {
+function Harness({ removeTriggerOnClose = false, removeTriggerLater = false }: { removeTriggerOnClose?: boolean; removeTriggerLater?: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [triggerShown, setTriggerShown] = useState(true);
@@ -45,6 +45,8 @@ function Harness({ removeTriggerOnClose = false }: { removeTriggerOnClose?: bool
                 type="button"
                 onClick={() => {
                   if (removeTriggerOnClose) setTriggerShown(false);
+                  // The tree of a confirmed delete re-renders after the dialog has gone.
+                  if (removeTriggerLater) setTimeout(() => setTriggerShown(false), 0);
                   setOpen(false);
                 }}
               >
@@ -68,6 +70,8 @@ async function openDialog() {
   await user.click(screen.getByRole("button", { name: "Open dialog" }));
   return user;
 }
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 describe("Dialog", () => {
   it("makes everything outside the dialog inert while it is open and restores it on close", async () => {
@@ -122,12 +126,31 @@ describe("Dialog", () => {
     // A browser blurs a control that became disabled; jsdom does not, so it is done by hand.
     await act(async () => {
       (document.activeElement as HTMLElement).blur();
-      await Promise.resolve();
+      await nextFrame();
     });
     expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
     expect(document.activeElement).not.toBe(document.body);
     await user.tab();
     expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("does not pull focus back while a native Tab is between blur and focus (real browsers leave the body focused for a moment)", async () => {
+    render(<Harness />);
+    await openDialog();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const finish = screen.getByRole("button", { name: "Finish" });
+    cancel.focus();
+    await act(async () => {
+      cancel.blur();
+      // A microtask checkpoint runs between the blur and the focus of the next control.
+      await Promise.resolve();
+    });
+    expect(cancel).not.toHaveFocus();
+    await act(async () => {
+      finish.focus();
+      await nextFrame();
+    });
+    expect(finish).toHaveFocus();
   });
 
   it("does not let focus leave the dialog for an element behind it", async () => {
@@ -152,6 +175,19 @@ describe("Dialog", () => {
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Finish" }));
     expect(screen.queryByRole("button", { name: "Open dialog" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Files" })).toHaveFocus();
+  });
+
+  it("ends on a live element when the trigger is removed after the dialog has closed", async () => {
+    render(<Harness removeTriggerLater />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await nextFrame();
+    });
+    expect(screen.queryByRole("button", { name: "Open dialog" })).toBeNull();
+    expect(document.body).not.toHaveFocus();
     expect(screen.getByRole("region", { name: "Files" })).toHaveFocus();
   });
 });

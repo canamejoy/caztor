@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import "./Dialog.css";
 
 interface DialogProps {
@@ -38,6 +38,32 @@ function focusHome(origin: HTMLElement | null, home: HTMLElement | null): void {
   target?.focus();
 }
 
+const FOCUS_WATCH_MS = 2000;
+
+/**
+ * After a dialog closes, the element that opened it may still be removed by a re-render that waits for the server
+ * (a confirmed delete). Watches the page for a short time and moves focus to the pane when the browser drops it
+ * on the body; stops at the first sign that the user moved focus or at the time limit.
+ */
+function keepFocusAlive(origin: HTMLElement | null, home: HTMLElement | null): void {
+  const lost = () => document.activeElement === null || document.activeElement === document.body;
+  const observer = new MutationObserver(() => {
+    if (lost()) focusHome(origin, home);
+  });
+  const stop = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    document.removeEventListener("focusin", stop);
+    document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("keydown", stop, true);
+  };
+  const timer = setTimeout(stop, FOCUS_WATCH_MS);
+  observer.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("focusin", stop);
+  document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("keydown", stop, true);
+}
+
 /**
  * A modal dialog: labelled, focus moves in on open, Tab stays inside, the rest of the page is inert, and focus
  * returns to where it was (or to the pane it was in when that element has been removed).
@@ -46,6 +72,7 @@ export function Dialog({ title, children, actions, onDismiss }: DialogProps) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const pendingCheck = useRef(0);
 
   /** Puts focus back on an enabled control inside the dialog (or the dialog itself) when it has left. */
   function keepFocusInside(): void {
@@ -69,15 +96,21 @@ export function Dialog({ title, children, actions, onDismiss }: DialogProps) {
     document.addEventListener("focusin", keepFocusInside);
     return () => {
       observer.disconnect();
+      cancelAnimationFrame(pendingCheck.current);
       document.removeEventListener("focusin", keepFocusInside);
       restoreBackground();
       focusHome(previous, home);
+      keepFocusAlive(previous, home);
     };
   }, []);
 
-  function onBlur(): void {
-    // After the blur has settled: a disabled control leaves focus on the body.
-    queueMicrotask(keepFocusInside);
+  function onBlur(event: FocusEvent<HTMLDivElement>): void {
+    const next = event.relatedTarget;
+    if (next instanceof Node && panel.current?.contains(next)) return;
+    // Check on the next frame, not in a microtask: during a native Tab the body is focused between the blur and the
+    // focus of the next control, and a microtask would run in that gap and pull focus back to the first button.
+    cancelAnimationFrame(pendingCheck.current);
+    pendingCheck.current = requestAnimationFrame(keepFocusInside);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
