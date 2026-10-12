@@ -83,7 +83,7 @@ export function LogPanel({ api, last, onOpen }: LogPanelProps) {
   const counts = [errors > 0 ? plural(errors, "error") : null, warnings > 0 ? plural(warnings, "warning") : null].filter((part) => part !== null);
 
   return (
-    <section className="log-panel" aria-label="Compile log">
+    <div className="log-panel" role="group" aria-label="Compile log">
       <h3 className="log-panel__heading">
         <button type="button" className="log-panel__toggle" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
           <Icon name="chevron" className={`log-panel__chevron${open ? " log-panel__chevron--open" : ""}`} />
@@ -136,6 +136,6 @@ export function LogPanel({ api, last, onOpen }: LogPanelProps) {
           ) : null}
         </div>
       )}
-    </section>
+    </div>
   );
 }

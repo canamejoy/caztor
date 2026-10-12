@@ -292,6 +292,70 @@ describe("App", () => {
       expect(preview().getByRole("button", { name: "Compile" })).toBeDisabled();
     });
 
+    it("opens the file of a clicked error in the editor with the cursor on its line", async () => {
+      const user = userEvent.setup();
+      const fake = createFakeApi({
+        files: [
+          { path: "main.tex" as RelPath, kind: "file", size: 5 },
+          { path: "chapter.tex" as RelPath, kind: "file", size: 30 },
+        ],
+        contents: { "main.tex": "hello", "chapter.tex": "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight" },
+      });
+      renderApp(fake);
+      await ready();
+      await user.click(await preview().findByRole("button", { name: "Compile" }));
+      act(() =>
+        fake.compile.finish({
+          status: "failed-with-errors",
+          pdfRev: null,
+          diagnostics: [{ severity: "error", file: "chapter.tex" as RelPath, line: 7, message: "Undefined control sequence", source: "stderr" }],
+        }),
+      );
+      await user.click(await preview().findByRole("button", { name: "Go to chapter.tex line 7" }));
+      const box = await within(screen.getByRole("region", { name: "LaTeX editor" })).findByRole("textbox", { name: "chapter.tex" });
+      const view = EditorView.findFromDOM(box.closest<HTMLElement>(".cm-editor")!)!;
+      await waitFor(() => expect(view.state.selection.main.head).toBe("one\ntwo\nthree\nfour\nfive\nsix\n".length));
+    });
+
+    it("keeps the unsaved text of a file that is already open when its error is clicked", async () => {
+      const user = userEvent.setup();
+      const fake = createFakeApi({ files: [{ path: "main.tex" as RelPath, kind: "file", size: 5 }], contents: { "main.tex": "a\nb\nc" } });
+      renderApp(fake);
+      const tree = within(await screen.findByRole("region", { name: "Files" }));
+      await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+      await within(screen.getByRole("region", { name: "LaTeX editor" })).findByRole("textbox", { name: "main.tex" });
+      await user.click(await preview().findByRole("button", { name: "Compile" }));
+      act(() =>
+        fake.compile.finish({
+          status: "failed-with-errors",
+          pdfRev: null,
+          diagnostics: [{ severity: "error", file: "main.tex" as RelPath, line: 3, message: "Bad", source: "stderr" }],
+        }),
+      );
+      fake.calls.length = 0;
+      await user.click(await preview().findByRole("button", { name: "Go to main.tex line 3" }));
+      expect(fake.calls.filter((call) => call.startsWith("readFile"))).toEqual([]);
+      const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "main.tex" }).closest<HTMLElement>(".cm-editor")!)!;
+      await waitFor(() => expect(view.state.selection.main.head).toBe("a\nb\n".length));
+    });
+
+    it("tells the user when the file of an error cannot be opened", async () => {
+      const user = userEvent.setup();
+      const fake = project();
+      renderApp(fake);
+      await ready();
+      await user.click(await preview().findByRole("button", { name: "Compile" }));
+      act(() =>
+        fake.compile.finish({
+          status: "failed-with-errors",
+          pdfRev: null,
+          diagnostics: [{ severity: "error", file: "gone.tex" as RelPath, line: 2, message: "Bad", source: "stderr" }],
+        }),
+      );
+      await user.click(await preview().findByRole("button", { name: "Go to gone.tex line 2" }));
+      expect(await preview().findByRole("alert")).toHaveTextContent('"gone.tex" was not found.');
+    });
+
     describe("auto-compile", () => {
       const editAndSave = async (fake: ReturnType<typeof createFakeApi>) => {
         const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

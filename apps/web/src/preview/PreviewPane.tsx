@@ -1,5 +1,6 @@
 import type { ApiClient, Capability, Settings } from "../api/types.ts";
 import { CompileOptions } from "../compile/CompileOptions.tsx";
+import { LogPanel } from "../compile/LogPanel.tsx";
 import type { CompileState } from "../compile/compile-state.ts";
 import type { PdfEngine } from "./engine.ts";
 import { PdfPreview } from "./PdfPreview.tsx";
@@ -11,17 +12,19 @@ export const ENGINE_MISSING_MESSAGE =
   "The LaTeX engine (Tectonic) was not found. Install Tectonic and make sure it is on the PATH, then reload this page.";
 
 interface PreviewPaneProps {
-  api: Pick<ApiClient, "readPdf">;
+  api: Pick<ApiClient, "readPdf" | "readLog">;
   engine: PdfEngine;
   engineStatus: Capability;
   compile: CompileState;
   settings: Settings;
   onSettingsChange: (patch: Partial<Settings>) => Promise<string | null>;
   prefs: PrefsStore;
+  /** Opens a file at a line in the editor, for a clicked diagnostic. Resolves to a message when it could not. */
+  onOpenDiagnostic: (file: string, line: number) => Promise<string | null>;
 }
 
-/** The body of the preview pane: compile switches, notices, and the PDF. */
-export function PreviewPane({ api, engine, engineStatus, compile, settings, onSettingsChange, prefs }: PreviewPaneProps) {
+/** The body of the preview pane: compile switches, notices, the PDF and the log panel below it. */
+export function PreviewPane({ api, engine, engineStatus, compile, settings, onSettingsChange, prefs, onOpenDiagnostic }: PreviewPaneProps) {
   return (
     <div className="preview-pane">
       <CompileOptions settings={settings} onChange={onSettingsChange} />
@@ -37,6 +40,7 @@ export function PreviewPane({ api, engine, engineStatus, compile, settings, onSe
       <div className="preview-pane__body">
         <PdfPreview api={api} engine={engine} compile={compile} prefs={prefs} />
       </div>
+      <LogPanel api={api} last={compile.last} onOpen={onOpenDiagnostic} />
     </div>
   );
 }

@@ -133,6 +133,18 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
     session.setActive(file.path);
   };
 
+  /** Opens a file and puts the cursor on a line. A file that is already open keeps its unsaved text. */
+  async function openAt(path: string, line: number): Promise<string | null> {
+    try {
+      if (session.get(path) === undefined) session.open(await api.readFile(path));
+      session.setActive(path);
+      session.reveal(path, line);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : `${path} could not be opened.`;
+    }
+  }
+
   async function acknowledge(): Promise<void> {
     onAcknowledged(await api.patchSettings({ disclosureAcknowledged: true }));
   }
@@ -175,6 +187,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
                 settings={settings}
                 onSettingsChange={change}
                 prefs={prefs}
+                onOpenDiagnostic={openAt}
               />
             ),
             ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
