@@ -127,4 +127,18 @@ describe.each(implementations)("FileSystem contract: %s", (_name, create) => {
     expect((await fs.stat(`${root}/b.sh`)).mode).toBe(0o750);
     expect(await codeOf(fs.chmod(`${root}/missing.sh`, 0o644))).toBe("ENOENT");
   });
+
+  it("creates a file with the requested permission bits and leaves an existing file's bits alone", async () => {
+    const { fs, root } = await sandbox();
+    await fs.writeFile(`${root}/private.txt`, encode("p"), { mode: 0o600 });
+    expect((await fs.stat(`${root}/private.txt`)).mode).toBe(0o600);
+
+    await fs.writeFile(`${root}/shared.txt`, encode("s"));
+    await fs.chmod(`${root}/shared.txt`, 0o644);
+    await fs.writeFile(`${root}/shared.txt`, encode("t"), { mode: 0o600 });
+    expect((await fs.stat(`${root}/shared.txt`)).mode).toBe(0o644);
+
+    await fs.writeFile(`${root}/exclusive.txt`, encode("e"), { exclusive: true, mode: 0o640 });
+    expect((await fs.stat(`${root}/exclusive.txt`)).mode).toBe(0o640);
+  });
 });

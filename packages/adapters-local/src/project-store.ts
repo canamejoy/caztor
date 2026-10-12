@@ -11,6 +11,9 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** Prefix of the temporary files used for atomic writes; they are never listed. */
 const TEMP_PREFIX = ".caztor-tmp-";
 
+/** Permission bits of a temporary file while it holds content, before the original's bits are applied. */
+const TEMP_MODE = 0o600;
+
 export interface ProjectStoreOptions {
   fs: FileSystem;
   /** Absolute path of the project folder. */
@@ -259,7 +262,8 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     const parentDir = dirname(target);
     const temp = joinPath(parentDir, `${TEMP_PREFIX}${crypto.randomUUID()}`);
     try {
-      await fs.writeFile(temp, bytes, { exclusive: true });
+      // Created owner-only when a file is replaced: the content is never readable by others while the original was not.
+      await fs.writeFile(temp, bytes, mode === null ? { exclusive: true } : { exclusive: true, mode: TEMP_MODE });
       // The parent may have been swapped for a link since `locate`; this narrows that window to the gap before the rename.
       if ((await fs.realpath(parentDir)) !== parentDir) {
         await fs.rm(temp, { force: true });

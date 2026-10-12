@@ -59,8 +59,11 @@ export interface FsDirent {
  */
 export interface FileSystem {
   readFile(path: string): Promise<Uint8Array>;
-  /** `exclusive` fails with EEXIST when the file already exists. */
-  writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean }): Promise<void>;
+  /**
+   * `exclusive` fails with EEXIST when the file already exists. `mode` gives the permission bits of a file that
+   * is created by this call (the process umask may clear some); an existing file keeps its bits.
+   */
+  writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean; mode?: number }): Promise<void>;
   mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
   readdir(path: string): Promise<FsDirent[]>;
   stat(path: string): Promise<FsStats>;

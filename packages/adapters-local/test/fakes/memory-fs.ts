@@ -147,7 +147,7 @@ export class MemoryFileSystem implements FileSystem {
     return node.bytes.slice();
   }
 
-  async writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean }): Promise<void> {
+  async writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean; mode?: number }): Promise<void> {
     // `O_EXCL` never follows a final link: a dangling link already counts as existing.
     const target = this.canonical(path, !opts?.exclusive);
     this.requireParentDir(target);
@@ -155,7 +155,7 @@ export class MemoryFileSystem implements FileSystem {
     if (existing !== undefined && opts?.exclusive) throw fsError("EEXIST", path);
     if (existing?.kind === "dir") throw fsError("EISDIR", path);
     // Writing into an existing file keeps its permission bits, like open(2) with O_TRUNC.
-    const mode = existing?.kind === "file" ? existing.mode : FILE_MODE;
+    const mode = existing?.kind === "file" ? existing.mode : opts?.mode !== undefined ? opts.mode & 0o7777 : FILE_MODE;
     this.nodes.set(target, { kind: "file", bytes: data.slice(), mtimeMs: this.tick(), mode });
   }
 

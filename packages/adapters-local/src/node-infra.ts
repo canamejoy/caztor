@@ -100,7 +100,10 @@ export const nodeFileSystem: FileSystem = {
     return new Uint8Array(await fsp.readFile(path));
   },
   async writeFile(path, data, opts) {
-    await fsp.writeFile(path, data, opts?.exclusive ? { flag: "wx" } : {});
+    await fsp.writeFile(path, data, {
+      ...(opts?.exclusive ? { flag: "wx" } : {}),
+      ...(opts?.mode !== undefined ? { mode: opts.mode } : {}),
+    });
   },
   async mkdir(path, opts) {
     await fsp.mkdir(path, opts?.recursive ? { recursive: true } : {});

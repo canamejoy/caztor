@@ -167,6 +167,35 @@ describe.each(implementations)("project store writes and containment: %s", (_nam
       expect((await fs.stat(`${project}/private.tex`)).mode).toBe(0o600);
     });
 
+    it("creates the temporary file readable by the owner only, so the content is never exposed more than the original", async () => {
+      const created: Array<{ path: string; mode: number | undefined; statMode: number }> = [];
+      const { store, project, fs } = await setup((base) => {
+        const writeFile: FileSystem["writeFile"] = async (path, data, opts) => {
+          await base.writeFile(path, data, opts);
+          created.push({ path, mode: opts?.mode, statMode: (await base.stat(path)).mode });
+        };
+        return new Proxy(base, {
+          get: (target, key) => (key === "writeFile" ? writeFile : (target[key as keyof FileSystem] as (...a: never[]) => unknown).bind(target)),
+        });
+      });
+      await fs.writeFile(`${project}/private.tex`, encode("secret"));
+      await fs.chmod(`${project}/private.tex`, 0o600);
+      await fs.writeFile(`${project}/shared.tex`, encode("shared"));
+      await fs.chmod(`${project}/shared.tex`, 0o644);
+      created.length = 0;
+
+      expect((await store.write(rel("private.tex"), encode("changed"), "any")).ok).toBe(true);
+      expect((await store.write(rel("shared.tex"), encode("changed"), "any")).ok).toBe(true);
+
+      expect(created).toHaveLength(2);
+      for (const entry of created) {
+        expect(entry.mode).toBe(0o600);
+        expect(entry.statMode).toBe(0o600);
+      }
+      expect((await fs.stat(`${project}/private.tex`)).mode).toBe(0o600);
+      expect((await fs.stat(`${project}/shared.tex`)).mode).toBe(0o644);
+    });
+
     it("leaves no temporary file behind after a successful write and never lists one", async () => {
       const { store, project, fs } = await setup();
       await store.write(rel("a.tex"), encode("x"), null);
