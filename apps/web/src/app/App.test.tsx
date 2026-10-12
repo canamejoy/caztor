@@ -1,0 +1,75 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createLayoutStore } from "../layout/storage.ts";
+import { apiError, createFakeApi } from "../testing/fake-api.ts";
+import { App } from "./App.tsx";
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+});
+
+const layoutStore = () => createLayoutStore(window.localStorage);
+
+describe("App", () => {
+  it("shows the project name and the four panes once the session loads", async () => {
+    const fake = createFakeApi({ projectName: "thesis" });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Opening project");
+    expect(await screen.findByText("thesis")).toBeInTheDocument();
+    expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Files", "LaTeX editor", "PDF preview", "Chat"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows the disclosure notice when it was not acknowledged for this project", async () => {
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: false } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    expect(await screen.findByRole("dialog", { name: "Before you start" })).toBeInTheDocument();
+  });
+
+  it("saves the acknowledgement through the settings and does not show the notice again on reopen", async () => {
+    const user = userEvent.setup();
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: false } });
+    const first = render(<App api={fake.api} layoutStore={layoutStore()} />);
+
+    await user.click(await screen.findByRole("button", { name: "I understand" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fake.calls).toContain('patchSettings {"disclosureAcknowledged":true}');
+    expect(fake.state.settings.disclosureAcknowledged).toBe(true);
+
+    first.unmount();
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    expect(await screen.findByText("thesis")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the notice open when the acknowledgement cannot be saved", async () => {
+    const user = userEvent.setup();
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: false } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    const button = await screen.findByRole("button", { name: "I understand" });
+    fake.failNext(apiError("io", "The settings could not be saved.", 500));
+
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The settings could not be saved.");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("explains a failed load and retries on request", async () => {
+    const user = userEvent.setup();
+    const fake = createFakeApi();
+    fake.failAll(apiError("network", "Cannot reach the Caztor server. Check that it is still running.", 0));
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Cannot reach the Caztor server. Check that it is still running.")).toBeInTheDocument();
+    fake.recover();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("thesis")).toBeInTheDocument();
+  });
+});
