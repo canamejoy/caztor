@@ -17,4 +17,4 @@ export type { SnapshotLimits, SnapshotStoreOptions } from "./snapshot-store.ts";
 export { AGENT_NAME, parseAgentFile } from "./agent-definition.ts";
 export { defaultAgentsDir } from "./agents-dir.ts";
 export { createProvisioner } from "./provisioner.ts";
-export type { ProvisionerOptions } from "./provisioner.ts";
+export type { Provisioner, ProvisionerOptions, RemovalOutcome } from "./provisioner.ts";

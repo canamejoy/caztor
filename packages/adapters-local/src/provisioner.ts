@@ -1,5 +1,5 @@
 import { AGENT_BLOCK_BEGIN, AGENT_BLOCK_END, AGENT_TARGETS, hashBytes } from "@caztor/core";
-import type { RelPath } from "@caztor/core";
+import type { RelPath, Result } from "@caztor/core";
 import type { AgentDefinition, ContentHash, ProjectState, ProvisionerPort, ProvisionOutcome, ProviderId, StatePort } from "@caztor/core";
 import { parseAgentFile } from "./agent-definition.ts";
 import { basename, codeOf, dirname, joinPath } from "./containment.ts";
@@ -17,6 +17,17 @@ export interface ProvisionerOptions {
   store: ProjectStore;
   /** Absolute path of the folder with the shipped definitions; see `defaultAgentsDir`. */
   agentsDir: string;
+}
+
+export interface RemovalOutcome {
+  target: string;
+  status: "removed" | "unchanged" | "skipped_user_modified";
+}
+
+/** The port, plus taking a provider's definition back out of the project. */
+export interface Provisioner extends ProvisionerPort {
+  /** Removes what `ensure` added for the provider, leaving every other file as it is. A file the user changed stays. */
+  remove(provider: ProviderId): Promise<Result<{ outcomes: RemovalOutcome[] }, { message: string }>>;
 }
 
 /** Permission bits of a file the provisioner creates. */
@@ -38,7 +49,7 @@ type Present = { kind: "absent" } | { kind: "other" } | { kind: "file"; bytes: U
  * real folder inside the project (a link is refused, even one that stays inside), and a definition that is itself a
  * link is treated as the user's own and never written through.
  */
-export function createProvisioner(options: ProvisionerOptions): ProvisionerPort {
+export function createProvisioner(options: ProvisionerOptions): Provisioner {
   const { fs, state } = options;
   const lockKey = `provision:${options.root}`;
 
@@ -154,6 +165,23 @@ export function createProvisioner(options: ProvisionerOptions): ProvisionerPort 
 
   const encodeText = (text: string) => new TextEncoder().encode(text);
 
+
+  /**
+   * Rewrites AGENTS.md. A file only Caztor wrote is hidden from the file API, so the guarded writer is used; a file the
+   * user can see is written through the store with the hash that was read, so a save made meanwhile is not lost.
+   */
+  async function writeAgentsMd(full: string, next: string, present: Extract<Present, { kind: "file" }>, hidden: boolean): Promise<void> {
+    if (hidden) return writeFileGuarded(full, encodeText(next), present.mode);
+    const written = await options.store.write(AGENT_TARGETS.codex as RelPath, encodeText(next), present.hash);
+    if (!written.ok) {
+      throw new ProvisionError(
+        written.error.code === "conflict"
+          ? "AGENTS.md changed while it was being updated, so nothing was written. Try again."
+          : `AGENTS.md could not be written (${written.error.code}).`,
+      );
+    }
+  }
+
   async function ensureAgentsMd() {
     const target = AGENT_TARGETS.codex;
     const canonical = await shipped("codex");
@@ -198,19 +226,71 @@ export function createProvisioner(options: ProvisionerOptions): ProvisionerPort 
     // A file only Caztor wrote stays hidden; the first line the user adds makes it theirs, and visible.
     const createdByCaztor = known?.createdByCaztor === true && outsideIsEmpty;
     if (known?.createdByCaztor === true && !createdByCaztor) await record(target, { hash: known.hash, createdByCaztor: false });
-    if (next !== text) {
-      if (known?.createdByCaztor === true && createdByCaztor) {
-        await writeFileGuarded(full, encodeText(next), present.mode);
-      } else {
-        const written = await options.store.write(target as RelPath, encodeText(next), present.hash);
-        if (!written.ok) {
-          const reason = written.error.code === "conflict" ? "AGENTS.md changed while it was being updated, so nothing was written. Try again." : `AGENTS.md could not be written (${written.error.code}).`;
-          throw new ProvisionError(reason);
-        }
-      }
-    }
+    if (next !== text) await writeAgentsMd(full, next, present, known?.createdByCaztor === true && createdByCaztor);
     if (known?.hash !== bodyHash || known.createdByCaztor !== createdByCaztor) await record(target, { hash: bodyHash, createdByCaztor });
     return done(status, fallback);
+  }
+
+  async function forget(target: string): Promise<void> {
+    const current = await state.load();
+    const { [target]: _removed, ...rest } = current.provisioned;
+    await state.update({ provisioned: rest });
+  }
+
+  async function removeNative(provider: "claude" | "opencode"): Promise<RemovalOutcome> {
+    const target = AGENT_TARGETS[provider];
+    const known = (await state.load()).provisioned[target];
+    const full = joinPath(await fs.realpath(options.root), target);
+    const present = await inspect(full);
+    if (present.kind === "absent") {
+      if (known !== undefined) await forget(target);
+      return { target, status: "unchanged" };
+    }
+    if (known === undefined || present.kind === "other") return { target, status: "unchanged" };
+    if (present.hash !== known.hash) return { target, status: "skipped_user_modified" };
+    await fs.rm(full);
+    // Only now-empty folders go; anything else in them is not ours.
+    for (const folder of [dirname(full), dirname(dirname(full))]) {
+      const stats = await fs.lstat(folder);
+      if (stats.isSymbolicLink() || !stats.isDirectory() || (await fs.readdir(folder)).length > 0) break;
+      await fs.rm(folder, { recursive: true });
+    }
+    await forget(target);
+    return { target, status: "removed" };
+  }
+
+  async function removeAgentsMd(): Promise<RemovalOutcome> {
+    const target = AGENT_TARGETS.codex;
+    const known = (await state.load()).provisioned[target];
+    const full = joinPath(await fs.realpath(options.root), target);
+    const present = await inspect(full);
+    if (present.kind === "absent") {
+      if (known !== undefined) await forget(target);
+      return { target, status: "unchanged" };
+    }
+    if (present.kind === "other") return { target, status: "unchanged" };
+    const text = new TextDecoder().decode(present.bytes);
+    const found = findBlock(text);
+    if (found.kind === "broken") return { target, status: "skipped_user_modified" };
+    if (found.kind === "none") {
+      if (known !== undefined) await forget(target);
+      return { target, status: "unchanged" };
+    }
+    const before = text.slice(0, found.start);
+    let after = text.slice(found.end);
+    if (after.startsWith("\n")) after = after.slice(1);
+    // The blank line that separated a trailing block from the text above it goes with the block.
+    const rest = after === "" && before.endsWith("\n") ? before.slice(0, -1) : before + after;
+    const onlyOurs = known?.createdByCaztor === true && (before + after).trim() === "";
+    if (onlyOurs) {
+      await fs.rm(full);
+    } else {
+      // From here on the file is the user's, so it is no longer hidden, and the write goes through the store.
+      if (known?.createdByCaztor === true) await record(target, { hash: known.hash, createdByCaztor: false });
+      await writeAgentsMd(full, rest, present, false);
+    }
+    await forget(target);
+    return { target, status: "removed" };
   }
 
   return {
@@ -219,6 +299,16 @@ export function createProvisioner(options: ProvisionerOptions): ProvisionerPort 
         try {
           const value = provider === "codex" ? await ensureAgentsMd() : await ensureNative(provider, opts?.replace ?? false);
           return { ok: true as const, value };
+        } catch (error) {
+          return { ok: false as const, error: { message: errorText(error) } };
+        }
+      });
+    },
+    remove(provider) {
+      return provisionLock([lockKey], async () => {
+        try {
+          const outcome = provider === "codex" ? await removeAgentsMd() : await removeNative(provider);
+          return { ok: true as const, value: { outcomes: [outcome] } };
         } catch (error) {
           return { ok: false as const, error: { message: errorText(error) } };
         }
