@@ -84,7 +84,13 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     return typeof flag === "function" ? flag() : (flag ?? false);
   }
 
-  const locate = createLocator({ fs, root, hiddenSegmentPrefix: TEMP_PREFIX });
+  const locateInside = createLocator({ fs, root, hiddenSegmentPrefix: TEMP_PREFIX });
+
+  /** Like the reserved folders, the AGENTS.md that Caztor created is out of reach of the file operations. */
+  async function locate(input: string, followFinal = true): Promise<Result<string, StoreError>> {
+    if (input === "AGENTS.md" && (await hidesAgentsMd())) return failure("hidden", input);
+    return locateInside(input, followFinal);
+  }
 
   async function readRegular(path: RelPath, textOnly: boolean) {
     const located = await locate(path);
