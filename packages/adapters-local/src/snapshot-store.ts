@@ -41,6 +41,8 @@ export interface SnapshotStoreOptions {
   store: ProjectStore;
   clock: Clock;
   limits?: Partial<SnapshotLimits>;
+  /** True while the top-level AGENTS.md is the one Caztor created: it is hidden from the file API and left out here too. */
+  skipAgentsMd?: () => boolean | Promise<boolean>;
 }
 
 /** Serializes snapshot operations of one project, also across several store instances in this process. */
@@ -131,12 +133,14 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
   async function walk(): Promise<Walked> {
     const base = await rootReal();
     const out: Walked = { files: [], dirs: [] };
+    const skipAgents = (await options.skipAgentsMd?.()) === true;
     async function visit(dir: string, prefix: string): Promise<void> {
       const entries = (await fs.readdir(dir)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       for (const entry of entries) {
         const lower = entry.name.toLowerCase();
         if (EXCLUDED_ANYWHERE.includes(lower) || (prefix === "" && EXCLUDED_AT_ROOT.includes(lower))) continue;
         if (entry.name.startsWith(TEMP_PREFIX) || entry.isSymbolicLink()) continue;
+        if (skipAgents && prefix === "" && entry.name === "AGENTS.md") continue;
         const path = prefix + entry.name;
         if (!parseRelPath(path).ok) continue;
         const full = joinPath(dir, entry.name);

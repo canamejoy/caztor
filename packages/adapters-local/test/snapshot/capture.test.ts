@@ -165,3 +165,20 @@ describe.each(implementations)("snapshot capture: %s", (_name, create) => {
     expect(Object.keys((await t.manifest("t1"))["files"] as object)).toEqual(["ok.tex"]);
   });
 });
+
+describe.each(implementations)("snapshot of the AGENTS.md that Caztor created: %s", (_name, create) => {
+  it("leaves it out of the snapshot and the changed-files list when told it is Caztor's, and keeps a user's", async () => {
+    const mine = await setupSnapshots(create, { skipAgentsMd: false });
+    await mine.put("AGENTS.md", "user rules");
+    await mine.snapshots.capture("t1");
+    expect(Object.keys((await mine.manifest("t1"))["files"] as object)).toEqual(["AGENTS.md"]);
+
+    const ours = await setupSnapshots(create, { skipAgentsMd: true });
+    await ours.put("AGENTS.md", "managed");
+    await ours.put("main.tex", "m");
+    await ours.snapshots.capture("t1");
+    expect(Object.keys((await ours.manifest("t1"))["files"] as object)).toEqual(["main.tex"]);
+    await ours.put("AGENTS.md", "changed by the agent");
+    expect(await ours.snapshots.diff("t1", new Map())).toEqual([]);
+  });
+});

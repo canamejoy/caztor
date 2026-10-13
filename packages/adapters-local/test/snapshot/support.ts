@@ -45,7 +45,7 @@ export function hooked(fs: FileSystem, hooks: Hooks): FileSystem {
 
 export async function setupSnapshots(
   create: () => Sandbox,
-  options: { hooks?: Hooks; clockStart?: number; limits?: SnapshotStoreOptions["limits"] } = {},
+  options: { hooks?: Hooks; clockStart?: number; limits?: SnapshotStoreOptions["limits"]; skipAgentsMd?: boolean } = {},
 ) {
   const box = create();
   const project = `${box.root}/project`;
@@ -54,7 +54,7 @@ export async function setupSnapshots(
   const clock = new FakeClock(options.clockStart ?? FAR_FUTURE);
   const userWrites = createUserWriteLog();
   const store: ProjectStore = createProjectStore({ fs, root: project, userWrites });
-  const snapshots = createSnapshotStore({ fs, root: project, store, clock, ...(options.limits === undefined ? {} : { limits: options.limits }) });
+  const snapshots = createSnapshotStore({ fs, root: project, store, clock, ...(options.limits === undefined ? {} : { limits: options.limits }), ...(options.skipAgentsMd === undefined ? {} : { skipAgentsMd: () => options.skipAgentsMd === true }) });
 
   const put = async (path: string, text: string | Uint8Array, mode?: number) => {
     const full = `${project}/${path}`;
