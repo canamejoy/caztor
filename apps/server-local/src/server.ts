@@ -65,7 +65,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   );
   const authority = [`${LOOPBACK}:${listener.port}`, `localhost:${listener.port}`];
   const events = createEventHub();
-  const store = createProjectStore({ fs: options.fs, root, watcher: options.watcher ?? nodeDirectoryWatcher, clock: systemClock });
+  const state = createStateStore({ fs: options.fs, root });
+  // AGENTS.md is hidden from the tree, the file API and the watcher only while the project state says Caztor created it.
+  const agentsMdCreatedByCaztor = async () => (await state.load()).provisioned["AGENTS.md"]?.createdByCaztor === true;
+  const store = createProjectStore({
+    fs: options.fs,
+    root,
+    watcher: options.watcher ?? nodeDirectoryWatcher,
+    clock: systemClock,
+    agentsMdCreatedByCaztor,
+  });
   // The engine receives only the allowlisted part of this environment; nothing else leaves the server process.
   const compiler = createTectonicCompiler({
     spawner: options.spawner ?? createNodeSpawner(),
@@ -80,7 +89,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     {
       projectName: basename(root),
       store,
-      state: createStateStore({ fs: options.fs, root }),
+      state,
       events,
       clock: systemClock,
       engine: () => compiler.available(),
