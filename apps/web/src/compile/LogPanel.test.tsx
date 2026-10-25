@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CompileResult, Diagnostic } from "../api/types.ts";
 import { apiError, createFakeApi } from "../testing/fake-api.ts";
 import { LogPanel } from "./LogPanel.tsx";
+import { MAX_SHOWN_LOG_CHARS } from "./log-text.ts";
 
 const diag = (extra: Partial<Diagnostic> & Pick<Diagnostic, "severity" | "message">): Diagnostic => ({ file: null, line: null, source: "stderr", ...extra });
 const error = (file: string, line: number, message: string, extra: Partial<Diagnostic> = {}) =>
@@ -127,6 +128,15 @@ describe("LogPanel raw log", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show errors and warnings" }));
     expect(screen.queryByText(/This is XeTeX/)).toBeNull();
     expect(screen.getByRole("list", { name: "Errors and warnings" })).toBeInTheDocument();
+  });
+
+  it("shows only the end of a huge log and says that the rest is not shown", async () => {
+    setup([error("a.tex", 1, "Bad")], { log: `${"noise\n".repeat(100_000)}THE LAST LINE` });
+    await userEvent.click(screen.getByRole("button", { name: "Show raw log" }));
+    const shown = await screen.findByLabelText("Raw compile log");
+    expect(shown.textContent?.endsWith("THE LAST LINE")).toBe(true);
+    expect(shown.textContent?.length).toBeLessThanOrEqual(MAX_SHOWN_LOG_CHARS);
+    expect(screen.getByText(/Showing the last 200,000 characters of 600,013/)).toBeInTheDocument();
   });
 
   it("reloads the raw log after another compile", async () => {

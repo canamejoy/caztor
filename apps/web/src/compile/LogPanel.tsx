@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiClient, CompileResult, Diagnostic } from "../api/types.ts";
 import { Icon } from "../components/Icon.tsx";
 import type { CompileState } from "./compile-state.ts";
+import { boundLogText, MAX_SHOWN_LOG_CHARS } from "./log-text.ts";
 import "./LogPanel.css";
 
 interface LogPanelProps {
@@ -42,6 +43,22 @@ function Entry({ entry, onJump }: { entry: Diagnostic; onJump: (file: string, li
         </button>
       )}
     </li>
+  );
+}
+
+function RawLog({ text }: { text: string }) {
+  const shown = boundLogText(text);
+  return (
+    <>
+      {shown.hidden === 0 ? null : (
+        <p className="log-panel__empty">
+          {`Showing the last ${MAX_SHOWN_LOG_CHARS.toLocaleString("en-US")} characters of ${text.length.toLocaleString("en-US")}.`}
+        </p>
+      )}
+      <pre className="log-panel__raw-text" tabIndex={0} aria-label="Raw compile log">
+        {shown.text}
+      </pre>
+    </>
   );
 }
 
@@ -116,11 +133,7 @@ export function LogPanel({ api, last, onOpen }: LogPanelProps) {
               {raw.message}
             </p>
           ) : null}
-          {raw.state === "shown" ? (
-            <pre className="log-panel__raw-text" tabIndex={0} aria-label="Raw compile log">
-              {raw.text}
-            </pre>
-          ) : null}
+          {raw.state === "shown" ? <RawLog text={raw.text} /> : null}
           {!showingRaw ? (
             result === null ? (
               <p className="log-panel__empty">Compile the project to see errors and warnings here.</p>
