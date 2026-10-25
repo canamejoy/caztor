@@ -35,15 +35,27 @@ export const CLAUDE_ENV_NAMES: readonly string[] = [
   "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
 ];
-/** Provider prefixes, as the design says: this is how an API key or an OAuth token set for the CLI reaches it. */
-export const CLAUDE_ENV_PREFIXES: readonly string[] = ["ANTHROPIC_", "CLAUDE_"];
+/**
+ * Variables that carry the user's credentials or point the CLI at them. The design lists the whole `ANTHROPIC_` and
+ * `CLAUDE_` prefixes, but a server started from inside a Claude Code session also inherits that session's own variables
+ * (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`, ...), which must not reach a new session. A turn on the subscription login
+ * needs none of them (observed: only PATH, HOME and the locale), so only these are passed.
+ */
+export const CLAUDE_CREDENTIAL_NAMES: readonly string[] = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CONFIG_DIR",
+];
 
 export function buildClaudeEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(parent)) {
-    if (value === undefined) continue;
-    if (CLAUDE_ENV_NAMES.includes(name) || CLAUDE_ENV_PREFIXES.some((prefix) => name.startsWith(prefix))) env[name] = value;
+    if (value !== undefined && (CLAUDE_ENV_NAMES.includes(name) || CLAUDE_CREDENTIAL_NAMES.includes(name))) env[name] = value;
   }
+  // The user's own memory for this folder from earlier interactive sessions is not part of the isolated agent.
+  env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
   env["NO_COLOR"] = "1";
   return env;
 }

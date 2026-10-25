@@ -30,6 +30,11 @@ const ENV = {
   TMPDIR: "/tmp",
   ANTHROPIC_API_KEY: "sk-test-key",
   CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
+  CLAUDE_CONFIG_DIR: "/home/user/.claude-work",
+  CLAUDE_CODE_SESSION_ID: "parent-session",
+  CLAUDE_PID: "1234",
+  CLAUDE_EFFORT: "high",
+  CLAUDE_CODE_ENTRYPOINT: "cli",
   GITHUB_TOKEN: "ghp_secret",
   AWS_SECRET_ACCESS_KEY: "aws-secret",
   SECRET_TOKEN: "x",
@@ -149,15 +154,17 @@ describe("the environment", () => {
       TMPDIR: "/tmp",
       ANTHROPIC_API_KEY: "sk-test-key",
       CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
+      CLAUDE_CONFIG_DIR: "/home/user/.claude-work",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
       NO_COLOR: "1",
     });
   });
 
-  it("does not pass any other secret of the server", async () => {
+  it("does not pass any other secret of the server, nor the variables of a Claude Code session that started the server", async () => {
     const t = await setup();
     await turn(EDIT)(t);
     const names = Object.keys(t.spawner.calls[0]!.env);
-    for (const secret of ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "SECRET_TOKEN"]) expect(names).not.toContain(secret);
+    for (const secret of ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "SECRET_TOKEN", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_CODE_ENTRYPOINT"]) expect(names).not.toContain(secret);
   });
 });
 
