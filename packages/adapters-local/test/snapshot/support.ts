@@ -23,6 +23,7 @@ export interface Hooks {
 }
 export function hooked(fs: FileSystem, hooks: Hooks): FileSystem {
   return {
+    readRange: (path, start, length) => fs.readRange(path, start, length),
     readFile: async (path) => {
       await hooks.readFile?.(path);
       return fs.readFile(path);

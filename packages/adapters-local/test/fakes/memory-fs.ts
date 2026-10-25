@@ -154,6 +154,10 @@ export class MemoryFileSystem implements FileSystem {
     return [...this.nodes.keys()].filter((key) => key !== dirPath && key.startsWith(prefix) && !key.slice(prefix.length).includes("/"));
   }
 
+  async readRange(path: string, start: number, length: number): Promise<Uint8Array> {
+    return (await this.readFile(path)).slice(start, start + length);
+  }
+
   async readFile(path: string): Promise<Uint8Array> {
     const { node } = this.require(path);
     if (node.kind === "dir") throw fsError("EISDIR", path);

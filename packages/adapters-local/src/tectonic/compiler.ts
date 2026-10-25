@@ -13,6 +13,7 @@ import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../infra.ts
 import { buildCompileArgs, buildCompileEnv, LAST_LOG, OUT_DIR, PREVIEW_PDF } from "./command.ts";
 import { finalizeRun, parseStderr, type FileResolver } from "./diagnostics.ts";
 import { mergedLines, phaseOfLine } from "./line-reader.ts";
+import { readBoundedLog, readLogForParsing } from "./log-bounds.ts";
 import { outsideReads, parseLog } from "./log-parser.ts";
 
 /** Wall-clock limit of a run, in milliseconds. */
@@ -26,7 +27,6 @@ export const MAX_STDERR_BYTES = 2 * 1024 * 1024;
 const PROBE_LIMIT_MS = 5_000;
 const MAX_SOURCE_FILES = 200;
 const MAX_SOURCE_BYTES = 1024 * 1024;
-const MAX_LOG_BYTES = 8 * 1024 * 1024;
 const TEX_SOURCE = /\.(tex|sty|cls)$/;
 
 export interface TectonicCompilerOptions {
@@ -119,7 +119,9 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
   async function copyLog(job: string): Promise<boolean> {
     const temporary = `${path(LAST_LOG)}.${crypto.randomUUID()}.tmp`;
     try {
-      await fs.copyFile(path(`${OUT_DIR}/${job}.log`), temporary);
+      const log = await readBoundedLog(fs, path(`${OUT_DIR}/${job}.log`));
+      if (log === null) return false;
+      await fs.writeFile(temporary, log.bytes);
       await fs.rename(temporary, path(LAST_LOG));
       return true;
     } catch {
@@ -251,9 +253,8 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
 
     const stderr = lines.join("\n");
     const hasPdf = killed === null && (await exists(path(`${OUT_DIR}/${job}.pdf`)));
-    const logBytes = killed === null ? await readIfPresent(path(`${OUT_DIR}/${job}.log`)).catch(() => null) : null;
-    const logText = logBytes !== null && logBytes.length <= MAX_LOG_BYTES ? decode(logBytes) : "";
-    const log = parseLog(logText, files.resolve);
+    const logRead = killed === null ? await readLogForParsing(fs, path(`${OUT_DIR}/${job}.log`)).catch(() => null) : null;
+    const log = parseLog(logRead?.text ?? "", files.resolve);
 
     const diagnostics: Diagnostic[] = [
       ...parseStderr(stderr, files.resolve),
@@ -262,6 +263,16 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     ];
     const notice = biblatexNotice(files.sources);
     if (notice !== null) diagnostics.push(notice);
+    if (logRead !== null && logRead.skippedBytes > 0) {
+      const total = logRead.text.length + logRead.skippedBytes;
+      diagnostics.push({
+        severity: "warning",
+        file: null,
+        line: null,
+        message: `The compile log is ${(total / (1024 * 1024)).toFixed(1)} MB; only the last ${Math.round(logRead.text.length / (1024 * 1024))} MB was read for warnings.`,
+        source: "caztor",
+      });
+    }
     if (truncated) {
       diagnostics.push({
         severity: "warning",
@@ -277,7 +288,7 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
       pdfRev = await promote(job);
       if (pdfRev === null) diagnostics.push(failure("The PDF was produced but could not be saved as the preview."));
     }
-    const logAvailable = killed === null && logBytes !== null ? await copyLog(job) : false;
+    const logAvailable = killed === null && logRead !== null ? await copyLog(job) : false;
 
     const outcome = finalizeRun({ killed, exitCode: exit.code, hasPdf, diagnostics, stderr, downloading });
     const ordered = [...outcome.diagnostics.filter((d) => d.severity === "error"), ...outcome.diagnostics.filter((d) => d.severity === "warning")];
@@ -312,7 +323,8 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     },
     compile,
     async readArtifact(kind) {
-      return readIfPresent(path(kind === "pdf" ? PREVIEW_PDF : LAST_LOG));
+      if (kind === "log") return (await readBoundedLog(fs, path(LAST_LOG)))?.bytes ?? null;
+      return readIfPresent(path(PREVIEW_PDF));
     },
   };
 }

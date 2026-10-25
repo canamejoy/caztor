@@ -113,6 +113,7 @@ describe.each(implementations)("state store: %s", (_name, create) => {
   it("writes atomically: a failed replace keeps the previous state and leaves no temporary file", async () => {
     const failingRename = (fs: FileSystem): FileSystem => ({
       readFile: (p) => fs.readFile(p),
+      readRange: (p, s, l) => fs.readRange(p, s, l),
       writeFile: (p, d, o) => fs.writeFile(p, d, o),
       mkdir: (p, o) => fs.mkdir(p, o),
       readdir: (p) => fs.readdir(p),
@@ -153,6 +154,7 @@ describe.each(implementations)("state store: %s", (_name, create) => {
   it("returns the defaults when the state directory cannot be inspected, and update does not write", async () => {
     const denied = (fs: FileSystem): FileSystem => ({
       readFile: (p) => fs.readFile(p),
+      readRange: (p, s, l) => fs.readRange(p, s, l),
       writeFile: (p, d, o) => fs.writeFile(p, d, o),
       mkdir: (p, o) => fs.mkdir(p, o),
       readdir: (p) => fs.readdir(p),

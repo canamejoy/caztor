@@ -19,6 +19,7 @@ function intercept(fs: FileSystem, before: Hooks, afterWrite: () => Promise<void
   };
   return {
     readFile: async (p) => (await hook("readFile", [p]), fs.readFile(p)),
+    readRange: (p, s, l) => fs.readRange(p, s, l),
     writeFile: async (p, d, o) => {
       await hook("writeFile", [p, d, o]);
       await fs.writeFile(p, d, o);

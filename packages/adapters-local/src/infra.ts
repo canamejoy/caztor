@@ -61,6 +61,8 @@ export interface FsDirent {
  */
 export interface FileSystem {
   readFile(path: string): Promise<Uint8Array>;
+  /** At most `length` bytes starting at byte `start`; shorter when the file ends first. */
+  readRange(path: string, start: number, length: number): Promise<Uint8Array>;
   /**
    * `exclusive` fails with EEXIST when the file already exists. `mode` gives the permission bits of a file that
    * is created by this call (the process umask may clear some); an existing file keeps its bits.

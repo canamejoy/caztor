@@ -245,6 +245,22 @@ describe("nodeFileSystem", () => {
     expect(kinds).toEqual(["a.tex:file", "sub:dir"]);
   });
 
+  it("reads a range of bytes, shorter at the end of the file, and tells a replaced folder from the old one", async () => {
+    const root = temp();
+    await nodeFileSystem.writeFile(join(root, "a.log"), new TextEncoder().encode("0123456789"));
+    expect(new TextDecoder().decode(await nodeFileSystem.readRange(join(root, "a.log"), 3, 4))).toBe("3456");
+    expect(new TextDecoder().decode(await nodeFileSystem.readRange(join(root, "a.log"), 8, 10))).toBe("89");
+    await expect(nodeFileSystem.readRange(join(root, "missing"), 0, 1)).rejects.toMatchObject({ code: "ENOENT" });
+
+    await nodeFileSystem.mkdir(join(root, "d"));
+    const first = (await nodeFileSystem.stat(join(root, "d"))).id;
+    expect((await nodeFileSystem.stat(join(root, "d"))).id).toBe(first);
+    await nodeFileSystem.rm(join(root, "d"), { recursive: true });
+    await nodeFileSystem.mkdir(join(root, "e"));
+    await nodeFileSystem.mkdir(join(root, "d"));
+    expect((await nodeFileSystem.stat(join(root, "d"))).id).not.toBe(first);
+  });
+
   it("renames, copies and removes recursively", async () => {
     const root = temp();
     await nodeFileSystem.mkdir(join(root, "d"));

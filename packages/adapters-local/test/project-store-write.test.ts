@@ -135,6 +135,7 @@ describe.each(implementations)("project store writes and containment: %s", (_nam
     it("writes atomically: a failed replace keeps the old content and leaves no temporary file", async () => {
       const failing = (fs: FileSystem): FileSystem => ({
         readFile: (p) => fs.readFile(p),
+        readRange: (p, s, l) => fs.readRange(p, s, l),
         writeFile: (p, d, o) => fs.writeFile(p, d, o),
         mkdir: (p, o) => fs.mkdir(p, o),
         readdir: (p) => fs.readdir(p),

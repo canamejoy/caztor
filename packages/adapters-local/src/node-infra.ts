@@ -102,6 +102,16 @@ export const nodeFileSystem: FileSystem = {
   async readFile(path) {
     return new Uint8Array(await fsp.readFile(path));
   },
+  async readRange(path, start, length) {
+    const handle = await fsp.open(path, "r");
+    try {
+      const buffer = new Uint8Array(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, start);
+      return buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  },
   async writeFile(path, data, opts) {
     await fsp.writeFile(path, data, {
       ...(opts?.exclusive ? { flag: "wx" } : {}),
