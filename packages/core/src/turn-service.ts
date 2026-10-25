@@ -141,8 +141,9 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
           startedAt: turn.startedAt,
           events: compactEvents(turn.events),
         });
-      } catch {
+      } catch (error) {
         // A conversation that cannot be stored is still shown; it is just not restored after a reload.
+        emit(turn, { type: "notice", level: "warning", message: `This conversation could not be saved, so it will not be restored after a reload: ${errorText(error)}` });
       }
     }
     turn.ended = true;

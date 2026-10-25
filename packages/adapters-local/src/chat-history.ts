@@ -21,6 +21,9 @@ export interface ChatHistoryOptions {
 }
 
 const lock = createKeyedLock();
+
+/** The history location is a link or something else it must not use; the message is fit for the user. */
+class ChatHistoryRefused extends Error {}
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function parseLine(line: string, provider: ProviderId): ChatTurnRecord | null {
@@ -54,12 +57,32 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
   const folder = `${root}/.caztor/chat`;
   const fileOf = (provider: ProviderId) => `${folder}/${provider}.jsonl`;
 
+  /**
+   * Refuses a `.caztor` or `.caztor/chat` that is a link or not a folder, and a history file that is a link, so the
+   * history can neither be written nor read outside its own folder. A missing part is fine: it is created on write.
+   */
+  async function guard(provider: ProviderId): Promise<void> {
+    const parts: Array<[string, boolean]> = [[`${root}/.caztor`, true], [folder, true], [fileOf(provider), false]];
+    for (const [path, isFolder] of parts) {
+      let stats;
+      try {
+        stats = await fs.lstat(path);
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === "ENOENT") return;
+        throw error;
+      }
+      if (stats.isSymbolicLink()) throw new ChatHistoryRefused(isFolder ? `${path} is a link, not a plain folder` : `${path} is a link`);
+      if (isFolder ? !stats.isDirectory() : !stats.isFile()) throw new ChatHistoryRefused(`${path} is not a plain ${isFolder ? "folder" : "file"}`);
+    }
+  }
+
   async function readTurns(provider: ProviderId): Promise<ChatTurnRecord[]> {
     let text: string;
     try {
+      await guard(provider);
       text = new TextDecoder().decode(await fs.readFile(fileOf(provider)));
     } catch (error) {
-      if ((error as { code?: string } | null)?.code === "ENOENT") return [];
+      if (error instanceof ChatHistoryRefused || (error as { code?: string } | null)?.code === "ENOENT") return [];
       throw error;
     }
     const turns: ChatTurnRecord[] = [];
@@ -94,10 +117,20 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
     append: (record) =>
       lock([fileOf(record.provider)], async () => {
         if (!PROVIDER_IDS.includes(record.provider)) throw new Error(`Unknown provider: ${record.provider}`);
+        await guard(record.provider);
         const turns = await readTurns(record.provider);
         turns.push(shortened(record));
         await write(record.provider, turns.slice(-MAX_HISTORY_TURNS));
       }),
-    clear: (provider) => lock([fileOf(provider)], () => fs.rm(fileOf(provider), { force: true })),
+    clear: (provider) =>
+      lock([fileOf(provider)], async () => {
+        try {
+          await guard(provider);
+        } catch (error) {
+          if (error instanceof ChatHistoryRefused) return;
+          throw error;
+        }
+        await fs.rm(fileOf(provider), { force: true });
+      }),
   };
 }

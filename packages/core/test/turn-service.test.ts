@@ -51,6 +51,23 @@ function setup(options: { providers?: ProviderId[]; state?: Parameters<typeof me
 
 const types = (list: TurnEvent[]) => list.map((event) => event.type);
 
+describe("a conversation that cannot be saved", () => {
+  it("still finishes the turn and tells the user that the conversation will not be restored", async () => {
+    const t = setup();
+    t.history.failure = ".caztor/chat is a link, not a plain folder";
+
+    const { events: seen } = await t.turn();
+
+    expect(types(seen).slice(-2)).toEqual(["files_changed", "notice"]);
+    expect(seen.at(-1)).toEqual({
+      type: "notice",
+      level: "warning",
+      message: "This conversation could not be saved, so it will not be restored after a reload: .caztor/chat is a link, not a plain folder",
+    });
+    expect(t.history.records).toEqual([]);
+  });
+});
+
 describe("the order of a turn", () => {
   it("provisions, starts the user-write recorder, takes the snapshot, prunes, runs, stops the recorder, rescans and compares", async () => {
     const t = setup();

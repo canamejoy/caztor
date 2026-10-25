@@ -30,6 +30,53 @@ describe.each(implementations)("chat history: %s", (_name, create) => {
     return { ...box, project, history, file };
   }
 
+  describe("links", () => {
+    const SECRET = '{"turnId":"x","provider":"claude","prompt":"SECRET OUTSIDE","startedAt":1,"events":[]}\n';
+
+    it.each([
+      ["outside the project", (t: Awaited<ReturnType<typeof setup>>) => `${t.root}/outside`],
+      ["inside the project", (t: Awaited<ReturnType<typeof setup>>) => `${t.project}/notes`],
+    ])("never writes through a chat folder that is a link %s", async (_where, target) => {
+      const t = await setup();
+      const folder = target(t);
+      await t.fs.mkdir(folder, { recursive: true });
+      await t.fs.mkdir(`${t.project}/.caztor`, { recursive: true });
+      t.symlink(folder, `${t.project}/.caztor/chat`);
+
+      await expect(t.history.append(record("t1"))).rejects.toThrow(/not a plain folder/);
+
+      expect(await t.fs.readdir(folder)).toEqual([]);
+      expect(await t.history.load("claude")).toEqual([]);
+    });
+
+    it("never writes through a .caztor folder that is a link", async () => {
+      const t = await setup();
+      await t.fs.mkdir(`${t.root}/outside`, { recursive: true });
+      t.symlink(`${t.root}/outside`, `${t.project}/.caztor`);
+
+      await expect(t.history.append(record("t1"))).rejects.toThrow(/not a plain folder/);
+
+      expect(await t.fs.readdir(`${t.root}/outside`)).toEqual([]);
+    });
+
+    it.each([
+      ["outside the project", (t: Awaited<ReturnType<typeof setup>>) => `${t.root}/secret.jsonl`],
+      ["inside the project", (t: Awaited<ReturnType<typeof setup>>) => `${t.project}/notes.jsonl`],
+    ])("neither reads nor replaces a history file that is a link %s", async (_where, target) => {
+      const t = await setup();
+      const file = target(t);
+      await t.fs.writeFile(file, encode(SECRET));
+      await t.fs.mkdir(`${t.project}/.caztor/chat`, { recursive: true });
+      t.symlink(file, t.file("claude"));
+
+      expect(await t.history.load("claude")).toEqual([]);
+      await expect(t.history.append(record("t1"))).rejects.toThrow(/is a link/);
+
+      expect(decode(await t.fs.readFile(file))).toBe(SECRET);
+      expect((await t.fs.lstat(t.file("claude"))).isSymbolicLink()).toBe(true);
+    });
+  });
+
   it("has no turns before anything was stored", async () => {
     const { history } = await setup();
     expect(await history.load("claude")).toEqual([]);

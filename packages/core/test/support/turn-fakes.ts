@@ -225,14 +225,16 @@ export function fakeUserWrites(log: CallLog): FakeUserWrites {
   return port;
 }
 
-export function memoryHistory(): ChatHistoryPort & { records: ChatTurnRecord[]; cleared: ProviderId[] } {
+export function memoryHistory(): ChatHistoryPort & { records: ChatTurnRecord[]; cleared: ProviderId[]; failure: string | null } {
   const port = {
+    failure: null as string | null,
     records: [] as ChatTurnRecord[],
     cleared: [] as ProviderId[],
     async load(provider: ProviderId) {
       return port.records.filter((record) => record.provider === provider);
     },
     async append(record: ChatTurnRecord) {
+      if (port.failure !== null) throw new Error(port.failure);
       port.records.push(record);
     },
     async clear(provider: ProviderId) {
