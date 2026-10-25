@@ -45,6 +45,9 @@ function onEvent(state: CompileState, event: ServerEvent): CompileState {
   if (event.event === "compile.started" && typeof data["compileId"] === "string") {
     return { ...state, running: true, runningId: data["compileId"], phase: null, queued: false, problem: null };
   }
+  // Another client queued a follow-up, or a cancel dropped it: every open client shows the same state.
+  if (event.event === "compile.queued" && typeof data["compileId"] === "string") return { ...state, queued: true };
+  if (event.event === "compile.dequeued" && typeof data["compileId"] === "string") return { ...state, queued: false };
   if (event.event === "compile.phase" && typeof data["phase"] === "string" && PHASES.includes(data["phase"])) {
     return { ...state, phase: data["phase"] as CompilePhase };
   }

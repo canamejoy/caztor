@@ -117,7 +117,7 @@ describe("one run at a time", () => {
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     calls[0]!.finish(result("success"));
     await vi.waitFor(() => expect(calls).toHaveLength(2));
-    expect(typesOf(events)).toEqual(["started:c1", "finished:c1", "started:c2"]);
+    expect(typesOf(events)).toEqual(["started:c1", "queued:c2", "finished:c1", "started:c2"]);
   });
 
   it("accepts a new request after everything finished and runs it at once", async () => {
@@ -128,6 +128,31 @@ describe("one run at a time", () => {
     await coordinator.idle();
     expect(coordinator.request(req("again.tex"))).toEqual({ compileId: "c2", queued: false });
     await vi.waitFor(() => expect(calls).toHaveLength(2));
+  });
+});
+
+describe("announcing the queue", () => {
+  it("publishes the queued follow-up, a replacement of it, and its start", async () => {
+    const { coordinator, calls, events } = setup();
+    coordinator.request(req("a.tex"));
+    coordinator.request(req("b.tex"));
+    coordinator.request(req("c.tex"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    calls[0]!.finish(result("success"));
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(typesOf(events)).toEqual(["started:c1", "queued:c2", "queued:c3", "finished:c1", "started:c3"]);
+    calls[1]!.finish(result("success"));
+    await coordinator.idle();
+  });
+
+  it("announces nothing for a request that starts at once and nothing when cancel finds no queued request", async () => {
+    const { coordinator, calls, events } = setup();
+    coordinator.request(req("a.tex"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    coordinator.cancel();
+    calls[0]!.finish(result("cancelled"));
+    await coordinator.idle();
+    expect(typesOf(events)).toEqual(["started:c1", "finished:c1"]);
   });
 });
 
@@ -145,7 +170,7 @@ describe("cancel", () => {
     calls[0]!.finish(result("cancelled"));
     await coordinator.idle();
     expect(calls).toHaveLength(1);
-    expect(typesOf(events)).toEqual(["started:c1", "finished:c1"]);
+    expect(typesOf(events)).toEqual(["started:c1", "queued:c2", "dequeued:c2", "finished:c1"]);
     expect(coordinator.status().last).toEqual({ compileId: "c1", result: result("cancelled") });
   });
 

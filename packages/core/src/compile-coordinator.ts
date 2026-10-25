@@ -4,6 +4,10 @@ import type { CompileEvent, CompileRequest, CompileResult, CompilerPort, Diagnos
 export type CoordinatorEvent =
   | { type: "started"; compileId: string }
   | { type: "phase"; compileId: string; phase: Extract<CompileEvent, { type: "phase" }>["phase"] }
+  /** A request waits for the running compile; a newer one replaces it. */
+  | { type: "queued"; compileId: string }
+  /** The queued request was discarded by a cancel. */
+  | { type: "dequeued"; compileId: string }
   | { type: "finished"; compileId: string; result: CompileResult };
 
 export interface CompileStatus {
@@ -124,10 +128,13 @@ export function createCompileCoordinator(options: CompileCoordinatorOptions): Co
         return { compileId: entry.compileId, queued: false };
       }
       queued = entry;
+      publish({ type: "queued", compileId: entry.compileId });
       return { compileId: entry.compileId, queued: true };
     },
     cancel() {
+      const discarded = queued;
       queued = null;
+      if (discarded !== null && running !== null) publish({ type: "dequeued", compileId: discarded.compileId });
       if (running === null || controller === null) return { cancelled: false };
       controller.abort();
       return { cancelled: true };

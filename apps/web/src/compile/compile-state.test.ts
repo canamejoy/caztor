@@ -49,6 +49,15 @@ describe("compileReducer", () => {
     expect(state).toMatchObject({ running: true, queued: false, runningId: "c2" });
   });
 
+  it("shows a follow-up that another client queued, and clears it when the server drops it", () => {
+    let state = apply(INITIAL_COMPILE_STATE, { type: "event", event: event("compile.started", { compileId: "c1" }) });
+    state = apply(state, { type: "event", event: event("compile.queued", { compileId: "c2" }) });
+    expect(state.queued).toBe(true);
+    expect(describeCompile(state)).toBe("Compiling, another compile is queued");
+    state = apply(state, { type: "event", event: event("compile.dequeued", { compileId: "c2" }) });
+    expect(state.queued).toBe(false);
+  });
+
   it("clears the queue when the run is cancelled", () => {
     const state = apply(
       INITIAL_COMPILE_STATE,
