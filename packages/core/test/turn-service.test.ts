@@ -26,13 +26,17 @@ function setup(options: { providers?: ProviderId[]; state?: Parameters<typeof me
   const userWrites = fakeUserWrites(log);
   const history = memoryHistory();
   let ids = 0;
+  const t: { onRescan: (() => void) | null } = { onRescan: null };
   const service = createTurnService({
     runners,
     provisioner,
     snapshots,
     state,
     userWrites,
-    rescan: async () => void log.push("rescan"),
+    rescan: async () => {
+      log.push("rescan");
+      t.onRescan?.();
+    },
     history,
     newId: () => `t${(ids += 1)}`,
   });
@@ -46,7 +50,7 @@ function setup(options: { providers?: ProviderId[]; state?: Parameters<typeof me
     });
     return { turnId: started.value.turnId, events: seen };
   }
-  return { service, runners, runner: runners.claude, provisioner, snapshots, state, userWrites, history, log, turn };
+  return { service, runners, runner: runners.claude, provisioner, snapshots, state, userWrites, history, log, turn, hooks: t };
 }
 
 const types = (list: TurnEvent[]) => list.map((event) => event.type);
@@ -68,12 +72,50 @@ describe("a conversation that cannot be saved", () => {
   });
 });
 
+describe("a save by the user right after the agent finished", () => {
+  it("is still attributed to the user when it lands while the project is rescanned", async () => {
+    const t = setup();
+    t.snapshots.agentChanges = [changed("main.tex")];
+    t.hooks.onRescan = () => t.userWrites.save("main.tex", "agent text", "user text");
+
+    const { events: seen } = await t.turn();
+
+    expect(t.snapshots.diffs.at(-1)?.userWrites.get(rel("main.tex"))).toEqual({ first: hashOf("agent text"), last: hashOf("user text") });
+    const files = seen.find((event) => event.type === "files_changed");
+    expect(files?.type === "files_changed" && files.files.map((file) => [file.path, file.mixed])).toEqual([["main.tex", true]]);
+  });
+
+  it("is still attributed to the user when it lands while the changes are worked out, by comparing again", async () => {
+    const t = setup();
+    t.snapshots.agentChanges = [changed("main.tex")];
+    let fired = false;
+    t.snapshots.duringDiff = () => {
+      if (fired) return;
+      fired = true;
+      t.userWrites.save("main.tex", "agent text", "user text");
+    };
+
+    const { events: seen } = await t.turn();
+
+    expect(t.snapshots.diffs).toHaveLength(2);
+    const files = seen.find((event) => event.type === "files_changed");
+    expect(files?.type === "files_changed" && files.files.map((file) => [file.path, file.mixed])).toEqual([["main.tex", true]]);
+    expect(t.userWrites.recording).toBe(false);
+  });
+
+  it("compares only once when nothing was saved meanwhile", async () => {
+    const t = setup();
+    await t.turn();
+    expect(t.snapshots.diffs).toHaveLength(1);
+  });
+});
+
 describe("the order of a turn", () => {
   it("provisions, starts the user-write recorder, takes the snapshot, prunes, runs, stops the recorder, rescans and compares", async () => {
     const t = setup();
     t.snapshots.agentChanges = [changed("main.tex")];
     const { events: seen } = await t.turn();
-    expect(t.log).toEqual(["ensure", "begin", "capture", "prune", "run", "end", "rescan", "diff"]);
+    expect(t.log).toEqual(["ensure", "begin", "capture", "prune", "run", "rescan", "diff", "end"]);
     expect(t.snapshots.pruned).toEqual([20]);
     expect(types(seen)).toEqual(["turn_started", "done", "files_changed"]);
   });

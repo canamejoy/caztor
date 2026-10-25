@@ -32,9 +32,14 @@ export type StartRefusal =
 export interface UserWriteRecording {
   /** Starts recording what the user saves through the file API. */
   begin(): void;
+  /** What was saved so far, without stopping. */
+  peek(): ReadonlyMap<RelPath, UserWrite>;
   /** Stops recording and returns what was saved. */
   end(): ReadonlyMap<RelPath, UserWrite>;
 }
+
+const sameWrites = (a: ReadonlyMap<RelPath, UserWrite>, b: ReadonlyMap<RelPath, UserWrite>): boolean =>
+  a.size === b.size && [...b].every(([path, write]) => a.get(path)?.first === write.first && a.get(path)?.last === write.last && a.has(path));
 
 export interface TurnServiceDeps {
   runners: Partial<Record<ProviderId, AgentRunnerPort>>;
@@ -211,21 +216,31 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     else failTurn(turn, "provider_error", "The agent ended without finishing its answer.");
   }
 
-  async function changedFiles(turn: Turn, writes: ReadonlyMap<RelPath, UserWrite>): Promise<ChangedFile[]> {
+  async function compare(turn: Turn, writes: ReadonlyMap<RelPath, UserWrite>): Promise<ChangedFile[]> {
+    try {
+      const found = await snapshots.diff(turn.id, writes);
+      if (found.ok) return found.value;
+      emit(turn, { type: "notice", level: "warning", message: `The list of changed files could not be worked out: ${found.error.message}` });
+    } catch (error) {
+      emit(turn, { type: "notice", level: "warning", message: `The list of changed files could not be worked out: ${errorText(error)}` });
+    }
+    return [];
+  }
+
+  /**
+   * The recorder keeps running until the comparison is done, so a save that lands between the agent's last event and the
+   * list of changes still counts as the user's. If one landed during the comparison, it is made again with the final record.
+   */
+  async function changedFiles(turn: Turn, endRecording: () => ReadonlyMap<RelPath, UserWrite>): Promise<ChangedFile[]> {
     try {
       await deps.rescan();
     } catch {
       // The periodic rescan will catch up.
     }
-    try {
-      const found = await snapshots.diff(turn.id, writes);
-      if (found.ok) return found.value;
-      emit(turn, { type: "notice", level: "warning", message: `The list of changed files could not be worked out: ${found.error.message}` });
-      return [];
-    } catch (error) {
-      emit(turn, { type: "notice", level: "warning", message: `The list of changed files could not be worked out: ${errorText(error)}` });
-      return [];
-    }
+    const used = userWrites.peek();
+    const files = await compare(turn, used);
+    const final = endRecording();
+    return sameWrites(used, final) ? files : compare(turn, final);
   }
 
   async function execute(turn: Turn, runner: AgentRunnerPort, model: string | null): Promise<void> {
@@ -278,9 +293,11 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         await runAgent(turn, runner, agent, model, sessionId, prompt);
       }
 
-      const writes = userWrites.end();
-      recording = false;
-      emit(turn, { type: "files_changed", turnId: turn.id, files: await changedFiles(turn, writes) });
+      const files = await changedFiles(turn, () => {
+        recording = false;
+        return userWrites.end();
+      });
+      emit(turn, { type: "files_changed", turnId: turn.id, files });
     } finally {
       if (recording) userWrites.end();
     }

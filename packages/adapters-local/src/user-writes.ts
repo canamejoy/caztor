@@ -10,6 +10,8 @@ export interface UserWriteRecorder {
 export interface UserWriteLog extends UserWriteRecorder {
   /** Starts recording for a turn, discarding anything left from before. */
   begin(): void;
+  /** The writes so far, without stopping. */
+  peek(): ReadonlyMap<RelPath, UserWrite>;
   /** Stops recording and returns the writes of the turn. */
   end(): ReadonlyMap<RelPath, UserWrite>;
 }
@@ -30,6 +32,7 @@ export function createUserWriteLog(): UserWriteLog {
     begin() {
       writes = new Map();
     },
+    peek: () => new Map(writes ?? []),
     end() {
       const done = writes ?? new Map<RelPath, UserWrite>();
       writes = null;

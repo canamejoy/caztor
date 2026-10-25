@@ -38,6 +38,8 @@ export function parseFrames(text: string): Frame[] {
 export interface ChatHarness {
   root: string;
   deps: ApiDeps;
+  /** The project store the file API uses, for a save made as the user. */
+  store: ReturnType<typeof createProjectStore>;
   runners: Record<"claude" | "opencode", FakeAgentRunner>;
   call(method: string, path: string, init?: { body?: unknown; headers?: Record<string, string> }): Promise<Response>;
   /** Sends a message and reads the whole stream of the turn. */
@@ -80,6 +82,7 @@ export function chatHarness(options: { claude?: boolean; opencode?: boolean } = 
   return {
     root,
     deps,
+    store,
     runners: { claude, opencode },
     call,
     async sendMessage(prompt, provider = "claude") {

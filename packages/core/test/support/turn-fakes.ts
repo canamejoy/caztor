@@ -143,6 +143,8 @@ export interface FakeSnapshots extends SnapshotPort {
   agentChanges: ChangedFile[];
   /** Runs inside `capture`, to simulate something happening while the snapshot is taken. */
   duringCapture: (() => void) | null;
+  /** Runs while the diff is being worked out. */
+  duringDiff: (() => void) | null;
   restoreResult: RestoreResult;
   top: string | null;
 }
@@ -157,6 +159,7 @@ export function fakeSnapshots(log: CallLog): FakeSnapshots {
     captureResult: { partial: false, unprotected: [] },
     agentChanges: [],
     duringCapture: null,
+    duringDiff: null,
     restoreResult: { status: "restored", files: [], skipped: [] },
     top: null,
     async capture(turnId) {
@@ -169,6 +172,7 @@ export function fakeSnapshots(log: CallLog): FakeSnapshots {
     async diff(turnId, userWrites) {
       log.push("diff");
       port.diffs.push({ turnId, userWrites });
+      port.duringDiff?.();
       // A file the user changed that the agent did not change is not in `agentChanges`; one both changed is flagged.
       return { ok: true, value: port.agentChanges.map((file) => (userWrites.has(file.path) ? { ...file, mixed: true } : file)) };
     },
@@ -191,6 +195,7 @@ export function fakeSnapshots(log: CallLog): FakeSnapshots {
 
 export interface FakeUserWrites {
   begin(): void;
+  peek(): ReadonlyMap<RelPath, UserWrite>;
   end(): ReadonlyMap<RelPath, UserWrite>;
   /** A save by the user through the file API; counted only while recording. */
   save(path: string, before: string | null, after: string | null): void;
@@ -206,6 +211,9 @@ export function fakeUserWrites(log: CallLog): FakeUserWrites {
     begin() {
       log.push("begin");
       writes = new Map();
+    },
+    peek() {
+      return new Map(writes ?? []);
     },
     end() {
       log.push("end");

@@ -497,6 +497,29 @@ describe("conversation and definition", () => {
   });
 });
 
+describe("a save by the user right after the agent finished", () => {
+  it("survives a strict undo, which refuses and names the file instead of reverting it", async () => {
+    const h = chatHarness();
+    writeFileSync(join(h.root, "main.tex"), "old text");
+    h.runners.claude.script = async function* ({ write }) {
+      write("main.tex", "agent text");
+      try {
+        yield { type: "done", reason: "completed" };
+      } finally {
+        // The turn leaves the loop on `done`; this save lands while it rescans and compares.
+        void h.store.write("main.tex" as never, new TextEncoder().encode("user text"), "any");
+      }
+    };
+    const { response, frames } = await h.sendMessage("Edit it");
+    const turnId = response.headers.get("x-caztor-turn-id")!;
+
+    expect(frames.at(-1)?.data).toMatchObject({ type: "files_changed", files: [{ path: "main.tex", mixed: true }] });
+    const undo = await h.call("POST", `/api/chat/turns/${turnId}/undo`, { body: { mode: "strict" } });
+    expect(undo.status).toBe(409);
+    expect(read(h, "main.tex")).toBe("user text");
+  });
+});
+
 describe("GET /api/chat/history", () => {
   it("restores the visible conversation of the provider after a reload, with the turn that can be undone", async () => {
     const h = chatHarness();
