@@ -1,5 +1,18 @@
 import type { EventHub, HeartbeatClock } from "./sse.ts";
-import type { CompileCoordinator, CompilerPort, ContentHash, FileEntry, RelPath, Result, StatePort, StoreError } from "@caztor/core";
+import type {
+  AgentRunnerPort,
+  ChatHistoryPort,
+  CompileCoordinator,
+  CompilerPort,
+  ContentHash,
+  FileEntry,
+  ProviderId,
+  RelPath,
+  Result,
+  StatePort,
+  StoreError,
+  TurnService,
+} from "@caztor/core";
 
 /** A capability probe: whether an optional local tool is usable, its version when known and, when it is not, why. */
 export type Probe = () => Promise<{ ok: boolean; version?: string; reason?: string }>;
@@ -39,4 +52,13 @@ export interface ApiDeps {
   };
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
   sandbox?: Probe;
+  /** The provider agents and the chat. Until they are wired, providers are listed as unavailable and chat requests are refused. */
+  agents?: {
+    turns: TurnService;
+    history: ChatHistoryPort;
+    /** One adapter per provider that has one; a provider without an adapter is listed as unavailable. */
+    runners: Partial<Record<ProviderId, AgentRunnerPort>>;
+    /** The turn whose undo is available now (the top of the undo stack), or null. */
+    undoable(): Promise<string | null>;
+  };
 }

@@ -3,6 +3,7 @@ import type { ApiDeps } from "./deps.ts";
 import { compileRoutes } from "./routes/compile.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
+import { providerRoutes } from "./routes/providers.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { DEFAULT_UPLOAD_PATH, securityMiddleware, type SecurityConfig } from "./security.ts";
 
@@ -23,5 +24,6 @@ export function createApp(deps: ApiDeps, security: SecurityConfig): Hono {
   fileRoutes(app, deps, security.uploadPath ?? DEFAULT_UPLOAD_PATH);
   eventRoutes(app, deps);
   compileRoutes(app, deps);
+  providerRoutes(app, deps);
   return app;
 }
