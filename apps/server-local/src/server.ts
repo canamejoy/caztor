@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import {
   createNodeSpawner,
   createProjectStore,
+  createUserWriteLog,
   createStateStore,
   createTectonicCompiler,
   nodeDirectoryWatcher,
@@ -11,7 +12,8 @@ import {
   type ProcessSpawner,
 } from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
-import { createCompileCoordinator } from "@caztor/core";
+import { createCompileCoordinator, type AgentRunnerPort, type ProviderId } from "@caztor/core";
+import { createAgentServices } from "./agents.ts";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
 
@@ -28,6 +30,10 @@ export interface ServerOptions {
   watcher?: DirectoryWatcher;
   /** Starts the LaTeX engine. Tests replace it; the default spawns real processes without a shell. */
   spawner?: ProcessSpawner;
+  /** The provider adapters. Tests pass fakes; no real adapter exists yet, so by default every provider is listed as unavailable. */
+  runners?: Partial<Record<ProviderId, AgentRunnerPort>>;
+  /** Where the shipped agent definitions are; defaults to the repository's `agents` folder. */
+  agentsDir?: string;
 }
 
 export interface RunningServer {
@@ -68,9 +74,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const state = createStateStore({ fs: options.fs, root });
   // AGENTS.md is hidden from the tree, the file API and the watcher only while the project state says Caztor created it.
   const agentsMdCreatedByCaztor = async () => (await state.load()).provisioned["AGENTS.md"]?.createdByCaztor === true;
+  // The store tells this log about every save made through the file API, so a turn can tell the user's edits from the agent's.
+  const userWrites = createUserWriteLog();
   const store = createProjectStore({
     fs: options.fs,
     root,
+    userWrites,
     watcher: options.watcher ?? nodeDirectoryWatcher,
     clock: systemClock,
     agentsMdCreatedByCaztor,
@@ -85,6 +94,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     parentEnv: options.env,
   });
   const coordinator = createCompileCoordinator({ compiler });
+  const agents = createAgentServices({
+    fs: options.fs,
+    root,
+    store,
+    state,
+    clock: systemClock,
+    userWrites,
+    runners: options.runners ?? {},
+    ...(options.agentsDir === undefined ? {} : { agentsDir: options.agentsDir }),
+  });
   const built = createApp(
     {
       projectName: basename(root),
@@ -94,6 +113,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clock: systemClock,
       engine: () => compiler.available(),
       compile: { coordinator, compiler },
+      agents,
     },
     { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`) },
   );
@@ -109,6 +129,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     root,
     close: async () => {
       stopWatching();
+      // A running turn is stopped (its process group killed) before the server goes away.
+      await agents.turns.shutdown();
       // A running compile is stopped (its process group killed) before the server goes away.
       await coordinator.shutdown();
       await listener.close();
