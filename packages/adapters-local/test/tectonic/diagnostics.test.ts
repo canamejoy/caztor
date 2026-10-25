@@ -137,3 +137,37 @@ describe("parseStderr warnings", () => {
     expect(found).toEqual([{ severity: "warning", file: null, line: null, message: "something to know", source: "stderr" }]);
   });
 });
+
+describe("parseStderr readability", () => {
+  it("drops the '! LaTeX Error:' prefix from a message", () => {
+    const found = parseStderr("error: a.tex:4: ! LaTeX Error: Environment foo undefined.\n", resolverFor("a.tex"));
+    expect(found).toEqual([{ severity: "error", file: "a.tex", line: 4, message: "Environment foo undefined.", source: "stderr" }]);
+  });
+
+  it("keeps the prefix of other messages, such as package errors", () => {
+    const found = parseStderr("error: a.tex:4: Package natbib Error: Bibliography not compatible.\n", resolverFor("a.tex"));
+    expect(found[0]?.message).toBe("Package natbib Error: Bibliography not compatible.");
+  });
+
+  it("keeps the missing file and drops the errors that only follow from it, before and after other missing files", () => {
+    const found = parseStderr(fixture("missing-package.stderr"), resolverFor("main.tex"));
+    expect(found.map((d) => [d.line, d.message])).toEqual([
+      [3, "File `nosuchpkg.sty' not found."],
+      [6, "File `chapter.tex' not found."],
+      [9, "Package natbib Error: Bibliography not compatible with author-year citations."],
+    ]);
+  });
+
+  it("keeps an undefined control sequence when no file is missing", () => {
+    const found = parseStderr("error: a.tex:2: Undefined control sequence\n", resolverFor("a.tex"));
+    expect(found.map((d) => d.message)).toEqual(["Undefined control sequence"]);
+  });
+
+  it("attributes an overfull or underfull box in a paragraph to the first line of the paragraph", () => {
+    const found = parseStderr(
+      "warning: a.tex:9: Overfull \\hbox (3.0pt too wide) in paragraph at lines 5--9\nwarning: a.tex:12: Underfull \\vbox (badness 10000) in alignment at lines 11--12\nwarning: a.tex:3: Overfull \\hbox (1pt too wide) detected at line 3\n",
+      resolverFor("a.tex"),
+    );
+    expect(found.map((d) => d.line)).toEqual([5, 11, 3]);
+  });
+});

@@ -26,16 +26,39 @@ interface Entry {
   causes: string[];
 }
 
+/** `! LaTeX Error: File ...` reads better as `File ...`; the severity already says it is an error. */
+function plainMessage(message: string): string {
+  return message.replace(/^(?:! )?LaTeX Error: /, "").replace(/^! /, "");
+}
+
+const PARAGRAPH_LINES = /\bat lines (\d+)--\d+/;
+/** A box reported "in paragraph at lines A--B" is reported at B by the engine; the paragraph starts at A. */
+function firstLine(message: string, reported: number): number {
+  const match = PARAGRAPH_LINES.exec(message);
+  return match === null ? reported : Number(match[1]);
+}
+
+const MISSING_FILE = /^(?:File `.*' not found\.|I can't find file)/;
+/** Errors that a missing file or package causes further on: the macros it should have defined are unknown. */
+const CASCADE = /^(?:Undefined control sequence|File `\.' not found\.|Environment .+ undefined\.|Missing \\begin\{document\})/;
+
+/** Drops the errors that follow the first missing file and only repeat its consequences. */
+function withoutCascades(entries: Entry[]): Entry[] {
+  const first = entries.findIndex((entry) => entry.diagnostic.severity === "error" && MISSING_FILE.test(entry.diagnostic.message));
+  if (first === -1) return entries;
+  return entries.filter((entry, index) => index <= first || entry.diagnostic.severity !== "error" || !CASCADE.test(entry.diagnostic.message));
+}
+
 function located(severity: Diagnostic["severity"], rest: string, resolve: FileResolver): Entry | null {
   const match = LOCATED.exec(rest);
   if (match === null || match[1]!.includes("`")) return null;
   const raw = match[1]!;
-  const message = match[3]!;
+  const message = plainMessage(match[3]!);
   const file = resolve(raw);
   const diagnostic: Diagnostic =
     file === null
       ? { severity, file: null, line: null, message: `${raw}: ${message}`, source: "stderr" }
-      : { severity, file, line: Number(match[2]), message, source: "stderr" };
+      : { severity, file, line: firstLine(message, Number(match[2])), message, source: "stderr" };
   return { diagnostic, located: file !== null, causes: [] };
 }
 
@@ -91,6 +114,7 @@ export function parseStderr(text: string, resolve: FileResolver = defaultFileRes
     }
   }
 
+  entries.splice(0, entries.length, ...withoutCascades(entries));
   const explained = entries.some((entry) => entry.diagnostic.severity === "error" && entry.located);
   const lastError = [...entries].reverse().find((entry) => entry.diagnostic.severity === "error");
   if (wrapper !== null) {
