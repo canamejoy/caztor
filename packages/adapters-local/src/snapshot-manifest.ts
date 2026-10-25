@@ -16,6 +16,9 @@ export interface ManifestFile {
   hash: ContentHash | null;
   size: number;
   mtimeMs: number;
+  /** Change time and object identity (device and inode). Null in a manifest written before they were recorded: never trusted. */
+  ctimeMs: number | null;
+  id: string | null;
   mode: number;
   /** True only when a blob holds the content, so the file can be restored. */
   undoable: boolean;
@@ -46,6 +49,8 @@ export interface Manifest {
   files: Map<RelPath, ManifestFile>;
   /** Folders that existed, so an undo can recreate them and remove the ones a turn added. */
   dirs: RelPath[];
+  /** The folders found by the diff at the end of the turn; null before that. */
+  dirsAfter: RelPath[] | null;
   partial: boolean;
   /** Set by the diff at the end of the turn; null before that. */
   changes: StoredChange[] | null;
@@ -61,9 +66,13 @@ const isNullableMode = (value: unknown): value is number | null => value === nul
 function parseFile(value: unknown): ManifestFile | null {
   if (!isRecord(value)) return null;
   const { hash, size, mtimeMs, mode, undoable } = value;
+  const ctimeMs = value["ctimeMs"] ?? null;
+  const id = value["id"] ?? null;
   if (!isNullableHash(hash) || !isCount(size) || !isTime(mtimeMs) || !isMode(mode) || typeof undoable !== "boolean") return null;
+  if (ctimeMs !== null && !isTime(ctimeMs)) return null;
+  if (id !== null && typeof id !== "string") return null;
   if (undoable && hash === null) return null;
-  return { hash, size, mtimeMs, mode, undoable };
+  return { hash, size, mtimeMs, ctimeMs, id, mode, undoable };
 }
 
 function parseChange(value: unknown): StoredChange | null {
@@ -76,6 +85,17 @@ function parseChange(value: unknown): StoredChange | null {
   if (afterSignature !== null && typeof afterSignature !== "string") return null;
   if (typeof undoable !== "boolean" || typeof mixed !== "boolean") return null;
   return { path: path as RelPath, change, beforeHash, afterHash, beforeMode, afterMode, afterSignature, undoable, mixed };
+}
+
+/** A list of valid, distinct folder paths, or null. */
+function parseFolders(value: unknown): RelPath[] | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  for (const dir of value) {
+    if (typeof dir !== "string" || !parseRelPath(dir).ok || seen.has(dir)) return null;
+    seen.add(dir);
+  }
+  return value as RelPath[];
 }
 
 /**
@@ -92,6 +112,7 @@ export function parseManifest(text: string, expectedId: string): Manifest | null
   }
   if (!isRecord(raw) || raw["version"] !== 1) return null;
   const { kind, turnId, seq, createdAt, state, files, dirs, partial, changes } = raw;
+  const dirsAfter = raw["dirsAfter"] ?? null;
   if (kind !== "turn" && kind !== "safety") return null;
   if (turnId !== expectedId || !isTurnId(expectedId)) return null;
   if (!isCount(seq) || !isTime(createdAt) || (state !== "applied" && state !== "undone") || typeof partial !== "boolean") return null;
@@ -103,22 +124,20 @@ export function parseManifest(text: string, expectedId: string): Manifest | null
     if (!parseRelPath(path).ok || file === null) return null;
     parsedFiles.set(path as RelPath, file);
   }
-  const parsedDirs: RelPath[] = [];
-  for (const dir of dirs) {
-    if (typeof dir !== "string" || !parseRelPath(dir).ok) return null;
-    parsedDirs.push(dir as RelPath);
-  }
+  const parsedDirs = parseFolders(dirs);
+  const parsedDirsAfter = dirsAfter === null ? null : parseFolders(dirsAfter);
+  if (parsedDirs === null || (dirsAfter !== null && parsedDirsAfter === null)) return null;
   let parsedChanges: StoredChange[] | null = null;
   if (changes !== null) {
     if (!Array.isArray(changes)) return null;
     parsedChanges = [];
     for (const entry of changes) {
       const change = parseChange(entry);
-      if (change === null) return null;
+      if (change === null || parsedChanges.some((other) => other.path === change.path)) return null;
       parsedChanges.push(change);
     }
   }
-  return { kind, turnId: expectedId, seq, createdAt, state, files: parsedFiles, dirs: parsedDirs, partial, changes: parsedChanges };
+  return { kind, turnId: expectedId, seq, createdAt, state, files: parsedFiles, dirs: parsedDirs, dirsAfter: parsedDirsAfter, partial, changes: parsedChanges };
 }
 
 export function serializeManifest(manifest: Manifest): string {
@@ -132,6 +151,7 @@ export function serializeManifest(manifest: Manifest): string {
     partial: manifest.partial,
     files: Object.fromEntries(manifest.files),
     dirs: manifest.dirs,
+    dirsAfter: manifest.dirsAfter,
     changes: manifest.changes,
   })}\n`;
 }

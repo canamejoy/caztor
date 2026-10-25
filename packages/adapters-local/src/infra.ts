@@ -39,6 +39,8 @@ export type CommandWrapper = (spec: SpawnSpec) => SpawnSpec;
 export interface FsStats {
   size: number;
   mtimeMs: number;
+  /** Last change of the file or of its metadata. Unlike `mtimeMs` it cannot be set back by `touch -r` or `cp -p`. */
+  ctimeMs: number;
   /** Permission bits only (for example `0o755`), without the file type. */
   mode: number;
   /** Identifies the object itself (device and inode): a folder removed and created again gets a different one. */

@@ -59,6 +59,6 @@ export interface ApiDeps {
     /** One adapter per provider that has one; a provider without an adapter is listed as unavailable. */
     runners: Partial<Record<ProviderId, AgentRunnerPort>>;
     /** The turn whose undo is available now (the top of the undo stack), or null. */
-    undoable(): Promise<string | null>;
+    undoable(): Promise<Result<string | null, { message: string }>>;
   };
 }

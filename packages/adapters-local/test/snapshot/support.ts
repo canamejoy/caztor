@@ -1,5 +1,5 @@
 import { hashBytes, type ContentHash, type RelPath } from "@caztor/core";
-import type { FileSystem } from "../../src/infra.ts";
+import type { FileSystem, FsDirent } from "../../src/infra.ts";
 import { createProjectStore, type ProjectStore } from "../../src/project-store.ts";
 import { createUserWriteLog } from "../../src/user-writes.ts";
 import { createSnapshotStore, type SnapshotStoreOptions } from "../../src/snapshot-store.ts";
@@ -20,6 +20,8 @@ export const FAR_FUTURE = Date.now() + 3_600_000;
 export interface Hooks {
   readFile?: (path: string) => void | Promise<void>;
   writeFile?: (path: string) => void | Promise<void>;
+  /** Replaces what a folder listing returns, for example to add a name the disk cannot open. */
+  readdir?: (path: string, entries: FsDirent[]) => FsDirent[];
 }
 export function hooked(fs: FileSystem, hooks: Hooks): FileSystem {
   return {
@@ -33,7 +35,10 @@ export function hooked(fs: FileSystem, hooks: Hooks): FileSystem {
       return fs.writeFile(path, data, opts);
     },
     mkdir: (path, opts) => fs.mkdir(path, opts),
-    readdir: (path) => fs.readdir(path),
+    readdir: async (path) => {
+      const entries = await fs.readdir(path);
+      return hooks.readdir?.(path, entries) ?? entries;
+    },
     stat: (path) => fs.stat(path),
     lstat: (path) => fs.lstat(path),
     realpath: (path) => fs.realpath(path),
@@ -55,7 +60,28 @@ export async function setupSnapshots(
   const clock = new FakeClock(options.clockStart ?? FAR_FUTURE);
   const userWrites = createUserWriteLog();
   const store: ProjectStore = createProjectStore({ fs, root: project, userWrites });
-  const snapshots = createSnapshotStore({ fs, root: project, store, clock, ...(options.limits === undefined ? {} : { limits: options.limits }), ...(options.skipAgentsMd === undefined ? {} : { skipAgentsMd: () => options.skipAgentsMd === true }) });
+  const raw = createSnapshotStore({ fs, root: project, store, clock, ...(options.limits === undefined ? {} : { limits: options.limits }), ...(options.skipAgentsMd === undefined ? {} : { skipAgentsMd: () => options.skipAgentsMd === true }) });
+
+  /** The store as most tests use it: a failure is thrown, so a test reads the happy path without unwrapping. */
+  const snapshots = {
+    capture: raw.capture,
+    restore: raw.restore,
+    async diff(...args: Parameters<typeof raw.diff>) {
+      const result = await raw.diff(...args);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    },
+    async undoable() {
+      const result = await raw.undoable();
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    },
+    async prune(...args: Parameters<typeof raw.prune>) {
+      const result = await raw.prune(...args);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    },
+  };
 
   const put = async (path: string, text: string | Uint8Array, mode?: number) => {
     const full = `${project}/${path}`;
@@ -71,7 +97,7 @@ export async function setupSnapshots(
     );
   const manifest = async (turnId: string, kind = "turns") =>
     JSON.parse(decode(await box.fs.readFile(`${project}/.caztor/snapshots/${kind}/${turnId}.json`))) as Record<string, unknown>;
-  return { ...box, project, store, snapshots, clock, userWrites, put, text, exists, manifest };
+  return { ...box, project, store, snapshots, raw, clock, userWrites, put, text, exists, manifest };
 }
 
 /** Every file below the project (internal state excluded) as `path -> hash:mode`, for whole-tree comparisons. */

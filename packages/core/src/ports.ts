@@ -170,12 +170,12 @@ export type RestoreResult =
 export interface SnapshotPort {
   capture(turnId: string): Promise<Result<{ partial: boolean; unprotected: RelPath[] }, { message: string }>>;
   /** `userWrites`: what the user saved through the file API while the turn ran (see `UserWrite`). */
-  diff(turnId: string, userWrites: ReadonlyMap<RelPath, UserWrite>): Promise<ChangedFile[]>;
-  /** Top of the LIFO stack. */
-  undoable(): Promise<string | null>;
+  diff(turnId: string, userWrites: ReadonlyMap<RelPath, UserWrite>): Promise<Result<ChangedFile[], { message: string }>>;
+  /** Top of the LIFO stack. Fails with a readable message when the snapshot folder cannot be used. */
+  undoable(): Promise<Result<string | null, { message: string }>>;
   restore(turnId: string, mode: "strict" | "skip_conflicts" | "force"): Promise<RestoreResult>;
   /** Returns the discarded turn ids. */
-  prune(keepTurns: number): Promise<string[]>;
+  prune(keepTurns: number): Promise<Result<string[], { message: string }>>;
 }
 
 export interface SessionRecord {

@@ -33,7 +33,7 @@ describe("snapshot manifest parsing", () => {
   it("round-trips a valid manifest", () => {
     const parsed = parseManifest(valid({ changes: [change] }), "t1");
     expect(parsed).not.toBeNull();
-    expect(parsed?.files.get("a.tex" as never)).toEqual(file);
+    expect(parsed?.files.get("a.tex" as never)).toEqual({ ...file, ctimeMs: null, id: null });
     expect(parseManifest(serializeManifest(parsed!), "t1")).toEqual(parsed);
   });
 

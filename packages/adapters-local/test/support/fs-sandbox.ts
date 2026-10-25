@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,8 @@ export interface Sandbox {
   root: string;
   /** Creates a symbolic link at `path` (absolute) pointing at the absolute `target`. */
   symlink(target: string, path: string): void;
+  /** Sets the modification time like `touch -d`: the change time moves to now, as on a real disk. */
+  setMtime(path: string, mtimeMs: number): void;
   /** Creates a file that is neither regular, a directory nor a link (a socket on disk, a marker in memory). */
   special(path: string): Promise<void>;
 }
@@ -38,6 +40,7 @@ export const implementations: [string, () => Sandbox][] = [
         fs,
         root: "/work",
         symlink: (target, path) => fs.symlink(target, path),
+        setMtime: (path, mtimeMs) => fs.setMtime(path, mtimeMs),
         special: async (path) => fs.special(path),
       };
     },
@@ -51,6 +54,7 @@ export const implementations: [string, () => Sandbox][] = [
         fs: nodeFileSystem,
         root,
         symlink: (target, path) => symlinkSync(target, path),
+        setMtime: (path, mtimeMs) => utimesSync(path, mtimeMs / 1000, mtimeMs / 1000),
         special: (path) =>
           new Promise<void>((resolve, reject) => {
             const server = createServer();

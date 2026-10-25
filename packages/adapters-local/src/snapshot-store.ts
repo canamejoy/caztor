@@ -23,6 +23,9 @@ export const DEFAULT_SNAPSHOT_LIMITS: SnapshotLimits = {
   maxFiles: 5000,
 };
 
+/** Newest safety snapshots kept; an older one is deleted together with the copies only it used. */
+export const SAFETY_SNAPSHOTS_KEPT = 5;
+
 /** A timestamp this close to the snapshot time may not have moved when the file changed again, so it is not trusted. */
 const RACY_WINDOW_MS = 2000;
 
@@ -30,6 +33,9 @@ const RACY_WINDOW_MS = 2000;
 const EXCLUDED_ANYWHERE = [".git", "node_modules"];
 /** Folders left out at the top of the project: internal state and the provisioned agent folders. */
 const EXCLUDED_AT_ROOT = [".caztor", ".claude", ".opencode"];
+
+/** A restored file never gets setuid, setgid or sticky from a manifest, whatever it says. */
+const PERMISSION_BITS = 0o777;
 
 const STORAGE_PARTS = [".caztor", "snapshots"] as const;
 
@@ -55,9 +61,30 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 interface Walked {
   files: Array<{ path: RelPath; full: string }>;
   dirs: RelPath[];
+  /** Names the disk lists but cannot open (not valid UTF-8): they are skipped everywhere and reported as not protected. */
+  unreadable: RelPath[];
 }
 
-const signatureOf = (stats: FsStats): string => `${stats.size}:${stats.mtimeMs}:${stats.mode}`;
+const signatureOf = (stats: FsStats): string => `${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}:${stats.mode}`;
+
+const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Size and modification time can be set back (`touch -r`, `cp -p`), so a recorded hash is reused only when the change
+ * time and the object identity agree too, and none of the times is close to the moment the snapshot was taken.
+ */
+function unchangedSince(before: ManifestFile, stats: FsStats): boolean {
+  return (
+    before.ctimeMs !== null &&
+    before.id !== null &&
+    before.size === stats.size &&
+    before.mtimeMs === stats.mtimeMs &&
+    before.ctimeMs === stats.ctimeMs &&
+    before.id === stats.id
+  );
+}
+
+const settledBefore = (stats: FsStats, createdAt: number): boolean => Math.max(stats.mtimeMs, stats.ctimeMs) < createdAt - RACY_WINDOW_MS;
 
 /**
  * Turn snapshots without git: content-addressed copies under `.caztor/snapshots`. A capture before the turn, a diff
@@ -132,7 +159,7 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
 
   async function walk(): Promise<Walked> {
     const base = await rootReal();
-    const out: Walked = { files: [], dirs: [] };
+    const out: Walked = { files: [], dirs: [], unreadable: [] };
     const skipAgents = (await options.skipAgentsMd?.()) === true;
     async function visit(dir: string, prefix: string): Promise<void> {
       const entries = (await fs.readdir(dir)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -142,8 +169,12 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
         if (entry.name.startsWith(TEMP_PREFIX) || entry.isSymbolicLink()) continue;
         if (skipAgents && prefix === "" && entry.name === "AGENTS.md") continue;
         const path = prefix + entry.name;
-        if (!parseRelPath(path).ok) continue;
         const full = joinPath(dir, entry.name);
+        if (entry.name.includes("\uFFFD") && !(await exists(full))) {
+          out.unreadable.push(path as RelPath);
+          continue;
+        }
+        if (!parseRelPath(path).ok) continue;
         if (entry.isDirectory()) {
           out.dirs.push(path as RelPath);
           await visit(full, `${path}/`);
@@ -161,13 +192,13 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
     const now = clock.now();
     const walked = await walk();
     const files = new Map<RelPath, ManifestFile>();
-    const unprotected: RelPath[] = [];
+    const unprotected: RelPath[] = [...walked.unreadable];
     let protectedFiles = 0;
     let newBytes = 0;
 
     for (const { path, full } of walked.files) {
       const stats = await fs.lstat(full);
-      const base = { size: stats.size, mtimeMs: stats.mtimeMs, mode: stats.mode };
+      const base = { size: stats.size, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs, id: stats.id, mode: stats.mode };
       const skip = () => {
         files.set(path, { ...base, hash: null, undoable: false });
         unprotected.push(path);
@@ -180,12 +211,7 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
       let hash: ContentHash | null = null;
       let bytes: Uint8Array | null = null;
       const before = previous?.files.get(path);
-      const trusted =
-        before !== undefined &&
-        before.hash !== null &&
-        before.size === stats.size &&
-        before.mtimeMs === stats.mtimeMs &&
-        before.mtimeMs < previous!.createdAt - RACY_WINDOW_MS;
+      const trusted = before !== undefined && before.hash !== null && unchangedSince(before, stats) && settledBefore(stats, previous!.createdAt);
       if (trusted && before.hash !== null && (await exists(joinPath(blobs, blobName(before.hash))))) {
         hash = before.hash;
       } else {
@@ -223,6 +249,7 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
       state: "applied",
       files,
       dirs: walked.dirs,
+      dirsAfter: null,
       partial: unprotected.length > 0,
       changes: null,
     };
@@ -249,7 +276,7 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
     writeAtomic(joinPath(folder, `${manifest.turnId}.json`), new TextEncoder().encode(serializeManifest(manifest)));
 
   /** What is on disk now compared with the snapshot, before any attribution to the user. */
-  async function compareWithDisk(manifest: Manifest): Promise<StoredChange[]> {
+  async function compareWithDisk(manifest: Manifest): Promise<{ changes: StoredChange[]; dirs: RelPath[] }> {
     const walked = await walk();
     const seen = new Set<RelPath>();
     const changes: StoredChange[] = [];
@@ -258,8 +285,8 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
       seen.add(path);
       const stats = await fs.lstat(full);
       const before = manifest.files.get(path);
-      const sameSignature = before !== undefined && before.size === stats.size && before.mtimeMs === stats.mtimeMs && before.mode === stats.mode;
-      const trusted = sameSignature && before.mtimeMs < manifest.createdAt - RACY_WINDOW_MS;
+      const sameSignature = before !== undefined && unchangedSince(before, stats) && before.mode === stats.mode;
+      const trusted = sameSignature && settledBefore(stats, manifest.createdAt);
       if (trusted) continue;
       if (sameSignature && before.hash === null) continue;
 
@@ -291,7 +318,7 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
         mixed: false,
       });
     }
-    return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return { changes: changes.sort((a, b) => byPath(a.path, b.path)), dirs: walked.dirs };
   }
 
   /** Drops what only the user changed and flags what both changed. */
@@ -308,7 +335,41 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
     return kept;
   }
 
-  const isOnStack = (manifest: Manifest) => manifest.state === "applied" && !(manifest.changes !== null && manifest.changes.length === 0);
+  /** Folders the turn removed (`missing`) and folders it added (`added`), once the diff has run. */
+  function folderChanges(manifest: Manifest, after: readonly RelPath[]): { missing: RelPath[]; added: RelPath[] } {
+    const before = new Set(manifest.dirs);
+    const now = new Set(after);
+    return { missing: manifest.dirs.filter((dir) => !now.has(dir)), added: after.filter((dir) => !before.has(dir)) };
+  }
+
+  const nothingChanged = (manifest: Manifest): boolean => {
+    if (manifest.changes === null || manifest.changes.length > 0) return false;
+    if (manifest.dirsAfter === null) return true;
+    const { missing, added } = folderChanges(manifest, manifest.dirsAfter);
+    return missing.length === 0 && added.length === 0;
+  };
+
+  const isOnStack = (manifest: Manifest) => manifest.state === "applied" && !nothingChanged(manifest);
+
+  const topOfStack = (all: Manifest[]) =>
+    all.filter(isOnStack).reduce<Manifest | null>((best, candidate) => (best === null || candidate.seq > best.seq ? candidate : best), null);
+
+  /** True when `path` or a folder above it is a link: nothing may be written or removed through it. */
+  async function throughLink(path: string): Promise<boolean> {
+    let current = await rootReal();
+    for (const part of path.split("/")) {
+      current = joinPath(current, part);
+      try {
+        if ((await fs.lstat(current)).isSymbolicLink()) return true;
+      } catch (error) {
+        if (codeOf(error) === "ENOENT" || codeOf(error) === "ENOTDIR") return false;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  const failure = (error: unknown) => ({ ok: false as const, error: { message: `The project snapshots could not be used: ${errorText(error)}` } });
 
   function referencedBlobsOf(all: Manifest[]): Set<string> {
     const referenced = new Set<string>();
@@ -316,6 +377,24 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
       for (const file of manifest.files.values()) if (file.hash !== null) referenced.add(blobName(file.hash));
     }
     return referenced;
+  }
+
+  /** Removes temporary files and every copy that no manifest names. */
+  async function collectBlobs(blobs: string, manifests: Manifest[]): Promise<void> {
+    const referenced = referencedBlobsOf(manifests);
+    for (const entry of await fs.readdir(blobs)) {
+      if (!entry.isFile()) continue;
+      if (entry.name.endsWith(".tmp") || (/^[0-9a-f]{64}$/.test(entry.name) && !referenced.has(entry.name))) {
+        await fs.rm(joinPath(blobs, entry.name), { force: true });
+      }
+    }
+  }
+
+  /** Keeps the newest safety snapshots; the copies only the others used go too. */
+  async function trimSafety(blobs: string, turns: string, safety: string): Promise<void> {
+    const newestFirst = (await readManifests(safety)).sort((a, b) => b.seq - a.seq);
+    for (const old of newestFirst.slice(SAFETY_SNAPSHOTS_KEPT)) await fs.rm(joinPath(safety, `${old.turnId}.json`), { force: true });
+    await collectBlobs(blobs, [...(await readManifests(turns)), ...newestFirst.slice(0, SAFETY_SNAPSHOTS_KEPT)]);
   }
 
   interface Conflict {
@@ -357,13 +436,14 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
   async function putBack(change: StoredChange, blobs: string, force: boolean): Promise<boolean> {
     if (change.beforeHash === null) return false;
     const bytes = await readCopy(blobs, change.beforeHash);
-    if (bytes === null || !(await ensureParents(change.path))) return false;
+    if (bytes === null || (await throughLink(change.path)) || !(await ensureParents(change.path))) return false;
     const expect = force || (change.change === "modified" && change.afterHash === null) ? "any" : change.change === "deleted" ? null : change.afterHash;
-    const written = await options.store.write(change.path, bytes, expect ?? "any", change.beforeMode === null ? undefined : { mode: change.beforeMode });
+    const written = await options.store.write(change.path, bytes, expect ?? "any", change.beforeMode === null ? undefined : { mode: change.beforeMode & PERMISSION_BITS });
     return written.ok;
   }
 
   async function removeCreated(change: StoredChange, force: boolean, existingDirs: ReadonlySet<RelPath>): Promise<boolean> {
+    if (await throughLink(change.path)) return false;
     const removed =
       force || change.afterHash === null ? await options.store.remove(change.path) : await options.store.remove(change.path, { expect: change.afterHash });
     if (!removed.ok && !(force && removed.error.code === "not_found")) return false;
@@ -396,108 +476,129 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
 
     diff(turnId, userWrites) {
       return exclusive(async () => {
-        const { turns } = await storage();
-        const manifest = await loadTurn(turns, turnId);
-        if (manifest === null) return [];
-        const changes = attribute(await compareWithDisk(manifest), userWrites);
-        // The undo works from these records. If saving fails the list is still correct; a later undo recomputes it.
-        await saveManifest(turns, { ...manifest, changes }).catch(() => {});
-        return changes.map(
-          ({ path, change, beforeHash, afterHash, undoable, mixed }): ChangedFile => ({ path, change, beforeHash, afterHash, undoable, mixed }),
-        );
+        try {
+          const { turns } = await storage();
+          const manifest = await loadTurn(turns, turnId);
+          if (manifest === null) return { ok: true as const, value: [] };
+          const found = await compareWithDisk(manifest);
+          const changes = attribute(found.changes, userWrites);
+          // The undo works from these records. If saving fails the list is still correct; a later undo recomputes it.
+          await saveManifest(turns, { ...manifest, changes, dirsAfter: found.dirs }).catch(() => {});
+          return {
+            ok: true as const,
+            value: changes.map(({ path, change, beforeHash, afterHash, undoable, mixed }): ChangedFile => ({ path, change, beforeHash, afterHash, undoable, mixed })),
+          };
+        } catch (error) {
+          return failure(error);
+        }
       });
     },
 
     undoable() {
       return exclusive(async () => {
-        const { turns } = await storage();
-        const stack = (await readManifests(turns)).filter(isOnStack);
-        const top = stack.reduce<Manifest | null>((best, candidate) => (best === null || candidate.seq > best.seq ? candidate : best), null);
-        return top?.turnId ?? null;
+        try {
+          const { turns } = await storage();
+          return { ok: true as const, value: topOfStack(await readManifests(turns))?.turnId ?? null };
+        } catch (error) {
+          return failure(error);
+        }
       });
     },
 
     prune(keepTurns) {
       return exclusive(async () => {
-        const { blobs, turns, safety } = await storage();
-        const newestFirst = (await readManifests(turns)).sort((a, b) => b.seq - a.seq);
-        const keep = Math.max(0, Math.floor(keepTurns));
-        const discarded = newestFirst.slice(keep);
-        for (const manifest of discarded) await fs.rm(joinPath(turns, `${manifest.turnId}.json`), { force: true });
-
-        const referenced = referencedBlobsOf([...newestFirst.slice(0, keep), ...(await readManifests(safety))]);
-        for (const entry of await fs.readdir(blobs)) {
-          if (entry.isFile() && /^[0-9a-f]{64}$/.test(entry.name) && !referenced.has(entry.name)) {
-            await fs.rm(joinPath(blobs, entry.name), { force: true });
-          }
+        try {
+          const { blobs, turns, safety } = await storage();
+          const newestFirst = (await readManifests(turns)).sort((a, b) => b.seq - a.seq);
+          const keep = Math.max(0, Math.floor(keepTurns));
+          const discarded = newestFirst.slice(keep);
+          for (const manifest of discarded) await fs.rm(joinPath(turns, `${manifest.turnId}.json`), { force: true });
+          await collectBlobs(blobs, [...newestFirst.slice(0, keep), ...(await readManifests(safety))]);
+          return { ok: true as const, value: discarded.reverse().map((manifest) => manifest.turnId) };
+        } catch (error) {
+          return failure(error);
         }
-        return discarded.reverse().map((manifest) => manifest.turnId);
       });
     },
 
     restore(turnId, mode) {
       return exclusive(async (): Promise<RestoreResult> => {
-        const { blobs, turns, safety } = await storage();
-        const manifest = await loadTurn(turns, turnId);
-        if (manifest === null) return { status: "unavailable", reason: "discarded" };
-        if (manifest.state === "undone") return { status: "unavailable", reason: "already_undone" };
-        const changes = manifest.changes ?? attribute(await compareWithDisk(manifest), new Map());
-        if (changes.length === 0) return { status: "restored", files: [], skipped: [] };
-        const stack = (await readManifests(turns)).filter(isOnStack);
-        const top = stack.reduce<Manifest | null>((best, candidate) => (best === null || candidate.seq > best.seq ? candidate : best), null);
-        if (top?.turnId !== turnId) return { status: "unavailable", reason: "not_latest" };
-
-        // Preflight: nothing is written until every file has been looked at.
-        const conflicts: Conflict[] = [];
-        const plan: StoredChange[] = [];
-        const skipped = new Set<RelPath>();
-        for (const change of changes) {
-          if (!change.undoable || (change.change !== "created" && change.beforeHash === null)) {
-            skipped.add(change.path);
-            continue;
-          }
-          const current = await currentState(change.path);
-          const matches =
-            change.afterHash !== null
-              ? current.hash === change.afterHash && current.mode === change.afterMode
-              : current.signature === change.afterSignature;
-          if (matches && !change.mixed) {
-            plan.push(change);
-          } else if (mode === "force") {
-            plan.push(change);
-          } else {
-            conflicts.push({ path: change.path, expected: change.afterHash, actual: current.hash });
-            if (mode === "skip_conflicts") skipped.add(change.path);
-          }
+        try {
+          return await restoreTurn(turnId, mode);
+        } catch (error) {
+          return { status: "failed", message: failure(error).error.message };
         }
-        if (mode === "strict" && conflicts.length > 0) return { status: "conflict", conflicts };
-
-        for (const change of plan) {
-          if (change.change === "created" || change.beforeHash === null) continue;
-          if ((await readCopy(blobs, change.beforeHash)) === null) {
-            return { status: "failed", message: `The saved copy of ${change.path} is missing or damaged, so nothing was undone.` };
-          }
-        }
-        if (plan.length > 0) {
-          try {
-            const { manifest: before } = await buildManifest("safety", turnId, 0, blobs, (await latestTurn(turns)).previous);
-            await saveManifest(safety, before);
-          } catch (error) {
-            return { status: "failed", message: `The safety snapshot could not be taken, so nothing was undone: ${errorText(error)}` };
-          }
-        }
-
-        const known = new Set(manifest.dirs);
-        const restored: RelPath[] = [];
-        for (const change of plan) {
-          const done = change.change === "created" ? await removeCreated(change, mode === "force", known) : await putBack(change, blobs, mode === "force");
-          if (done) restored.push(change.path);
-          else skipped.add(change.path);
-        }
-        await saveManifest(turns, { ...manifest, state: "undone" });
-        const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-        return { status: "restored", files: restored.sort(byPath), skipped: [...skipped].sort(byPath) };
       });
     },
   };
+
+  async function restoreTurn(turnId: string, mode: "strict" | "skip_conflicts" | "force"): Promise<RestoreResult> {
+    const { blobs, turns, safety } = await storage();
+    const manifest = await loadTurn(turns, turnId);
+    if (manifest === null) return { status: "unavailable", reason: "discarded" };
+    if (manifest.state === "undone") return { status: "unavailable", reason: "already_undone" };
+    const found = manifest.changes === null ? await compareWithDisk(manifest) : null;
+    const changes = manifest.changes ?? attribute(found!.changes, new Map());
+    const dirsAfter = manifest.dirsAfter ?? found?.dirs ?? (await walk()).dirs;
+    const folders = folderChanges(manifest, dirsAfter);
+    if (changes.length === 0 && folders.missing.length === 0 && folders.added.length === 0) return { status: "restored", files: [], skipped: [] };
+    if (topOfStack(await readManifests(turns))?.turnId !== turnId) return { status: "unavailable", reason: "not_latest" };
+
+    // Preflight: nothing is written until every file has been looked at.
+    const conflicts: Conflict[] = [];
+    const plan: StoredChange[] = [];
+    const skipped = new Set<RelPath>();
+    for (const change of changes) {
+      if (!change.undoable || (change.change !== "created" && change.beforeHash === null) || (await throughLink(change.path))) {
+        skipped.add(change.path);
+        continue;
+      }
+      const current = await currentState(change.path);
+      const matches =
+        change.afterHash !== null ? current.hash === change.afterHash && current.mode === change.afterMode : current.signature === change.afterSignature;
+      if (matches && !change.mixed) {
+        plan.push(change);
+      } else if (mode === "force") {
+        plan.push(change);
+      } else {
+        conflicts.push({ path: change.path, expected: change.afterHash, actual: current.hash });
+        if (mode === "skip_conflicts") skipped.add(change.path);
+      }
+    }
+    if (mode === "strict" && conflicts.length > 0) return { status: "conflict", conflicts };
+
+    for (const change of plan) {
+      if (change.change === "created" || change.beforeHash === null) continue;
+      if ((await readCopy(blobs, change.beforeHash)) === null) {
+        return { status: "failed", message: `The saved copy of ${change.path} is missing or damaged, so nothing was undone.` };
+      }
+    }
+    if (plan.length > 0) {
+      try {
+        const seq = (await latestTurn(safety)).nextSeq;
+        const { manifest: before } = await buildManifest("safety", turnId, seq, blobs, (await latestTurn(turns)).previous);
+        await saveManifest(safety, before);
+        await trimSafety(blobs, turns, safety);
+      } catch (error) {
+        return { status: "failed", message: `The safety snapshot could not be taken, so nothing was undone: ${errorText(error)}` };
+      }
+    }
+
+    const known = new Set(manifest.dirs);
+    const restored: RelPath[] = [];
+    for (const change of plan) {
+      const done = change.change === "created" ? await removeCreated(change, mode === "force", known) : await putBack(change, blobs, mode === "force");
+      if (done) restored.push(change.path);
+      else skipped.add(change.path);
+    }
+    // Folders: bring back the ones the turn removed, parents first; drop the empty ones it added, deepest first.
+    for (const dir of [...folders.missing].sort(byPath)) {
+      if (!(await throughLink(dir))) await options.store.mkdir(dir);
+    }
+    for (const dir of [...folders.added].sort(byPath).reverse()) {
+      if (!(await throughLink(dir))) await options.store.remove(dir);
+    }
+    await saveManifest(turns, { ...manifest, state: "undone" });
+    return { status: "restored", files: restored.sort(byPath), skipped: [...skipped].sort(byPath) };
+  }
 }

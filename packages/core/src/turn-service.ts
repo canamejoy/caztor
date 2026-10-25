@@ -217,7 +217,10 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       // The periodic rescan will catch up.
     }
     try {
-      return await snapshots.diff(turn.id, writes);
+      const found = await snapshots.diff(turn.id, writes);
+      if (found.ok) return found.value;
+      emit(turn, { type: "notice", level: "warning", message: `The list of changed files could not be worked out: ${found.error.message}` });
+      return [];
     } catch (error) {
       emit(turn, { type: "notice", level: "warning", message: `The list of changed files could not be worked out: ${errorText(error)}` });
       return [];

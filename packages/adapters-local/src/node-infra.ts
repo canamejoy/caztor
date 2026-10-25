@@ -90,6 +90,7 @@ function withPermissionBits(stats: Stats): FsStats {
   return {
     size: stats.size,
     mtimeMs: stats.mtimeMs,
+    ctimeMs: stats.ctimeMs,
     mode: stats.mode & 0o7777,
     id: `${stats.dev}:${stats.ino}`,
     isFile: () => stats.isFile(),

@@ -142,7 +142,7 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
       case "busy":
         return errorResponse(c, 409, "busy", "A turn is running. Undo when it has finished.");
       case "failed":
-        return errorResponse(c, 500, "undo_failed", result.message);
+        return errorResponse(c, 409, "undo_failed", result.message);
     }
   });
 
@@ -161,10 +161,12 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     const chosen = await providerOf(c.req.query("provider"));
     if (!chosen.ok) return providerProblem(c, chosen.code);
     const current = agents.turns.current();
+    const undoable = await agents.undoable();
     return c.json({
       provider: chosen.provider,
       turns: await agents.history.load(chosen.provider),
-      undoableTurnId: await agents.undoable(),
+      undoableTurnId: undoable.ok ? undoable.value : null,
+      undoProblem: undoable.ok ? null : undoable.error.message,
       running: current?.running === true,
       currentTurnId: current?.running === true ? current.turnId : null,
     });

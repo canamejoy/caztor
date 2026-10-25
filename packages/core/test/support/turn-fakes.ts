@@ -170,10 +170,10 @@ export function fakeSnapshots(log: CallLog): FakeSnapshots {
       log.push("diff");
       port.diffs.push({ turnId, userWrites });
       // A file the user changed that the agent did not change is not in `agentChanges`; one both changed is flagged.
-      return port.agentChanges.map((file) => (userWrites.has(file.path) ? { ...file, mixed: true } : file));
+      return { ok: true, value: port.agentChanges.map((file) => (userWrites.has(file.path) ? { ...file, mixed: true } : file)) };
     },
     async undoable() {
-      return port.top;
+      return { ok: true, value: port.top };
     },
     async restore(turnId, mode) {
       log.push("restore");
@@ -183,7 +183,7 @@ export function fakeSnapshots(log: CallLog): FakeSnapshots {
     async prune(keep) {
       log.push("prune");
       port.pruned.push(keep);
-      return [];
+      return { ok: true, value: [] };
     },
   };
   return port;

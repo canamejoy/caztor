@@ -128,6 +128,8 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       }
       if (entry.isSymbolicLink() || !parseRelPath(path).ok) continue;
       const full = joinPath(dir, entry.name);
+      // A name that is not valid UTF-8 comes back with replacement characters and cannot be opened: leave it out.
+      if (entry.name.includes("\uFFFD") && !(await exists(full))) continue;
       if (entry.isDirectory()) {
         out.push({ path: path as RelPath, kind: "dir", size: 0 });
         await walk(full, `${path}/`, hideAgents, out);
@@ -209,6 +211,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     if (!stats.isDirectory()) return found;
     for (const entry of await fs.readdir(real)) {
       if (entry.name.startsWith(TEMP_PREFIX) || entry.isSymbolicLink()) continue;
+      if (entry.name.includes("\uFFFD") && !(await exists(joinPath(real, entry.name)))) continue;
       for (const [file, hash] of await hashesUnder(joinPath(real, entry.name), `${path}/${entry.name}`)) found.set(file, hash);
     }
     return found;

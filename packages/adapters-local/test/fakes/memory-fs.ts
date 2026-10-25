@@ -1,10 +1,10 @@
 import type { FileSystem, FsDirent, FsStats } from "../../src/infra.ts";
 
 type Node =
-  | { kind: "file"; bytes: Uint8Array; mtimeMs: number; mode: number }
-  | { kind: "dir"; mtimeMs: number; mode: number }
-  | { kind: "symlink"; target: string; mtimeMs: number; mode: number }
-  | { kind: "special"; mtimeMs: number; mode: number };
+  | { kind: "file"; bytes: Uint8Array; mtimeMs: number; ctimeMs: number; mode: number }
+  | { kind: "dir"; mtimeMs: number; ctimeMs: number; mode: number }
+  | { kind: "symlink"; target: string; mtimeMs: number; ctimeMs: number; mode: number }
+  | { kind: "special"; mtimeMs: number; ctimeMs: number; mode: number };
 
 const FILE_MODE = 0o644;
 const DIR_MODE = 0o755;
@@ -44,6 +44,7 @@ function describe(node: Node, size: number): FsStats & FsDirent {
     size,
     id: idOf(node),
     mtimeMs: node.mtimeMs,
+    ctimeMs: node.ctimeMs,
     mode: node.mode,
     isFile: () => node.kind === "file",
     isDirectory: () => node.kind === "dir",
@@ -56,30 +57,43 @@ function describe(node: Node, size: number): FsStats & FsDirent {
  * Modification times are a deterministic counter that grows on every mutation.
  */
 export class MemoryFileSystem implements FileSystem {
-  private nodes = new Map<string, Node>([["/", { kind: "dir", mtimeMs: 0, mode: DIR_MODE }]]);
+  private nodes = new Map<string, Node>([["/", { kind: "dir", mtimeMs: 0, ctimeMs: 0, mode: DIR_MODE }]]);
   private clock = 1000;
 
   constructor(files: Record<string, string> = {}) {
     for (const [path, text] of Object.entries(files)) {
       this.mkdirSync(parent(path));
-      this.nodes.set(path, { kind: "file", bytes: new TextEncoder().encode(text), mtimeMs: this.tick(), mode: FILE_MODE });
+      this.nodes.set(path, { kind: "file", bytes: new TextEncoder().encode(text), ...this.stamps(), mode: FILE_MODE });
     }
   }
 
   /** Test helper: creates a symbolic link at `path` pointing at the absolute `target`. */
   symlink(target: string, path: string): void {
     this.mkdirSync(parent(path));
-    this.nodes.set(path, { kind: "symlink", target, mtimeMs: this.tick(), mode: LINK_MODE });
+    this.nodes.set(path, { kind: "symlink", target, ...this.stamps(), mode: LINK_MODE });
   }
 
   /** Test helper: creates an entry that is not a regular file, directory or link (a socket or pipe on disk). */
   special(path: string): void {
     this.mkdirSync(parent(path));
-    this.nodes.set(path, { kind: "special", mtimeMs: this.tick(), mode: FILE_MODE });
+    this.nodes.set(path, { kind: "special", ...this.stamps(), mode: FILE_MODE });
   }
 
   private tick(): number {
     return ++this.clock;
+  }
+
+  /** A new object: modified and changed now. */
+  private stamps(): { mtimeMs: number; ctimeMs: number } {
+    const now = this.tick();
+    return { mtimeMs: now, ctimeMs: now };
+  }
+
+  /** Test helper, like `touch -d`: sets the modification time and moves the change time forward, as a real disk does. */
+  setMtime(path: string, mtimeMs: number): void {
+    const { node } = this.require(path);
+    node.mtimeMs = mtimeMs;
+    node.ctimeMs = this.tick();
   }
 
   /** Creates `path` and every missing ancestor, following links and resolving `.` and `..` like `mkdir -p`. */
@@ -94,7 +108,7 @@ export class MemoryFileSystem implements FileSystem {
       const next = join(current, part);
       const node = this.nodes.get(next);
       if (node === undefined) {
-        this.nodes.set(next, { kind: "dir", mtimeMs: this.tick(), mode: DIR_MODE });
+        this.nodes.set(next, { kind: "dir", ...this.stamps(), mode: DIR_MODE });
         current = next;
       } else if (node.kind === "symlink") {
         current = this.mkdirSync(node.target, depth + 1);
@@ -174,7 +188,7 @@ export class MemoryFileSystem implements FileSystem {
     if (existing?.kind === "dir") throw fsError("EISDIR", path);
     // Writing into an existing file keeps its permission bits, like open(2) with O_TRUNC.
     const mode = existing?.kind === "file" ? existing.mode : opts?.mode !== undefined ? opts.mode & 0o7777 : FILE_MODE;
-    this.nodes.set(target, { kind: "file", bytes: data.slice(), mtimeMs: this.tick(), mode });
+    this.nodes.set(target, { kind: "file", bytes: data.slice(), ...this.stamps(), mode });
   }
 
   async mkdir(path: string, opts?: { recursive?: boolean }): Promise<void> {
@@ -186,7 +200,7 @@ export class MemoryFileSystem implements FileSystem {
     const existing = this.nodes.get(target);
     if (existing !== undefined) throw fsError("EEXIST", path);
     this.requireParentDir(target);
-    this.nodes.set(target, { kind: "dir", mtimeMs: this.tick(), mode: DIR_MODE });
+    this.nodes.set(target, { kind: "dir", ...this.stamps(), mode: DIR_MODE });
   }
 
   async readdir(path: string): Promise<FsDirent[]> {
@@ -241,6 +255,7 @@ export class MemoryFileSystem implements FileSystem {
   async chmod(path: string, mode: number): Promise<void> {
     const { node } = this.require(path);
     node.mode = mode & 0o7777;
+    node.ctimeMs = this.tick();
   }
 
   async copyFile(from: string, to: string): Promise<void> {
