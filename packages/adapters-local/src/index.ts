@@ -18,3 +18,5 @@ export { AGENT_NAME, parseAgentFile } from "./agent-definition.ts";
 export { defaultAgentsDir } from "./agents-dir.ts";
 export { createProvisioner } from "./provisioner.ts";
 export type { Provisioner, ProvisionerOptions, RemovalOutcome } from "./provisioner.ts";
+export { createChatHistory, MAX_HISTORY_BYTES, MAX_HISTORY_TURNS } from "./chat-history.ts";
+export type { ChatHistoryOptions } from "./chat-history.ts";
