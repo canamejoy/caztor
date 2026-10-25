@@ -6,6 +6,11 @@ import { createKeyedLock } from "./keyed-lock.ts";
 /** The stored conversation of one provider keeps at most this many turns and this many bytes; the oldest turns go first. */
 export const MAX_HISTORY_TURNS = 200;
 export const MAX_HISTORY_BYTES = 1024 * 1024;
+/** One stored turn keeps at most this many events and this many bytes; a longer one loses its least important events. */
+export const MAX_TURN_EVENTS = 1000;
+export const MAX_STORED_LINE_BYTES = 256 * 1024;
+/** A turn lists at most this many changed files. */
+const MAX_LISTED_FILES = 300;
 /** One prompt or one answer is shortened beyond this many characters. */
 const MAX_TEXT_CHARS = 50_000;
 const SHORTENED = "\n[shortened by Caztor to keep the saved conversation small]";
@@ -41,14 +46,48 @@ function parseLine(line: string, provider: ProviderId): ChatTurnRecord | null {
   return { turnId, provider, prompt, startedAt, events: known };
 }
 
-const shorten = (text: string) => (text.length > MAX_TEXT_CHARS ? text.slice(0, MAX_TEXT_CHARS) + SHORTENED : text);
+const shorten = (text: string, limit = MAX_TEXT_CHARS) => (text.length > limit ? text.slice(0, limit) + SHORTENED : text);
 
-function shortened(record: ChatTurnRecord): ChatTurnRecord {
+const ESSENTIAL: ReadonlySet<string> = new Set(["turn_started", "error", "done", "files_changed"]);
+
+function limited(record: ChatTurnRecord, textLimit: number): ChatTurnRecord {
   return {
     ...record,
-    prompt: shorten(record.prompt),
-    events: record.events.map((event) => (event.type === "text" || event.type === "text_delta" ? { ...event, text: shorten(event.text) } : event)),
+    prompt: shorten(record.prompt, textLimit),
+    events: record.events.map((event) => {
+      if (event.type === "text" || event.type === "text_delta") return { ...event, text: shorten(event.text, textLimit) };
+      if (event.type === "files_changed" && event.files.length > MAX_LISTED_FILES) return { ...event, files: event.files.slice(0, MAX_LISTED_FILES) };
+      return event;
+    }),
   };
+}
+
+/** At most `MAX_TURN_EVENTS` events: the essential ones stay, and the rest fill what is left, oldest first. */
+function capEvents(events: TurnEvent[]): TurnEvent[] {
+  if (events.length <= MAX_TURN_EVENTS) return events;
+  const essential = events.filter((event) => ESSENTIAL.has(event.type)).length;
+  let room = Math.max(0, MAX_TURN_EVENTS - essential);
+  return events.filter((event) => {
+    if (ESSENTIAL.has(event.type)) return true;
+    if (event.type === "tool_update") return false;
+    room -= 1;
+    return room >= 0;
+  });
+}
+
+/** The JSON line of one turn, shortened step by step until it fits `MAX_STORED_LINE_BYTES`. */
+function storedLine(record: ChatTurnRecord): string {
+  let current = limited({ ...record, events: capEvents(record.events) }, MAX_TEXT_CHARS);
+  let line = JSON.stringify(current);
+  for (const textLimit of [10_000, 2_000, 500]) {
+    if (line.length <= MAX_STORED_LINE_BYTES) return line;
+    current = limited(current, textLimit);
+    line = JSON.stringify(current);
+  }
+  if (line.length <= MAX_STORED_LINE_BYTES) return line;
+  current = { ...current, events: current.events.filter((event) => ESSENTIAL.has(event.type)) };
+  line = JSON.stringify(current);
+  return line.length <= MAX_STORED_LINE_BYTES ? line : JSON.stringify({ ...current, events: [], prompt: shorten(current.prompt, 500) });
 }
 
 /** The conversation of each provider, one JSON line per turn, in `.caztor/chat/<provider>.jsonl`. */
@@ -85,17 +124,26 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
       if (error instanceof ChatHistoryRefused || (error as { code?: string } | null)?.code === "ENOENT") return [];
       throw error;
     }
-    const turns: ChatTurnRecord[] = [];
+    const turns: Array<{ turn: ChatTurnRecord; size: number }> = [];
     for (const line of text.split("\n")) {
-      if (line.trim() === "") continue;
+      // A line this long was not written by this version; reading it would only cost memory.
+      if (line.trim() === "" || line.length > 2 * MAX_STORED_LINE_BYTES) continue;
       const turn = parseLine(line, provider);
-      if (turn !== null) turns.push(turn);
+      if (turn !== null) turns.push({ turn, size: line.length });
     }
-    return turns;
+    // The newest turns that fit the stored size limit: no answer is larger than the file may be.
+    let size = 0;
+    const kept: ChatTurnRecord[] = [];
+    for (const entry of turns.reverse()) {
+      size += entry.size + 1;
+      if (size > MAX_HISTORY_BYTES) break;
+      kept.unshift(entry.turn);
+    }
+    return kept;
   }
 
   async function write(provider: ProviderId, turns: ChatTurnRecord[]): Promise<void> {
-    let lines = turns.map((turn) => JSON.stringify(turn));
+    let lines = turns.map((turn) => storedLine(turn));
     let size = lines.reduce((sum, line) => sum + line.length + 1, 0);
     while (size > MAX_HISTORY_BYTES && lines.length > 1) {
       size -= lines[0]!.length + 1;
@@ -119,7 +167,7 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
         if (!PROVIDER_IDS.includes(record.provider)) throw new Error(`Unknown provider: ${record.provider}`);
         await guard(record.provider);
         const turns = await readTurns(record.provider);
-        turns.push(shortened(record));
+        turns.push(record);
         await write(record.provider, turns.slice(-MAX_HISTORY_TURNS));
       }),
     clear: (provider) =>

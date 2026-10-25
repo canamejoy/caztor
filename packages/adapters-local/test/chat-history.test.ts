@@ -1,6 +1,6 @@
 import type { ChatTurnRecord, ProviderId, TurnEvent } from "@caztor/core";
 import { describe, expect, it } from "vitest";
-import { createChatHistory, MAX_HISTORY_BYTES, MAX_HISTORY_TURNS } from "../src/chat-history.ts";
+import { createChatHistory, MAX_HISTORY_BYTES, MAX_HISTORY_TURNS, MAX_STORED_LINE_BYTES, MAX_TURN_EVENTS } from "../src/chat-history.ts";
 import { cleanupSandboxes, implementations } from "./support/fs-sandbox.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -29,6 +29,61 @@ describe.each(implementations)("chat history: %s", (_name, create) => {
     const file = (provider: ProviderId) => `${project}/.caztor/chat/${provider}.jsonl`;
     return { ...box, project, history, file };
   }
+
+  describe("size bounds", () => {
+    const update = (index: number): TurnEvent => ({ type: "tool_update", toolId: "t", title: `step ${index}` });
+
+    it("keeps one turn with 300,000 tool updates within the line limit and keeps the end of the turn", async () => {
+      const { history, file, fs } = await setup();
+      const events: TurnEvent[] = [{ type: "turn_started", turnId: "big", provider: "claude", snapshotPartial: false, unprotected: [] }];
+      for (let index = 0; index < 300_000; index += 1) events.push(update(index));
+      events.push({ type: "done", reason: "completed" });
+
+      await history.append(record("big", { events }));
+
+      const stored = decode(await fs.readFile(file("claude")));
+      expect(stored.length).toBeLessThanOrEqual(MAX_STORED_LINE_BYTES + 1);
+      const [turn] = await history.load("claude");
+      expect(turn?.events.length).toBeLessThanOrEqual(MAX_TURN_EVENTS);
+      expect(turn?.events[0]?.type).toBe("turn_started");
+      expect(turn?.events.at(-1)?.type).toBe("done");
+    });
+
+    it("shortens many long answers so one stored line stays small, and still keeps every event type that matters", async () => {
+      const { history, file, fs } = await setup();
+      const events: TurnEvent[] = [];
+      for (let index = 0; index < 100; index += 1) events.push({ type: "text", messageId: `m${index}`, text: "w".repeat(50_000) });
+      events.push({ type: "error", code: "provider_error", message: "stopped" });
+      events.push({ type: "done", reason: "failed" });
+
+      await history.append(record("wide", { events }));
+
+      expect(decode(await fs.readFile(file("claude"))).length).toBeLessThanOrEqual(MAX_STORED_LINE_BYTES + 1);
+      const [turn] = await history.load("claude");
+      expect(turn?.events.map((event) => event.type).slice(-2)).toEqual(["error", "done"]);
+    });
+
+    it("leaves a small turn exactly as it was", async () => {
+      const { history } = await setup();
+      await history.append(record("small"));
+      expect(await history.load("claude")).toEqual([record("small")]);
+    });
+
+    it("skips an oversized line already on disk and returns no more than the size limit", async () => {
+      const { history, file, fs } = await setup();
+      await fs.mkdir(`${file("claude").slice(0, file("claude").lastIndexOf("/"))}`, { recursive: true });
+      const huge = JSON.stringify(record("huge", { prompt: "p".repeat(3 * 1024 * 1024) }));
+      const lines = [huge, ...Array.from({ length: 30 }, (_unused, index) => JSON.stringify(record(`n${index}`, { prompt: "q".repeat(60_000) })))];
+      await fs.writeFile(file("claude"), encode(`${lines.join("\n")}\n`));
+
+      const turns = await history.load("claude");
+
+      expect(turns.map((turn) => turn.turnId)).not.toContain("huge");
+      expect(JSON.stringify(turns).length).toBeLessThanOrEqual(MAX_HISTORY_BYTES);
+      expect(turns.at(-1)?.turnId).toBe("n29");
+      expect(turns.length).toBeGreaterThan(5);
+    });
+  });
 
   describe("links", () => {
     const SECRET = '{"turnId":"x","provider":"claude","prompt":"SECRET OUTSIDE","startedAt":1,"events":[]}\n';
