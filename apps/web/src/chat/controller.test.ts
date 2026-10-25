@@ -219,3 +219,80 @@ describe("ChatController stop", () => {
     expect(fake.chat.stopped).toEqual(["t3"]);
   });
 });
+
+describe("ChatController provider changes", () => {
+  it("switches provider, loads that provider's history and keeps each provider's draft", async () => {
+    const { fake, controller } = setup({
+      providers: {
+        selected: "claude",
+        providers: [
+          { id: "claude", installed: true, requiresModel: false, model: null },
+          { id: "opencode", installed: true, requiresModel: true, model: "a/b" },
+        ],
+      },
+    });
+    fake.chat.history.opencode = history({ provider: "opencode", turns: [{ ...record("o1", "In opencode", "From opencode"), provider: "opencode" }] });
+    await controller.load();
+    controller.setDraft("claude", "typed for claude");
+    await controller.selectProvider("opencode");
+    expect(controller.getSnapshot().providers?.selected).toBe("opencode");
+    expect(controller.getSnapshot().chat.turns.map((turn) => turn.prompt)).toEqual(["In opencode"]);
+    expect(controller.getSnapshot().drafts.claude).toBe("typed for claude");
+    await controller.selectProvider("claude");
+    expect(controller.getSnapshot().chat.turns).toEqual([]);
+  });
+
+  it("does not switch provider while a turn runs", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    void controller.send("busy");
+    await flush();
+    await controller.selectProvider("opencode");
+    expect(fake.calls).not.toContain("selectProvider opencode");
+    fake.chat.begin();
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await flush();
+  });
+
+  it("saves a model and answers null, or the server's reason when it refuses", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    expect(await controller.setModel("claude", "sonnet")).toBeNull();
+    expect(controller.getSnapshot().providers?.providers.find((provider) => provider.id === "claude")?.model).toBe("sonnet");
+    fake.failNext(apiError("invalid_model", "A model cannot start with a dash.", 400));
+    expect(await controller.setModel("claude", "--x")).toBe("A model cannot start with a dash.");
+  });
+
+  it("re-checks the providers and shows that it is checking meanwhile", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    const checking = controller.recheck();
+    expect(controller.getSnapshot().checking).toBe(true);
+    await checking;
+    expect(controller.getSnapshot().checking).toBe(false);
+    expect(fake.chat.rechecks).toBe(1);
+  });
+
+  it("starts a new conversation: the server forgets it, the visible one is replaced by a note", async () => {
+    const { fake, controller } = setup();
+    fake.chat.history.claude = history({ turns: [record("t1", "Hello", "Hi")], undoableTurnId: "t1" });
+    await controller.load();
+    await controller.newChat();
+    const view = controller.getSnapshot();
+    expect(fake.calls).toContain("resetChat claude");
+    expect(view.chat.turns).toEqual([]);
+    expect(view.chat.timeline.map((entry) => entry.kind)).toEqual(["note"]);
+    expect(view.chat.undoableTurnId).toBeNull();
+  });
+
+  it("keeps the conversation and says why when the server refuses a new chat", async () => {
+    const { fake, controller } = setup();
+    fake.chat.history.claude = history({ turns: [record("t1", "Hello", "Hi")] });
+    await controller.load();
+    fake.failNext(apiError("busy", "A turn is running. Start a new chat when it has finished.", 409));
+    await controller.newChat();
+    expect(controller.getSnapshot().chat.turns).toHaveLength(1);
+    expect(controller.getSnapshot().problem).toMatch(/turn is running/);
+  });
+});

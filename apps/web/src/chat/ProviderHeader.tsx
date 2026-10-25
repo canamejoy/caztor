@@ -1,0 +1,44 @@
+import type { ProviderId } from "@caztor/core";
+import type { ProviderInfo, ProvidersListing } from "../api/types.ts";
+import { Icon } from "../components/Icon.tsx";
+import { ModelSelect } from "./ModelSelect.tsx";
+import { ProviderLogo } from "./ProviderLogo.tsx";
+import { ProviderSelect } from "./ProviderSelect.tsx";
+import "./ProviderHeader.css";
+
+interface ProviderHeaderProps {
+  listing: ProvidersListing;
+  /** A turn is running: the provider, the model and the conversation cannot change now. */
+  running: boolean;
+  onSelect: (provider: ProviderId) => void;
+  onModel: (provider: ProviderId, model: string | null) => Promise<string | null>;
+  onNewChat: () => void;
+}
+
+/** The top of the chat pane: the active provider's logo, its state, the provider and model choices, and New chat. */
+export function ProviderHeader({ listing, running, onSelect, onModel, onNewChat }: ProviderHeaderProps) {
+  const active: ProviderInfo | undefined = listing.providers.find((provider) => provider.id === listing.selected);
+  return (
+    <div className="provider-header" role="group" aria-label="Assistant">
+      <div className="provider-header__top">
+        <div className="provider-header__identity">
+          {active === undefined ? null : <ProviderLogo provider={active.id} size="large" />}
+          {active === undefined ? null : (
+            <span className={`provider-header__state${active.installed ? "" : " provider-header__state--off"}`}>
+              {active.installed ? (active.version === undefined ? "Ready" : `Ready, version ${active.version}`) : "Not available"}
+            </span>
+          )}
+        </div>
+        <button type="button" className="button provider-header__new" disabled={running || active === undefined} onClick={onNewChat}>
+          <Icon name="plus" />
+          New chat
+        </button>
+      </div>
+      <div className="provider-header__choices">
+        <ProviderSelect providers={listing.providers} selected={listing.selected} disabled={running} onSelect={onSelect} />
+        {active === undefined || !active.installed ? null : <ModelSelect provider={active} disabled={running} onChange={(model) => onModel(active.id, model)} />}
+      </div>
+      {active?.versionWarning === undefined ? null : <p className="provider-header__warning">{active.versionWarning}</p>}
+    </div>
+  );
+}

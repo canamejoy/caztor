@@ -115,3 +115,24 @@ describe("chat reads and stop", () => {
     expect(calls[2]!.headers["content-type"]).toBe("application/json");
   });
 });
+
+describe("provider and conversation changes", () => {
+  it("re-checks, selects, sets and clears a model, and starts a new chat, each with a JSON body", async () => {
+    const { api, calls } = clientWith(
+      (seen) => new Response(JSON.stringify(seen.url.includes("/sessions/reset") ? { reset: true } : { selected: "claude", providers: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    await api.recheckProviders();
+    await api.selectProvider("opencode");
+    await api.setProviderModel("opencode", "anthropic/claude-sonnet");
+    await api.setProviderModel("opencode", null);
+    await api.resetChat("claude");
+    expect(calls.map((call) => `${call.method} ${call.url} ${call.body ?? ""}`)).toEqual([
+      "POST /api/providers/recheck {}",
+      'PUT /api/providers/selected {"provider":"opencode"}',
+      'PUT /api/providers/opencode/model {"model":"anthropic/claude-sonnet"}',
+      'PUT /api/providers/opencode/model {"model":null}',
+      'POST /api/chat/sessions/reset {"provider":"claude"}',
+    ]);
+    expect(calls.every((call) => call.headers["content-type"] === "application/json")).toBe(true);
+  });
+});

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { apiError, createFakeApi } from "../testing/fake-api.ts";
@@ -105,5 +105,102 @@ describe("ChatPanel", () => {
     act(() => fake.chat.begin("t1"));
     act(() => fake.chat.drop());
     expect(await screen.findByText("Reconnecting")).toBeInTheDocument();
+  });
+});
+
+describe("ChatPanel header", () => {
+  it("shows the active provider's logo at the top without repeating its name as text", async () => {
+    await setup();
+    const header = screen.getByRole("group", { name: "Assistant" });
+    expect(within(header).getAllByRole("img", { name: "Claude Code" }).length).toBeGreaterThan(0);
+    expect(within(header).queryByText("Claude Code")).toBeNull();
+  });
+
+  it("falls back to the name as text when the logo fails to load", async () => {
+    await setup();
+    const header = screen.getByRole("group", { name: "Assistant" });
+    for (const image of within(header).getAllByRole("img", { name: "Claude Code" })) fireEvent.error(image);
+    expect(within(header).getAllByText("Claude Code").length).toBeGreaterThan(0);
+  });
+
+  it("switches provider from the selector and shows the other conversation", async () => {
+    const fake = createFakeApi({
+      providers: {
+        selected: "claude",
+        providers: [
+          { id: "claude", installed: true, requiresModel: false, model: null },
+          { id: "opencode", installed: true, requiresModel: true, model: "a/b" },
+        ],
+      },
+    });
+    fake.chat.history.opencode = {
+      provider: "opencode",
+      turns: [{ turnId: "o1", provider: "opencode", prompt: "In opencode", startedAt: 1, events: [{ type: "text", messageId: "m", text: "From opencode" }, { type: "done", reason: "completed" }] }],
+      undoableTurnId: null,
+      undoProblem: null,
+      running: false,
+      currentTurnId: null,
+    };
+    const controller = new ChatController({ api: fake.api, wait: async () => {} });
+    render(<ChatPanel controller={controller} />);
+    await act(() => controller.load());
+    await userEvent.click(screen.getByRole("radio", { name: "opencode" }));
+    expect(await screen.findByText("From opencode")).toBeInTheDocument();
+    expect(fake.calls).toContain("selectProvider opencode");
+  });
+
+  it("explains an unavailable provider with its reason, keeps the composer off, and checks again on request", async () => {
+    const { fake } = await setup({
+      providers: {
+        selected: "codex",
+        providers: [
+          { id: "claude", installed: true, requiresModel: false, model: null },
+          { id: "codex", installed: false, unavailableReason: "codex was not found on your PATH.", requiresModel: false, model: null },
+        ],
+      },
+    });
+    expect(screen.getByRole("heading", { name: /Codex is not available/ })).toBeInTheDocument();
+    expect(screen.getAllByText("codex was not found on your PATH.").length).toBeGreaterThan(0);
+    expect(box()).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(fake.chat.rechecks).toBe(1));
+  });
+
+  it("does not let the provider change while a turn runs", async () => {
+    const { fake } = await setup();
+    await userEvent.type(box(), "Go{Enter}");
+    await waitFor(() => expect(fake.chat.starts).toHaveLength(1));
+    expect(screen.getByRole("radio", { name: "opencode" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "New chat" })).toBeDisabled();
+  });
+
+  it("asks before starting a new chat, and then shows the note in an empty conversation", async () => {
+    const fake = createFakeApi();
+    fake.chat.history.claude = {
+      provider: "claude",
+      turns: [{ turnId: "t1", provider: "claude", prompt: "Earlier", startedAt: 1, events: [{ type: "text", messageId: "m", text: "Before" }, { type: "done", reason: "completed" }] }],
+      undoableTurnId: null,
+      undoProblem: null,
+      running: false,
+      currentTurnId: null,
+    };
+    const controller = new ChatController({ api: fake.api, wait: async () => {} });
+    render(<ChatPanel controller={controller} />);
+    await act(() => controller.load());
+    await userEvent.click(screen.getByRole("button", { name: "New chat" }));
+    const dialog = screen.getByRole("dialog", { name: "Start a new chat?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Before")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start new chat" }));
+    expect(await screen.findByText(/New conversation started/)).toBeInTheDocument();
+    expect(screen.queryByText("Before")).toBeNull();
+  });
+
+  it("shows the model setting of the active provider and saves it", async () => {
+    const { fake } = await setup();
+    const model = screen.getByRole("textbox", { name: "Model" });
+    await userEvent.type(model, "sonnet{Enter}");
+    await waitFor(() => expect(fake.calls).toContain("setProviderModel claude sonnet"));
   });
 });

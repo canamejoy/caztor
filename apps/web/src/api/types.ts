@@ -120,6 +120,13 @@ export interface ApiClient {
    * connection fails with an `ApiError` of status 0. The turn keeps running on the server either way.
    */
   streamTurn(request: TurnStreamRequest, onEvent: (event: TurnEvent, seq: number | null) => void, signal: AbortSignal, onOpen?: () => void): Promise<void>;
+  /** Detects the provider CLIs again (a CLI may have been installed meanwhile). */
+  recheckProviders(): Promise<ProvidersListing>;
+  selectProvider(provider: ProviderId): Promise<ProvidersListing>;
+  /** Sets the model of a provider; null clears it. A value the server rejects fails with its readable message. */
+  setProviderModel(provider: ProviderId, model: string | null): Promise<ProvidersListing>;
+  /** Starts a new conversation with the provider. Refused with `busy` while a turn runs. */
+  resetChat(provider: ProviderId): Promise<void>;
   /** Asks the running turn to stop; the stream then ends with a cancelled `done`. */
   stopTurn(turnId: string): Promise<void>;
 }

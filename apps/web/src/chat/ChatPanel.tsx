@@ -1,8 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Dialog } from "../components/Dialog.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { Composer } from "./Composer.tsx";
 import type { ChatController } from "./controller.ts";
 import { MessageList } from "./MessageList.tsx";
+import { ProviderHeader } from "./ProviderHeader.tsx";
+import { ProviderUnavailable } from "./ProviderUnavailable.tsx";
 import "./ChatPanel.css";
 
 interface ChatPanelProps {
@@ -14,6 +17,8 @@ export function ChatPanel({ controller }: ChatPanelProps) {
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const provider = view.providers?.selected ?? null;
   const info = view.providers?.providers.find((candidate) => candidate.id === provider);
+
+  const [confirmingNewChat, setConfirmingNewChat] = useState(false);
 
   useEffect(() => () => controller.dispose(), [controller]);
 
@@ -34,6 +39,18 @@ export function ChatPanel({ controller }: ChatPanelProps) {
 
   return (
     <div className="chat-panel">
+      {view.providers === null ? null : (
+        <ProviderHeader
+          listing={view.providers}
+          running={view.chat.running}
+          onSelect={(next) => void controller.selectProvider(next)}
+          onModel={(next, model) => controller.setModel(next, model)}
+          onNewChat={() => setConfirmingNewChat(true)}
+        />
+      )}
+      {provider !== null && info !== undefined && !info.installed ? (
+        <ProviderUnavailable provider={provider} reason={info.unavailableReason ?? `${provider} is not installed.`} checking={view.checking} onRecheck={() => void controller.recheck()} />
+      ) : null}
       {view.chat.timeline.length === 0 && !view.loading ? (
         <div className="chat-panel__empty">
           <EmptyState title="Ask the assistant">Describe a change to your document. The assistant edits your files directly, and you can undo each turn.</EmptyState>
@@ -62,6 +79,31 @@ export function ChatPanel({ controller }: ChatPanelProps) {
         running={view.chat.running}
         disabledReason={disabledReason}
       />
+      {confirmingNewChat ? (
+        <Dialog
+          title="Start a new chat?"
+          onDismiss={() => setConfirmingNewChat(false)}
+          actions={
+            <>
+              <button type="button" className="button" onClick={() => setConfirmingNewChat(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button button--primary"
+                onClick={() => {
+                  setConfirmingNewChat(false);
+                  void controller.newChat();
+                }}
+              >
+                Start new chat
+              </button>
+            </>
+          }
+        >
+          <p>The assistant will not remember this conversation, and it leaves this list. Your files and the undo history are not touched.</p>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

@@ -27,6 +27,8 @@ export interface FakeChat {
   starts: Array<{ provider: ProviderId; prompt: string }>;
   /** Ids of the turns the UI asked to stop. */
   stopped: string[];
+  /** How many times the providers were detected again on request. */
+  rechecks: number;
   /** How many streams are connected right now. */
   connections(): number;
   /** The requests to follow a turn, as `after` values. */
@@ -155,6 +157,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     history: {},
     starts: [],
     stopped: [],
+    rechecks: 0,
     follows: [],
     connections: () => (connection === null ? 0 : 1),
     refuseNext: (error) => void (refusal = error),
@@ -327,6 +330,25 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     async chatHistory(provider) {
       await begin(`chatHistory ${provider}`);
       return structuredClone(chat.history[provider] ?? { provider, turns: [], undoableTurnId: null, undoProblem: null, running: false, currentTurnId: null });
+    },
+    async recheckProviders() {
+      await begin("recheckProviders");
+      chat.rechecks += 1;
+      return structuredClone(listing);
+    },
+    async selectProvider(provider) {
+      await begin(`selectProvider ${provider}`);
+      listing.selected = provider;
+      return structuredClone(listing);
+    },
+    async setProviderModel(provider, model) {
+      await begin(`setProviderModel ${provider} ${model ?? "null"}`);
+      listing.providers = listing.providers.map((candidate) => (candidate.id === provider ? { ...candidate, model } : candidate));
+      return structuredClone(listing);
+    },
+    async resetChat(provider) {
+      await begin(`resetChat ${provider}`);
+      chat.history[provider] = { provider, turns: [], undoableTurnId: null, undoProblem: null, running: false, currentTurnId: null };
     },
     async streamTurn(request, onEvent, signal, onOpen) {
       if (request.kind === "follow") {

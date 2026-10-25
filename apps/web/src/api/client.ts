@@ -194,6 +194,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     listProviders: () => request<ProvidersListing>("GET", "/api/providers"),
     chatHistory: (provider) => request<ChatHistory>("GET", `/api/chat/history?${query({ provider })}`),
+    recheckProviders: () => request<ProvidersListing>("POST", "/api/providers/recheck", json({})),
+    selectProvider: (provider) => request<ProvidersListing>("PUT", "/api/providers/selected", json({ provider })),
+    setProviderModel: (provider, model) => request<ProvidersListing>("PUT", `/api/providers/${encodeURIComponent(provider)}/model`, json({ model })),
+    async resetChat(provider) {
+      await request("POST", "/api/chat/sessions/reset", json({ provider }));
+    },
     streamTurn,
     async stopTurn(turnId) {
       await request("POST", `/api/chat/turns/${encodeURIComponent(turnId)}/stop`, json({}));

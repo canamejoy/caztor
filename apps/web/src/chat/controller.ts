@@ -2,7 +2,7 @@ import { chatReducer, INITIAL_CHAT_STATE, type ChatAction, type ChatState } from
 import { ApiError } from "../api/client.ts";
 import type { ApiClient, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest } from "../api/types.ts";
 
-type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn">;
+type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "resetChat">;
 
 export interface ChatControllerOptions {
   api: ChatApi;
@@ -19,6 +19,8 @@ export interface ChatViewState {
   loadError: string | null;
   /** The readable reason the last action was refused, shown above the composer. */
   problem: string | null;
+  /** The providers are being detected again. */
+  checking: boolean;
   /** The stream of the running turn dropped and is being re-opened. */
   reconnecting: boolean;
   /** What the user has typed and not sent, per provider. */
@@ -28,13 +30,14 @@ export interface ChatViewState {
 const FIRST_RETRY_MS = 500;
 const LONGEST_RETRY_MS = 5000;
 const MAX_RECONNECTS = 8;
+export const NEW_CHAT_NOTE = "New conversation started. The assistant does not remember the earlier one.";
 const LOST_MESSAGE = "The connection to Caztor was lost. The assistant may still be working: reload the page to see where it got to.";
 
 const messageOf = (error: unknown, fallback: string): string => (error instanceof Error && error.message !== "" ? error.message : fallback);
 
 /** Holds the chat state, reads the turn's event stream and carries out send and stop. Read it with `useSyncExternalStore`. */
 export class ChatController {
-  private view: ChatViewState = { chat: INITIAL_CHAT_STATE, providers: null, loading: true, loadError: null, problem: null, reconnecting: false, drafts: {} };
+  private view: ChatViewState = { chat: INITIAL_CHAT_STATE, providers: null, loading: true, loadError: null, problem: null, checking: false, reconnecting: false, drafts: {} };
   private readonly listeners = new Set<() => void>();
   private readonly api: ChatApi;
   private readonly wait: (ms: number) => Promise<void>;
@@ -102,6 +105,52 @@ export class ChatController {
     const history = await this.api.chatHistory(provider);
     this.dispatch({ type: "history", turns: history.turns, undoableTurnId: history.undoableTurnId, undoProblem: history.undoProblem, runningTurnId: history.currentTurnId });
     if (history.running) void this.consume({ kind: "follow", after: 0 });
+  }
+
+  /** Makes `provider` the active one and shows its conversation. Not while a turn runs. */
+  async selectProvider(provider: ProviderId): Promise<void> {
+    if (this.view.chat.running || provider === this.provider) return;
+    try {
+      const providers = await this.api.selectProvider(provider);
+      this.patch({ providers, problem: null });
+      await this.loadHistory(providers.selected);
+    } catch (error) {
+      this.patch({ problem: messageOf(error, "The provider could not be changed.") });
+    }
+  }
+
+  /** Saves the model of a provider. Answers null, or the readable reason the server refused it. */
+  async setModel(provider: ProviderId, model: string | null): Promise<string | null> {
+    try {
+      this.patch({ providers: await this.api.setProviderModel(provider, model) });
+      return null;
+    } catch (error) {
+      return messageOf(error, "The model could not be saved.");
+    }
+  }
+
+  /** Detects the provider CLIs again, for one that was installed after the page opened. */
+  async recheck(): Promise<void> {
+    this.patch({ checking: true });
+    try {
+      this.patch({ providers: await this.api.recheckProviders() });
+    } catch (error) {
+      this.patch({ problem: messageOf(error, "The providers could not be checked.") });
+    }
+    this.patch({ checking: false });
+  }
+
+  /** Forgets the conversation with the active provider. Not while a turn runs. */
+  async newChat(): Promise<void> {
+    const provider = this.provider;
+    if (provider === null || this.view.chat.running) return;
+    try {
+      await this.api.resetChat(provider);
+    } catch (error) {
+      this.patch({ problem: messageOf(error, "A new chat could not be started.") });
+      return;
+    }
+    this.dispatch({ type: "reset", message: NEW_CHAT_NOTE });
   }
 
   /** Sends a message to the selected provider. */
