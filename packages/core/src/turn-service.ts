@@ -120,6 +120,19 @@ interface Turn {
 
 const CUT_OFF = Symbol("cut off");
 
+/** Lets the runner's own cleanup run after `done` (as leaving a `for await` loop would), without waiting for it forever. */
+async function closeIterator(iterator: AsyncIterator<unknown>, startTimer: (fn: () => void, ms: number) => () => void): Promise<void> {
+  let cancel = (): void => {};
+  const late = new Promise<void>((resolve) => void (cancel = startTimer(resolve, STOP_GRACE_MS)));
+  try {
+    await Promise.race([Promise.resolve(iterator.return?.()).then(() => undefined), late]);
+  } catch {
+    // A failing cleanup does not change how the turn went.
+  } finally {
+    cancel();
+  }
+}
+
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -210,6 +223,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     const signal = turn.controller.signal;
     let doneSeen = false;
     let failure: unknown;
+    let cutOffReported = false;
     // A runner that ignores the abort signal must not keep the turn, or the server's shutdown, waiting forever.
     let cancelGrace = (): void => {};
     let cutOff!: () => void;
@@ -227,6 +241,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
           } catch {
             // Nothing more can be done about a process that cannot be killed.
           }
+          cutOffReported = true;
           void Promise.resolve(iterator.return?.()).catch(() => {});
           emit(turn, { type: "notice", level: "warning", message: "The agent did not stop when asked, so Caztor ended it." });
           emit(turn, { type: "done", reason: "cancelled" });
@@ -255,6 +270,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       cancelGrace();
       signal.removeEventListener("abort", armGrace);
     }
+    if (doneSeen && !cutOffReported) await closeIterator(iterator, startTimer);
     if (doneSeen) return;
     if (signal.aborted) {
       emit(turn, { type: "done", reason: "cancelled" });
