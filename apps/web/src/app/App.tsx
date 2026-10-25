@@ -6,6 +6,8 @@ import { DisclosureNotice } from "../disclosure/DisclosureNotice.tsx";
 import { FileTree } from "../files/FileTree.tsx";
 import { Workspace } from "../layout/Workspace.tsx";
 import type { LayoutStore } from "../layout/storage.ts";
+import { ChatController } from "../chat/controller.ts";
+import { ChatPanel } from "../chat/ChatPanel.tsx";
 import { startAutoCompile } from "../compile/auto-compile.ts";
 import { CompileController } from "../compile/controller.ts";
 import { CompileToolbar } from "../compile/CompileToolbar.tsx";
@@ -89,6 +91,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
   const editing = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [compiler] = useState(() => new CompileController({ api }));
   const compile = useSyncExternalStore(compiler.subscribe, compiler.getSnapshot);
+  const [chat] = useState(() => new ChatController({ api }));
   const { settings, change } = useSettings(api, projectSession.settings);
   const prefs = useMemo(() => createPrefsStore(previewStorage, projectSession.project.name), [previewStorage, projectSession.project.name]);
 
@@ -102,6 +105,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
     [api, session, compiler],
   );
   useEffect(() => void compiler.refresh(), [compiler]);
+  useEffect(() => void chat.load(), [chat]);
 
   // Compile shortly after each successful save while the switch is on.
   const current = useRef({ autoCompile: settings.autoCompile, engine: projectSession.engine.available });
@@ -190,6 +194,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
                 onOpenDiagnostic={openAt}
               />
             ),
+            chat: <ChatPanel controller={chat} />,
             ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
           }}
         />

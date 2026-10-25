@@ -31,6 +31,26 @@ describe("App", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("puts the chat in its own pane, apart from the editor, and loads its conversation", async () => {
+    const user = userEvent.setup();
+    const fake = createFakeApi({ files: [{ path: "main.tex" as RelPath, kind: "file", size: 24 }], contents: { "main.tex": "\\documentclass{article}" } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+
+    const chat = within(await screen.findByRole("region", { name: "Chat" }));
+    expect(await chat.findByRole("textbox", { name: "Message to the assistant" })).toBeEnabled();
+    expect(fake.calls).toContain("chatHistory claude");
+    // jsdom has no layout, so the pane library treats every click as a hit on a divider and takes focus; focus the box directly.
+    act(() => chat.getByRole("textbox", { name: "Message to the assistant" }).focus());
+    await user.keyboard("Hello{Enter}");
+    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "Hello" }]));
+    // The editor pane is not part of the chat and stays usable while the turn runs.
+    const tree = within(screen.getByRole("region", { name: "Files" }));
+    await user.click(await tree.findByRole("button", { name: /^main\.tex/ }));
+    const editor = within(screen.getByRole("region", { name: "LaTeX editor" }));
+    expect(await editor.findByRole("textbox", { name: "main.tex" })).toHaveTextContent("documentclass");
+    expect(chat.queryByRole("textbox", { name: "main.tex" })).toBeNull();
+  });
+
   it("lists the project files in the file pane and opens one into the editor pane", async () => {
     const user = userEvent.setup();
     const fake = createFakeApi({

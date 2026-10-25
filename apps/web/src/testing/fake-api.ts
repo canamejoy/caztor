@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, CompileResult, CompileStatusReport, FileEntry, ServerEvent, Session, Settings } from "../api/types.ts";
+import type { ApiClient, ChatHistory, CompileResult, CompileStatusReport, FileEntry, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent } from "../api/types.ts";
 
 export interface FakeApiInit {
   projectName?: string;
@@ -14,6 +14,33 @@ export interface FakeApiInit {
   engineReason?: string;
   /** A preview PDF that already exists, as after a server restart. */
   pdf?: Uint8Array;
+  /** The providers the server lists. Default: claude installed and selected, opencode and codex not installed. */
+  providers?: ProvidersListing;
+}
+
+/** The chat side of the fake, driven by hand: a test decides which events a turn sends and when its stream ends or drops. */
+export interface FakeChat {
+  listing: ProvidersListing;
+  /** What the history route answers, per provider. */
+  history: Partial<Record<ProviderId, ChatHistory>>;
+  /** The messages sent, in order. */
+  starts: Array<{ provider: ProviderId; prompt: string }>;
+  /** Ids of the turns the UI asked to stop. */
+  stopped: string[];
+  /** How many streams are connected right now. */
+  connections(): number;
+  /** The requests to follow a turn, as `after` values. */
+  follows: number[];
+  /** Makes the next start fail with this error instead of streaming. */
+  refuseNext(error: ApiError): void;
+  /** Sends an event on the current turn; it is numbered from 1 and kept for resubscribers. */
+  emit(event: TurnEvent): void;
+  /** Sends `turn_started` for a new id. */
+  begin(turnId?: string): void;
+  /** Ends the connected stream the way the server does after the last event. */
+  end(): void;
+  /** Breaks the connected stream like a lost connection. */
+  drop(): void;
 }
 
 /** The compile side of the fake, driven by hand: a test decides when a run advances and how it ends. */
@@ -51,6 +78,7 @@ export interface FakeApi {
   /** How many listeners are subscribed right now. */
   subscribers(): number;
   compile: FakeCompile;
+  chat: FakeChat;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -107,6 +135,63 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       }
     },
   };
+
+  const info = (id: ProviderId, patch: Partial<ProviderInfo> = {}): ProviderInfo => ({
+    id,
+    installed: id === "claude",
+    ...(id === "claude" ? {} : { unavailableReason: `Support for ${id} is not available yet.` }),
+    requiresModel: id === "opencode",
+    model: null,
+    ...patch,
+  });
+  const listing: ProvidersListing = init.providers ?? { selected: "claude", providers: [info("claude"), info("opencode"), info("codex")] };
+  type Connection = { send(event: TurnEvent, seq: number): void; close(): void; fail(error: ApiError): void };
+  let connection: Connection | null = null;
+  let turnLog: Array<{ event: TurnEvent; seq: number }> = [];
+  let turnCount = 0;
+  let refusal: ApiError | null = null;
+  const chat: FakeChat = {
+    listing,
+    history: {},
+    starts: [],
+    stopped: [],
+    follows: [],
+    connections: () => (connection === null ? 0 : 1),
+    refuseNext: (error) => void (refusal = error),
+    emit(event) {
+      const entry = { event, seq: turnLog.length + 1 };
+      turnLog.push(entry);
+      connection?.send(event, entry.seq);
+    },
+    begin(turnId = `t${turnCount}`) {
+      chat.emit({ type: "turn_started", turnId, provider: listing.selected ?? "claude", snapshotPartial: false, unprotected: [] });
+    },
+    end() {
+      connection?.close();
+      connection = null;
+    },
+    drop() {
+      connection?.fail(new ApiError({ status: 0, code: "network", message: "The connection to Caztor was interrupted." }));
+      connection = null;
+    },
+  };
+
+  function connect(replay: Array<{ event: TurnEvent; seq: number }>, onEvent: (event: TurnEvent, seq: number | null) => void, signal: AbortSignal, onOpen?: () => void): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      onOpen?.();
+      for (const entry of replay) onEvent(entry.event, entry.seq);
+      if (replay.some((entry) => entry.event.type === "done")) return resolve();
+      connection = {
+        send: (event, seq) => onEvent(event, seq),
+        close: resolve,
+        fail: reject,
+      };
+      signal.addEventListener("abort", () => {
+        connection = null;
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }
 
   async function begin(call: string): Promise<void> {
     calls.push(call);
@@ -235,6 +320,38 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       if (compile.log === null) throw apiError("no_log", "There is no compile log yet.", 404);
       return compile.log;
     },
+    async listProviders() {
+      await begin("listProviders");
+      return structuredClone(listing);
+    },
+    async chatHistory(provider) {
+      await begin(`chatHistory ${provider}`);
+      return structuredClone(chat.history[provider] ?? { provider, turns: [], undoableTurnId: null, undoProblem: null, running: false, currentTurnId: null });
+    },
+    async streamTurn(request, onEvent, signal, onOpen) {
+      if (request.kind === "follow") {
+        calls.push(`streamTurn follow ${request.after}`);
+        chat.follows.push(request.after);
+        if (always !== null) throw always;
+        if (turnLog.length === 0) throw apiError("no_turn", "There is no turn to follow yet.", 404);
+        return connect(turnLog.filter((entry) => entry.seq > request.after), onEvent, signal, onOpen);
+      }
+      calls.push(`streamTurn start ${request.provider}`);
+      if (always !== null) throw always;
+      if (refusal !== null) {
+        const failure = refusal;
+        refusal = null;
+        throw failure;
+      }
+      chat.starts.push({ provider: request.provider, prompt: request.prompt });
+      turnCount += 1;
+      turnLog = [];
+      return connect([], onEvent, signal, onOpen);
+    },
+    async stopTurn(turnId) {
+      await begin(`stopTurn ${turnId}`);
+      chat.stopped.push(turnId);
+    },
     subscribeEvents(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -261,5 +378,6 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     emit: (event) => listeners.forEach((listener) => listener(event)),
     subscribers: () => listeners.size,
     compile,
+    chat,
   };
 }

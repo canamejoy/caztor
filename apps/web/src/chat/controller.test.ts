@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vitest";
+import { apiError, createFakeApi } from "../testing/fake-api.ts";
+import { ChatController } from "./controller.ts";
+import type { ChatHistory, ChatTurnRecord } from "../api/types.ts";
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const lastTurn = (controller: ChatController) => controller.getSnapshot().chat.turns.at(-1)!;
+const texts = (controller: ChatController) => lastTurn(controller).items.flatMap((item) => (item.kind === "text" ? [item.text] : []));
+
+function setup(init: Parameters<typeof createFakeApi>[0] = {}) {
+  const fake = createFakeApi(init);
+  const waits: number[] = [];
+  const controller = new ChatController({ api: fake.api, wait: async (ms) => void waits.push(ms) });
+  return { fake, controller, waits };
+}
+
+const record = (turnId: string, prompt: string, text: string): ChatTurnRecord => ({
+  turnId,
+  provider: "claude",
+  prompt,
+  startedAt: 1,
+  events: [
+    { type: "turn_started", turnId, provider: "claude", snapshotPartial: false, unprotected: [] },
+    { type: "text", messageId: "m", text },
+    { type: "done", reason: "completed" },
+    { type: "files_changed", turnId, files: [] },
+  ],
+});
+const history = (patch: Partial<ChatHistory>): ChatHistory => ({ provider: "claude", turns: [], undoableTurnId: null, undoProblem: null, running: false, currentTurnId: null, ...patch });
+
+describe("ChatController load", () => {
+  it("loads the providers and restores the history of the selected one", async () => {
+    const { fake, controller } = setup();
+    fake.chat.history.claude = history({ turns: [record("t1", "Hello", "Hi there")], undoableTurnId: "t1" });
+    await controller.load();
+    const view = controller.getSnapshot();
+    expect(view.loading).toBe(false);
+    expect(view.providers?.selected).toBe("claude");
+    expect(view.chat.turns.map((turn) => turn.prompt)).toEqual(["Hello"]);
+    expect(view.chat.undoableTurnId).toBe("t1");
+  });
+
+  it("shows a readable failure when the providers cannot be read, and loads again on request", async () => {
+    const { fake, controller } = setup();
+    fake.failNext(apiError("boom", "The server is not answering.", 500));
+    await controller.load();
+    expect(controller.getSnapshot().loadError).toBe("The server is not answering.");
+    await controller.load();
+    expect(controller.getSnapshot().loadError).toBeNull();
+    expect(controller.getSnapshot().providers).not.toBeNull();
+  });
+
+  it("follows a turn that is already running after a page reload, without duplicating what it shows", async () => {
+    const { fake, controller } = setup();
+    fake.chat.history.claude = history({ running: true, currentTurnId: "t1" });
+    // The turn had sent three events before the page loaded.
+    fake.chat.emit({ type: "turn_started", turnId: "t1", provider: "claude", snapshotPartial: false, unprotected: [] });
+    fake.chat.emit({ type: "text_delta", messageId: "m", text: "Part " });
+    await controller.load();
+    expect(controller.getSnapshot().chat.running).toBe(true);
+    expect(fake.chat.follows).toEqual([0]);
+    expect(texts(controller)).toEqual(["Part "]);
+    fake.chat.emit({ type: "text_delta", messageId: "m", text: "two" });
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await flush();
+    expect(texts(controller)).toEqual(["Part two"]);
+    expect(controller.getSnapshot().chat.running).toBe(false);
+  });
+});
+
+describe("ChatController send", () => {
+  it("sends the message to the selected provider and shows the answer as it streams", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    const sending = controller.send("Fix the title");
+    await flush();
+    expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "Fix the title" }]);
+    expect(controller.getSnapshot().chat.running).toBe(true);
+    expect(lastTurn(controller).prompt).toBe("Fix the title");
+    fake.chat.begin("t1");
+    fake.chat.emit({ type: "text_delta", messageId: "m", text: "Done" });
+    expect(texts(controller)).toEqual(["Done"]);
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await sending;
+    expect(controller.getSnapshot().chat.running).toBe(false);
+    expect(lastTurn(controller)).toMatchObject({ turnId: "t1", status: "completed" });
+  });
+
+  it("refreshes which turn can be undone when a turn ends", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    const sending = controller.send("Edit");
+    await flush();
+    fake.chat.begin("t1");
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.history.claude = history({ undoableTurnId: "t1" });
+    fake.chat.end();
+    await sending;
+    expect(controller.getSnapshot().chat.undoableTurnId).toBe("t1");
+  });
+
+  it("does not send an empty message, a second message while busy, or a message without a usable provider", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    await controller.send("   ");
+    expect(fake.chat.starts).toEqual([]);
+    void controller.send("first");
+    await flush();
+    await controller.send("second");
+    expect(fake.chat.starts).toHaveLength(1);
+    fake.chat.begin();
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await flush();
+
+    const none = setup({ providers: { selected: null, providers: [] } });
+    await none.controller.load();
+    await none.controller.send("hello");
+    expect(none.controller.getSnapshot().problem).toMatch(/choose a provider/i);
+    expect(none.fake.chat.starts).toEqual([]);
+
+    const missing = setup({ providers: { selected: "codex", providers: [{ id: "codex", installed: false, unavailableReason: "codex is not installed.", requiresModel: false, model: null }] } });
+    await missing.controller.load();
+    await missing.controller.send("hello");
+    expect(missing.controller.getSnapshot().problem).toBe("codex is not installed.");
+    expect(missing.fake.chat.starts).toEqual([]);
+  });
+
+  it("removes the message and puts it back in the draft when the server refuses it", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    fake.chat.refuseNext(apiError("model_required", "Choose a model for opencode first.", 409));
+    await controller.send("Please help");
+    const view = controller.getSnapshot();
+    expect(view.chat.turns).toEqual([]);
+    expect(view.chat.running).toBe(false);
+    expect(view.problem).toBe("Choose a model for opencode first.");
+    expect(view.drafts.claude).toBe("Please help");
+  });
+
+  it("keeps a draft for each provider", async () => {
+    const { controller } = setup();
+    await controller.load();
+    controller.setDraft("claude", "for claude");
+    controller.setDraft("opencode", "for opencode");
+    expect(controller.getSnapshot().drafts).toEqual({ claude: "for claude", opencode: "for opencode" });
+  });
+});
+
+describe("ChatController connection", () => {
+  it("resubscribes after a dropped connection from the last event it saw, and shows the text once", async () => {
+    const { fake, controller, waits } = setup();
+    await controller.load();
+    const sending = controller.send("Write");
+    await flush();
+    fake.chat.begin("t1");
+    fake.chat.emit({ type: "text_delta", messageId: "m", text: "One " });
+    fake.chat.drop();
+    // Sent while the page has no connection: the server keeps it for whoever follows next.
+    fake.chat.emit({ type: "text_delta", messageId: "m", text: "two " });
+    await flush();
+    expect(fake.chat.follows).toEqual([2]);
+    expect(waits.length).toBeGreaterThan(0);
+    expect(texts(controller)).toEqual(["One two "]);
+    expect(controller.getSnapshot().reconnecting).toBe(false);
+    fake.chat.drop();
+    await flush();
+    expect(fake.chat.follows).toEqual([2, 3]);
+    expect(texts(controller)).toEqual(["One two "]);
+    fake.chat.emit({ type: "text_delta", messageId: "m", text: "three" });
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await sending;
+    expect(texts(controller)).toEqual(["One two three"]);
+    expect(lastTurn(controller).status).toBe("completed");
+  });
+
+  it("gives up after repeated failures and ends the turn with a readable error", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    const sending = controller.send("Write");
+    await flush();
+    fake.chat.begin("t1");
+    fake.failAll(apiError("network", "down", 0));
+    fake.chat.drop();
+    await sending;
+    expect(lastTurn(controller).status).toBe("failed");
+    expect(lastTurn(controller).items.at(-1)).toMatchObject({ kind: "error", code: "connection_lost" });
+    expect(controller.getSnapshot().chat.running).toBe(false);
+  });
+});
+
+describe("ChatController stop", () => {
+  it("asks the server to stop the running turn and lets the stream end it as cancelled", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    const sending = controller.send("Long task");
+    await flush();
+    fake.chat.begin("t1");
+    await controller.stop();
+    expect(fake.chat.stopped).toEqual(["t1"]);
+    fake.chat.emit({ type: "done", reason: "cancelled" });
+    fake.chat.end();
+    await sending;
+    expect(lastTurn(controller).status).toBe("cancelled");
+  });
+
+  it("stops as soon as the turn is named when Stop was pressed before that", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    void controller.send("Long task");
+    await flush();
+    await controller.stop();
+    expect(fake.chat.stopped).toEqual([]);
+    fake.chat.begin("t3");
+    await flush();
+    expect(fake.chat.stopped).toEqual(["t3"]);
+  });
+});

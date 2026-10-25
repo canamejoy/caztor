@@ -1,5 +1,5 @@
 import { createSseParser } from "./sse-parser.ts";
-import type { ApiClient, FileContent, FileEntry, ServerEvent, Session, Settings } from "./types.ts";
+import type { ApiClient, ChatHistory, FileContent, FileEntry, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest } from "./types.ts";
 
 export const TOKEN_HEADER = "X-Caztor-Token";
 
@@ -29,6 +29,15 @@ export interface ApiClientOptions {
 
 const FIRST_RETRY_MS = 1000;
 const LONGEST_RETRY_MS = 10_000;
+
+const TURN_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "session", "text_delta", "text", "tool_start", "tool_update", "tool_end", "notice", "error", "done", "turn_started", "files_changed",
+]);
+
+/** A turn event from the stream, or null when the data is not one (an unknown event is ignored, never fatal). */
+function toTurnEvent(data: unknown): TurnEvent | null {
+  return isRecord(data) && typeof data["type"] === "string" && TURN_EVENT_TYPES.has(data["type"]) ? (data as unknown as TurnEvent) : null;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -106,6 +115,47 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
   }
 
+  async function streamTurn(request: TurnStreamRequest, onEvent: (event: TurnEvent, seq: number | null) => void, signal: AbortSignal, onOpen?: () => void): Promise<void> {
+    const headers: Record<string, string> = { [TOKEN_HEADER]: options.token, Accept: "text/event-stream" };
+    const init: RequestInit = { headers, signal };
+    let url = "/api/chat/turns/current";
+    if (request.kind === "start") {
+      url = "/api/chat/turns";
+      init.method = "POST";
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify({ provider: request.provider, prompt: request.prompt });
+    } else if (request.after > 0) {
+      headers["Last-Event-ID"] = String(request.after);
+    }
+    const lost = () => new ApiError({ status: 0, code: "network", message: "The connection to Caztor was interrupted." });
+    let response: Response;
+    try {
+      response = await doFetch(url, init);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw lost();
+    }
+    if (!response.ok) throw await toApiError(response);
+    if (response.body === null) throw lost();
+    onOpen?.();
+    const parser = createSseParser((event) => {
+      const turnEvent = toTurnEvent(event.data);
+      if (turnEvent !== null) onEvent(turnEvent, event.id);
+    });
+    const decoder = new TextDecoder();
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) return;
+        parser.feed(decoder.decode(chunk.value, { stream: true }));
+      }
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw lost();
+    }
+  }
+
   const subscribers = new Set<(event: ServerEvent) => void>();
   let stream: AbortController | null = null;
 
@@ -141,6 +191,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     async readLog() {
       return (await send("GET", "/api/compile/log")).text();
+    },
+    listProviders: () => request<ProvidersListing>("GET", "/api/providers"),
+    chatHistory: (provider) => request<ChatHistory>("GET", `/api/chat/history?${query({ provider })}`),
+    streamTurn,
+    async stopTurn(turnId) {
+      await request("POST", `/api/chat/turns/${encodeURIComponent(turnId)}/stop`, json({}));
     },
     subscribeEvents(listener) {
       // One connection serves every subscriber: it opens with the first and closes with the last.

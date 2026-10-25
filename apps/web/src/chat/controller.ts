@@ -1,0 +1,207 @@
+import { chatReducer, INITIAL_CHAT_STATE, type ChatAction, type ChatState } from "@caztor/core";
+import { ApiError } from "../api/client.ts";
+import type { ApiClient, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest } from "../api/types.ts";
+
+type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn">;
+
+export interface ChatControllerOptions {
+  api: ChatApi;
+  /** Pause between reconnection attempts. Tests replace it. */
+  wait?: (ms: number) => Promise<void>;
+}
+
+/** Everything the chat pane draws. */
+export interface ChatViewState {
+  chat: ChatState;
+  providers: ProvidersListing | null;
+  loading: boolean;
+  /** Why the providers or history could not be read. */
+  loadError: string | null;
+  /** The readable reason the last action was refused, shown above the composer. */
+  problem: string | null;
+  /** The stream of the running turn dropped and is being re-opened. */
+  reconnecting: boolean;
+  /** What the user has typed and not sent, per provider. */
+  drafts: Partial<Record<ProviderId, string>>;
+}
+
+const FIRST_RETRY_MS = 500;
+const LONGEST_RETRY_MS = 5000;
+const MAX_RECONNECTS = 8;
+const LOST_MESSAGE = "The connection to Caztor was lost. The assistant may still be working: reload the page to see where it got to.";
+
+const messageOf = (error: unknown, fallback: string): string => (error instanceof Error && error.message !== "" ? error.message : fallback);
+
+/** Holds the chat state, reads the turn's event stream and carries out send and stop. Read it with `useSyncExternalStore`. */
+export class ChatController {
+  private view: ChatViewState = { chat: INITIAL_CHAT_STATE, providers: null, loading: true, loadError: null, problem: null, reconnecting: false, drafts: {} };
+  private readonly listeners = new Set<() => void>();
+  private readonly api: ChatApi;
+  private readonly wait: (ms: number) => Promise<void>;
+  private stream: AbortController | null = null;
+  private stopWanted = false;
+
+  constructor(options: ChatControllerOptions) {
+    this.api = options.api;
+    this.wait = options.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): ChatViewState => this.view;
+
+  /** Leaves the page: stops reading the stream. The turn itself keeps running on the server. */
+  dispose(): void {
+    this.stream?.abort();
+    this.stream = null;
+  }
+
+  protected patch(change: Partial<ChatViewState>): void {
+    this.view = { ...this.view, ...change };
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  protected dispatch(action: ChatAction): void {
+    const chat = chatReducer(this.view.chat, action);
+    if (chat !== this.view.chat) this.patch({ chat });
+  }
+
+  protected get provider(): ProviderId | null {
+    return this.view.providers?.selected ?? null;
+  }
+
+  setDraft(provider: ProviderId, text: string): void {
+    this.patch({ drafts: { ...this.view.drafts, [provider]: text } });
+  }
+
+  clearProblem(): void {
+    if (this.view.problem !== null) this.patch({ problem: null });
+  }
+
+  /** Reads the providers and the selected provider's history, and follows a turn that is running. */
+  async load(): Promise<void> {
+    this.patch({ loading: true, loadError: null });
+    try {
+      const providers = await this.api.listProviders();
+      this.patch({ providers });
+      await this.loadHistory(providers.selected);
+    } catch (error) {
+      this.patch({ loadError: messageOf(error, "The chat could not be loaded.") });
+    }
+    this.patch({ loading: false });
+  }
+
+  /** Replaces the visible conversation with the stored one of `provider`, and follows its running turn. */
+  protected async loadHistory(provider: ProviderId | null): Promise<void> {
+    this.stream?.abort();
+    this.patch({ chat: INITIAL_CHAT_STATE });
+    if (provider === null) return;
+    const history = await this.api.chatHistory(provider);
+    this.dispatch({ type: "history", turns: history.turns, undoableTurnId: history.undoableTurnId, undoProblem: history.undoProblem, runningTurnId: history.currentTurnId });
+    if (history.running) void this.consume({ kind: "follow", after: 0 });
+  }
+
+  /** Sends a message to the selected provider. */
+  async send(prompt: string): Promise<void> {
+    const text = prompt.trim();
+    const provider = this.provider;
+    if (text === "" || this.view.chat.running) return;
+    if (provider === null) return this.patch({ problem: "Choose a provider first." });
+    const info = this.view.providers?.providers.find((candidate) => candidate.id === provider);
+    if (info === undefined || !info.installed) return this.patch({ problem: info?.unavailableReason ?? `${provider} is not available.` });
+    this.stopWanted = false;
+    this.patch({ problem: null, drafts: { ...this.view.drafts, [provider]: "" } });
+    this.dispatch({ type: "prompt_sent", prompt: text });
+    await this.consume({ kind: "start", provider, prompt: text }, text);
+  }
+
+  /** Asks the server to stop the running turn; the stream then ends it as cancelled. */
+  async stop(): Promise<void> {
+    const running = this.view.chat.turns.findLast((turn) => turn.status === "running");
+    if (running === undefined) return;
+    if (running.turnId === null) {
+      this.stopWanted = true;
+      return;
+    }
+    await this.requestStop(running.turnId);
+  }
+
+  private async requestStop(turnId: string): Promise<void> {
+    this.stopWanted = false;
+    try {
+      await this.api.stopTurn(turnId);
+    } catch (error) {
+      this.patch({ problem: messageOf(error, "The turn could not be stopped.") });
+    }
+  }
+
+  private onEvent = (event: TurnEvent, seq: number | null): void => {
+    this.dispatch(seq === null ? { type: "event", event } : { type: "event", event, seq });
+    if (event.type === "turn_started" && this.stopWanted) void this.requestStop(event.turnId);
+  };
+
+  /** Reads one stream to its end, re-opening it after a drop, and then refreshes which turn can be undone. */
+  private async consume(request: TurnStreamRequest, sentPrompt?: string): Promise<void> {
+    this.stream?.abort();
+    const stream = new AbortController();
+    this.stream = stream;
+    try {
+      await this.api.streamTurn(request, this.onEvent, stream.signal);
+      if (!stream.signal.aborted && this.view.chat.running) await this.resume(stream);
+    } catch (error) {
+      if (stream.signal.aborted) return;
+      if (request.kind === "start" && error instanceof ApiError && error.status > 0) {
+        this.dispatch({ type: "prompt_refused" });
+        const provider = request.provider;
+        this.patch({ problem: error.message, drafts: { ...this.view.drafts, [provider]: sentPrompt ?? "" } });
+        return;
+      }
+      await this.resume(stream);
+    }
+    if (!stream.signal.aborted) await this.refreshUndoable();
+  }
+
+  /** Re-opens the stream of the running turn after the events already applied, until it ends or the attempts run out. */
+  private async resume(stream: AbortController): Promise<void> {
+    this.patch({ reconnecting: true });
+    let pause = FIRST_RETRY_MS;
+    for (let attempt = 0; attempt < MAX_RECONNECTS; attempt += 1) {
+      await this.wait(pause);
+      pause = Math.min(pause * 2, LONGEST_RETRY_MS);
+      if (stream.signal.aborted) return;
+      try {
+        if (await this.neverStarted()) break;
+        await this.api.streamTurn({ kind: "follow", after: this.view.chat.lastSeq }, this.onEvent, stream.signal, () => this.patch({ reconnecting: false }));
+        if (!this.view.chat.running) return void this.patch({ reconnecting: false });
+      } catch (error) {
+        if (stream.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 404) break;
+      }
+    }
+    this.patch({ reconnecting: false });
+    this.dispatch({ type: "connection_lost", message: LOST_MESSAGE });
+  }
+
+  /** A turn the server never named may not have been accepted; the history tells whether anything is running. */
+  private async neverStarted(): Promise<boolean> {
+    const open = this.view.chat.turns.findLast((turn) => turn.status === "running");
+    const provider = this.provider;
+    if (open === undefined || open.turnId !== null || provider === null) return false;
+    return !(await this.api.chatHistory(provider)).running;
+  }
+
+  /** Reads which turn can be undone now, without touching the visible conversation. */
+  protected async refreshUndoable(): Promise<void> {
+    const provider = this.provider;
+    if (provider === null) return;
+    try {
+      const history = await this.api.chatHistory(provider);
+      this.dispatch({ type: "undoable", turnId: history.undoableTurnId, problem: history.undoProblem });
+    } catch {
+      // The undo state is a convenience; the next history read corrects it.
+    }
+  }
+}

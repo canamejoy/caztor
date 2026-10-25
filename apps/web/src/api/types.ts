@@ -1,6 +1,6 @@
-import type { CompileResult, Diagnostic, FileEntry } from "@caztor/core";
+import type { ChatTurnRecord, CompileResult, Diagnostic, FileEntry, ProviderId, TurnEvent } from "@caztor/core";
 
-export type { CompileResult, Diagnostic, FileEntry };
+export type { ChatTurnRecord, CompileResult, Diagnostic, FileEntry, ProviderId, TurnEvent };
 
 export interface Settings {
   stopOnFirstError: boolean;
@@ -46,6 +46,39 @@ export interface CompileStatusReport {
   pdfAvailable: boolean;
 }
 
+/** One provider as `GET /api/providers` lists it. */
+export interface ProviderInfo {
+  id: ProviderId;
+  installed: boolean;
+  /** Why the provider cannot be used, when it is not installed or not set up. */
+  unavailableReason?: string;
+  version?: string;
+  versionWarning?: string;
+  /** Models the CLI offers, when it can list them. */
+  models?: string[];
+  requiresModel: boolean;
+  /** The model chosen for this project, if any. */
+  model: string | null;
+}
+
+export interface ProvidersListing {
+  selected: ProviderId | null;
+  providers: ProviderInfo[];
+}
+
+/** What `GET /api/chat/history` returns for one provider. */
+export interface ChatHistory {
+  provider: ProviderId;
+  turns: ChatTurnRecord[];
+  undoableTurnId: string | null;
+  undoProblem: string | null;
+  running: boolean;
+  currentTurnId: string | null;
+}
+
+/** Starts a turn with a message, or follows the current turn after the events already seen. */
+export type TurnStreamRequest = { kind: "start"; provider: ProviderId; prompt: string } | { kind: "follow"; after: number };
+
 /**
  * Everything the UI asks of the server. Components receive this interface, so tests replace it with a fake
  * and no running server is needed.
@@ -79,4 +112,14 @@ export interface ApiClient {
    * listener that events may have been missed in between.
    */
   subscribeEvents(listener: (event: ServerEvent) => void): () => void;
+  listProviders(): Promise<ProvidersListing>;
+  chatHistory(provider: ProviderId): Promise<ChatHistory>;
+  /**
+   * Reads a turn's event stream: `onEvent` gets each event with its sequence number. Resolves when the server ends the
+   * stream. A refused start fails with an `ApiError` carrying the server's message (status 400 or 409); a dropped
+   * connection fails with an `ApiError` of status 0. The turn keeps running on the server either way.
+   */
+  streamTurn(request: TurnStreamRequest, onEvent: (event: TurnEvent, seq: number | null) => void, signal: AbortSignal, onOpen?: () => void): Promise<void>;
+  /** Asks the running turn to stop; the stream then ends with a cancelled `done`. */
+  stopTurn(turnId: string): Promise<void>;
 }
