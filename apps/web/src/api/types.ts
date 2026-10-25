@@ -66,6 +66,21 @@ export interface ProvidersListing {
   providers: ProviderInfo[];
 }
 
+export type UndoMode = "strict" | "skip_conflicts" | "force";
+
+/** A file that changed after the turn, as the server reports it when an undo is refused. */
+export interface UndoConflict {
+  path: string;
+  expected: string | null;
+  actual: string | null;
+}
+
+/** What an undo did. `skipped` lists files that were left as they are; a non-empty list means the undo was only partial. */
+export interface UndoOutcome {
+  files: string[];
+  skipped: string[];
+}
+
 /** What `GET /api/chat/history` returns for one provider. */
 export interface ChatHistory {
   provider: ProviderId;
@@ -127,6 +142,13 @@ export interface ApiClient {
   setProviderModel(provider: ProviderId, model: string | null): Promise<ProvidersListing>;
   /** Starts a new conversation with the provider. Refused with `busy` while a turn runs. */
   resetChat(provider: ProviderId): Promise<void>;
+  /**
+   * Restores the files of a turn. When files changed after the turn and `mode` is `strict` it fails with an `ApiError`
+   * of code `undo_conflict` that lists them in `conflicts`; other refusals carry a readable message.
+   */
+  undoTurn(turnId: string, mode: UndoMode): Promise<UndoOutcome>;
+  /** Writes Caztor's agent definition over the one the user changed. */
+  replaceDefinition(provider: ProviderId): Promise<void>;
   /** Asks the running turn to stop; the stream then ends with a cancelled `done`. */
   stopTurn(turnId: string): Promise<void>;
 }

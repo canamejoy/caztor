@@ -67,6 +67,10 @@
   color: var(--color-success);
 }
 
+.tool-card__status--interrupted {
+  color: var(--color-warning);
+}
+
 .tool-card__status--failed {
   color: var(--color-danger);
 }

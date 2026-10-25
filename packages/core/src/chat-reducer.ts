@@ -1,7 +1,8 @@
 import type { ChatTurnRecord } from "./chat-history.ts";
 import type { ChangedFile, RelPath, ToolKind, TurnErrorCode, TurnEvent } from "./ports.ts";
 
-export type ToolStatus = "running" | "done" | "failed";
+/** `interrupted`: the turn ended before the tool reported a result. */
+export type ToolStatus = "running" | "done" | "failed" | "interrupted";
 
 export type ChatItem =
   | { kind: "text"; id: string; text: string }
@@ -85,6 +86,10 @@ const withTimeline = (state: ChatState, timeline: TimelineEntry[], extra: Partia
   turns: timeline.flatMap((entry) => (entry.kind === "turn" ? [entry.turn] : [])),
 });
 
+/** Closes the tools that never reported an end, so a stopped or failed turn leaves no card running. */
+const closeTools = (items: ChatItem[]): ChatItem[] =>
+  items.map((item) => (item.kind === "tool" && item.status === "running" ? { ...item, status: "interrupted" as const } : item));
+
 /** Applies one event to a turn. Events that do not belong to a known item are ignored. */
 function applyToTurn(turn: ChatTurn, event: TurnEvent): ChatTurn {
   switch (event.type) {
@@ -111,7 +116,7 @@ function applyToTurn(turn: ChatTurn, event: TurnEvent): ChatTurn {
     case "error":
       return { ...turn, items: [...turn.items, { kind: "error", code: event.code, message: event.message, ...(event.detail === undefined ? {} : { detail: event.detail }) }] };
     case "done":
-      return { ...turn, status: event.reason, ...(event.usage === undefined ? {} : { usage: event.usage }) };
+      return { ...turn, status: event.reason, items: closeTools(turn.items), ...(event.usage === undefined ? {} : { usage: event.usage }) };
     case "files_changed":
       return { ...turn, files: event.files };
     case "session":
@@ -127,7 +132,7 @@ function updateTool(turn: ChatTurn, toolId: string, patch: Partial<Extract<ChatI
 /** A stored turn as a finished one. A record with no `done` event was cut off, so it counts as failed. */
 export function turnFromRecord(record: ChatTurnRecord): ChatTurn {
   const turn = record.events.reduce(applyToTurn, newTurn(`turn-${record.turnId}`, record.turnId, record.prompt));
-  return turn.status === "running" ? { ...turn, status: "failed" } : turn;
+  return turn.status === "running" ? { ...turn, status: "failed", items: closeTools(turn.items) } : turn;
 }
 
 const lastIndexOfTurn = (timeline: TimelineEntry[], match: (turn: ChatTurn) => boolean): number => {
@@ -192,7 +197,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const at = lastIndexOfTurn(state.timeline, (turn) => turn.status === "running");
       if (at === -1) return { ...state, running: false };
       const turn = (state.timeline[at] as { turn: ChatTurn }).turn;
-      const failed: ChatTurn = { ...turn, status: "failed", items: [...turn.items, { kind: "error", code: "connection_lost", message: action.message }] };
+      const failed: ChatTurn = { ...turn, status: "failed", items: [...closeTools(turn.items), { kind: "error", code: "connection_lost", message: action.message }] };
       return replaceTurn(state, at, failed, { running: false });
     }
     case "undoable":

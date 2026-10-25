@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../api/client.ts";
 import { apiError, createFakeApi } from "../testing/fake-api.ts";
 import { ChatController } from "./controller.ts";
 import type { ChatHistory, ChatTurnRecord } from "../api/types.ts";
@@ -294,5 +295,97 @@ describe("ChatController provider changes", () => {
     await controller.newChat();
     expect(controller.getSnapshot().chat.turns).toHaveLength(1);
     expect(controller.getSnapshot().problem).toMatch(/turn is running/);
+  });
+});
+
+describe("ChatController undo", () => {
+  const conflict = new ApiError({ status: 409, code: "undo_conflict", message: "These files changed.", conflicts: [{ path: "a.tex", expected: "sha256:1", actual: "sha256:2" }] });
+
+  async function afterTurn(fake: ReturnType<typeof createFakeApi>, controller: ChatController) {
+    await controller.load();
+    const sending = controller.send("Edit it");
+    await flush();
+    fake.chat.begin("t1");
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.emit({ type: "files_changed", turnId: "t1", files: [{ path: "a.tex" as never, change: "modified", beforeHash: null, afterHash: null, undoable: true, mixed: false }] });
+    fake.chat.history.claude = history({ undoableTurnId: "t1" });
+    fake.chat.end();
+    await sending;
+  }
+
+  it("undoes the turn, says which files came back, and moves the undoable turn", async () => {
+    const { fake, controller } = setup();
+    await afterTurn(fake, controller);
+    expect(controller.getSnapshot().chat.undoableTurnId).toBe("t1");
+    fake.chat.nextUndo = { files: ["a.tex"], skipped: [] };
+    fake.chat.history.claude = history({ undoableTurnId: null });
+    await controller.undo("t1");
+    expect(fake.chat.undos).toEqual([{ turnId: "t1", mode: "strict" }]);
+    const view = controller.getSnapshot();
+    expect(view.chat.undoableTurnId).toBeNull();
+    expect(view.undone).toEqual(["t1"]);
+    const note = view.chat.timeline.at(-1)!;
+    expect(note).toMatchObject({ kind: "note", level: "info" });
+    expect((note as { message: string }).message).toContain("a.tex");
+  });
+
+  it("opens the three-way choice when files changed after the turn, and does not undo anything yet", async () => {
+    const { fake, controller } = setup();
+    await afterTurn(fake, controller);
+    fake.chat.nextUndo = conflict;
+    await controller.undo("t1");
+    expect(controller.getSnapshot().undoChoice).toEqual({ turnId: "t1", conflicts: conflict.conflicts });
+    expect(controller.getSnapshot().undone).toEqual([]);
+    controller.cancelUndo();
+    expect(controller.getSnapshot().undoChoice).toBeNull();
+    expect(fake.chat.undos).toHaveLength(1);
+  });
+
+  it.each([["skip_conflicts" as const], ["force" as const]])("carries out the %s choice", async (mode) => {
+    const { fake, controller } = setup();
+    await afterTurn(fake, controller);
+    fake.chat.nextUndo = conflict;
+    await controller.undo("t1");
+    fake.chat.nextUndo = { files: ["b.tex"], skipped: mode === "skip_conflicts" ? ["a.tex"] : [] };
+    await controller.undo("t1", mode);
+    expect(fake.chat.undos.at(-1)).toEqual({ turnId: "t1", mode });
+    expect(controller.getSnapshot().undoChoice).toBeNull();
+    // Files left alone make the undo partial, even when the user asked to keep their own edits.
+    expect(controller.getSnapshot().undone).toEqual(mode === "force" ? ["t1"] : []);
+    const note = controller.getSnapshot().chat.timeline.at(-1) as { level: string };
+    expect(note.level).toBe(mode === "force" ? "info" : "warning");
+  });
+
+  it("reports a partial undo as a warning that names the files left alone, never as a full success", async () => {
+    const { fake, controller } = setup();
+    await afterTurn(fake, controller);
+    fake.chat.nextUndo = { files: [], skipped: ["notes.tex"] };
+    await controller.undo("t1");
+    const note = controller.getSnapshot().chat.timeline.at(-1) as { kind: string; level: string; message: string };
+    expect(note.level).toBe("warning");
+    expect(note.message).toContain("notes.tex");
+    expect(note.message).toMatch(/not restored/i);
+    expect(note.message).toMatch(/link/i);
+    expect(controller.getSnapshot().undone).toEqual([]);
+  });
+
+  it("keeps the turn undoable-looking and shows the server's message when the undo is refused", async () => {
+    const { fake, controller } = setup();
+    await afterTurn(fake, controller);
+    fake.chat.nextUndo = new ApiError({ status: 409, code: "undo_failed", message: "The snapshot folder cannot be used." });
+    await controller.undo("t1");
+    expect(controller.getSnapshot().problem).toBe("The snapshot folder cannot be used.");
+    expect(controller.getSnapshot().undone).toEqual([]);
+  });
+
+  it("replaces the agent definition on request and says so, or shows the refusal", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    await controller.replaceDefinition();
+    expect(fake.chat.replaced).toEqual(["claude"]);
+    expect((controller.getSnapshot().chat.timeline.at(-1) as { message: string }).message).toMatch(/replaced/i);
+    fake.failNext(apiError("busy", "A turn is running.", 409));
+    await controller.replaceDefinition();
+    expect(controller.getSnapshot().problem).toBe("A turn is running.");
   });
 });

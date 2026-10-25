@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, ChatHistory, CompileResult, CompileStatusReport, FileEntry, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent } from "../api/types.ts";
+import type { ApiClient, ChatHistory, CompileResult, CompileStatusReport, FileEntry, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
 
 export interface FakeApiInit {
   projectName?: string;
@@ -27,6 +27,12 @@ export interface FakeChat {
   starts: Array<{ provider: ProviderId; prompt: string }>;
   /** Ids of the turns the UI asked to stop. */
   stopped: string[];
+  /** Every undo asked for, in order. */
+  undos: Array<{ turnId: string; mode: string }>;
+  /** What the next undo does: an outcome, or an error such as an `undo_conflict`. Default: restores nothing, skips nothing. */
+  nextUndo: UndoOutcome | ApiError | null;
+  /** Providers whose definition was replaced. */
+  replaced: ProviderId[];
   /** How many times the providers were detected again on request. */
   rechecks: number;
   /** How many streams are connected right now. */
@@ -158,6 +164,9 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     starts: [],
     stopped: [],
     rechecks: 0,
+    undos: [],
+    nextUndo: null,
+    replaced: [],
     follows: [],
     connections: () => (connection === null ? 0 : 1),
     refuseNext: (error) => void (refusal = error),
@@ -349,6 +358,21 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     async resetChat(provider) {
       await begin(`resetChat ${provider}`);
       chat.history[provider] = { provider, turns: [], undoableTurnId: null, undoProblem: null, running: false, currentTurnId: null };
+    },
+    async undoTurn(turnId, mode) {
+      await begin(`undoTurn ${turnId} ${mode}`);
+      chat.undos.push({ turnId, mode });
+      const outcome = chat.nextUndo ?? { files: [], skipped: [] };
+      if (outcome instanceof ApiError) {
+        chat.nextUndo = null;
+        throw outcome;
+      }
+      chat.nextUndo = null;
+      return outcome;
+    },
+    async replaceDefinition(provider) {
+      await begin(`replaceDefinition ${provider}`);
+      chat.replaced.push(provider);
     },
     async streamTurn(request, onEvent, signal, onOpen) {
       if (request.kind === "follow") {

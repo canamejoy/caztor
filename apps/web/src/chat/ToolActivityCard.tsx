@@ -5,7 +5,7 @@ import "./ToolActivityCard.css";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
 
-const STATUS_LABEL: Record<Tool["status"], string> = { running: "Running", done: "Done", failed: "Failed" };
+const STATUS_LABEL: Record<Tool["status"], string> = { running: "Running", done: "Done", failed: "Failed", interrupted: "Interrupted" };
 
 /** One tool the agent used, as a compact card: what it is, the file it touched and how it went. Details open on request. */
 export function ToolActivityCard({ tool }: { tool: Tool }) {

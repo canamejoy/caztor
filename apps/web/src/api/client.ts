@@ -1,5 +1,5 @@
 import { createSseParser } from "./sse-parser.ts";
-import type { ApiClient, ChatHistory, FileContent, FileEntry, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest } from "./types.ts";
+import type { ApiClient, ChatHistory, FileContent, FileEntry, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
 
 export const TOKEN_HEADER = "X-Caztor-Token";
 
@@ -9,14 +9,17 @@ export class ApiError extends Error {
   readonly code: string;
   readonly path: string | undefined;
   readonly currentHash: string | null | undefined;
+  /** The files an undo was refused for, when the error is `undo_conflict`. */
+  readonly conflicts: UndoConflict[] | undefined;
 
-  constructor(init: { status: number; code: string; message: string; path?: string | undefined; currentHash?: string | null | undefined }) {
+  constructor(init: { status: number; code: string; message: string; path?: string | undefined; currentHash?: string | null | undefined; conflicts?: UndoConflict[] | undefined }) {
     super(init.message);
     this.name = "ApiError";
     this.status = init.status;
     this.code = init.code;
     this.path = init.path;
     this.currentHash = init.currentHash;
+    this.conflicts = init.conflicts;
   }
 }
 
@@ -52,6 +55,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       message: body["message"],
       path: typeof body["path"] === "string" ? body["path"] : undefined,
       currentHash: typeof body["currentHash"] === "string" || body["currentHash"] === null ? body["currentHash"] : undefined,
+      conflicts: Array.isArray(body["conflicts"]) ? (body["conflicts"] as UndoConflict[]) : undefined,
     });
   }
   return new ApiError({
@@ -199,6 +203,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     setProviderModel: (provider, model) => request<ProvidersListing>("PUT", `/api/providers/${encodeURIComponent(provider)}/model`, json({ model })),
     async resetChat(provider) {
       await request("POST", "/api/chat/sessions/reset", json({ provider }));
+    },
+    async undoTurn(turnId, mode) {
+      const done = await request<{ files: string[]; skipped: string[] }>("POST", `/api/chat/turns/${encodeURIComponent(turnId)}/undo`, json({ mode }));
+      return { files: done.files, skipped: done.skipped };
+    },
+    async replaceDefinition(provider) {
+      await request("POST", "/api/chat/definition/replace", json({ provider }));
     },
     streamTurn,
     async stopTurn(turnId) {

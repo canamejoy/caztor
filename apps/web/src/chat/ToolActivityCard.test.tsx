@@ -12,6 +12,7 @@ describe("ToolActivityCard", () => {
     ["running", "Running"],
     ["done", "Done"],
     ["failed", "Failed"],
+    ["interrupted", "Interrupted"],
   ] as const)("shows the %s state as text, not only as color", (status, label) => {
     render(<ToolActivityCard tool={tool({ status })} />);
     expect(screen.getByText(label)).toBeInTheDocument();

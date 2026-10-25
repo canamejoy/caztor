@@ -1,8 +1,8 @@
 import { chatReducer, INITIAL_CHAT_STATE, type ChatAction, type ChatState } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest } from "../api/types.ts";
+import type { ApiClient, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode } from "../api/types.ts";
 
-type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "resetChat">;
+type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "resetChat" | "undoTurn" | "replaceDefinition">;
 
 export interface ChatControllerOptions {
   api: ChatApi;
@@ -19,6 +19,10 @@ export interface ChatViewState {
   loadError: string | null;
   /** The readable reason the last action was refused, shown above the composer. */
   problem: string | null;
+  /** An undo that needs the user's decision: the files that changed after the turn. */
+  undoChoice: { turnId: string; conflicts: UndoConflict[] } | null;
+  /** Turns whose undo restored everything. */
+  undone: string[];
   /** The providers are being detected again. */
   checking: boolean;
   /** The stream of the running turn dropped and is being re-opened. */
@@ -33,11 +37,24 @@ const MAX_RECONNECTS = 8;
 export const NEW_CHAT_NOTE = "New conversation started. The assistant does not remember the earlier one.";
 const LOST_MESSAGE = "The connection to Caztor was lost. The assistant may still be working: reload the page to see where it got to.";
 
+const list = (paths: string[]): string => paths.join(", ");
+
+/** The note shown after an undo. Files that were left alone are named with the reasons they can have. */
+function describeUndo(files: string[], skipped: string[], mode: UndoMode): string {
+  const restored = files.length === 0 ? "No file was restored." : `Restored: ${list(files)}.`;
+  if (skipped.length === 0) return `Undid the turn. ${restored}`;
+  const why =
+    mode === "skip_conflicts"
+      ? "They were left as they are because you changed them after the turn, or because Caztor could not write them safely (for example a file or folder on its path is now a link)."
+      : "Caztor left them as they are because it could not write them safely (for example a file or folder on its path is now a link).";
+  return `The undo was only partial. ${restored} Not restored: ${list(skipped)}. ${why}`;
+}
+
 const messageOf = (error: unknown, fallback: string): string => (error instanceof Error && error.message !== "" ? error.message : fallback);
 
 /** Holds the chat state, reads the turn's event stream and carries out send and stop. Read it with `useSyncExternalStore`. */
 export class ChatController {
-  private view: ChatViewState = { chat: INITIAL_CHAT_STATE, providers: null, loading: true, loadError: null, problem: null, checking: false, reconnecting: false, drafts: {} };
+  private view: ChatViewState = { chat: INITIAL_CHAT_STATE, providers: null, loading: true, loadError: null, problem: null, checking: false, undoChoice: null, undone: [], reconnecting: false, drafts: {} };
   private readonly listeners = new Set<() => void>();
   private readonly api: ChatApi;
   private readonly wait: (ms: number) => Promise<void>;
@@ -151,6 +168,41 @@ export class ChatController {
       return;
     }
     this.dispatch({ type: "reset", message: NEW_CHAT_NOTE });
+  }
+
+  /** Undoes a turn. Files that changed after it open the choice (`undoChoice`) instead of being overwritten. */
+  async undo(turnId: string, mode: UndoMode = "strict"): Promise<void> {
+    let outcome;
+    try {
+      outcome = await this.api.undoTurn(turnId, mode);
+    } catch (error) {
+      if (mode === "strict" && error instanceof ApiError && error.code === "undo_conflict" && error.conflicts !== undefined) {
+        this.patch({ undoChoice: { turnId, conflicts: error.conflicts } });
+        return;
+      }
+      this.patch({ undoChoice: null, problem: messageOf(error, "The turn could not be undone.") });
+      return;
+    }
+    const partial = outcome.skipped.length > 0;
+    this.patch({ undoChoice: null, ...(partial ? {} : { undone: [...this.view.undone, turnId] }) });
+    this.dispatch({ type: "note", level: partial ? "warning" : "info", message: describeUndo(outcome.files, outcome.skipped, mode) });
+    await this.refreshUndoable();
+  }
+
+  cancelUndo(): void {
+    this.patch({ undoChoice: null });
+  }
+
+  /** Writes Caztor's agent definition over the user's modified one, after the user confirmed. */
+  async replaceDefinition(): Promise<void> {
+    const provider = this.provider;
+    if (provider === null) return;
+    try {
+      await this.api.replaceDefinition(provider);
+      this.dispatch({ type: "note", level: "info", message: "The agent definition was replaced. The next message starts with it." });
+    } catch (error) {
+      this.patch({ problem: messageOf(error, "The agent definition could not be replaced.") });
+    }
   }
 
   /** Sends a message to the selected provider. */

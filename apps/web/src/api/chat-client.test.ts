@@ -136,3 +136,26 @@ describe("provider and conversation changes", () => {
     expect(calls.every((call) => call.headers["content-type"] === "application/json")).toBe(true);
   });
 });
+
+describe("undo and definition", () => {
+  it("posts the undo mode and returns the restored and skipped files", async () => {
+    const { api, calls } = clientWith(() => new Response(JSON.stringify({ status: "restored", files: ["a.tex"], skipped: ["b.tex"] }), { status: 200, headers: { "content-type": "application/json" } }));
+    expect(await api.undoTurn("t 1", "skip_conflicts")).toEqual({ files: ["a.tex"], skipped: ["b.tex"] });
+    expect(calls[0]).toMatchObject({ method: "POST", url: "/api/chat/turns/t%201/undo", body: '{"mode":"skip_conflicts"}' });
+  });
+
+  it("keeps the conflicts of a 409 undo_conflict answer on the error", async () => {
+    const conflicts = [{ path: "a.tex", expected: "sha256:1", actual: "sha256:2" }];
+    const { api } = clientWith(() => new Response(JSON.stringify({ error: "undo_conflict", message: "These files changed.", conflicts }), { status: 409, headers: { "content-type": "application/json" } }));
+    const failure = (await api.undoTurn("t1", "strict").catch((error: unknown) => error)) as ApiError;
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure.code).toBe("undo_conflict");
+    expect(failure.conflicts).toEqual(conflicts);
+  });
+
+  it("asks the server to replace the agent definition of a provider", async () => {
+    const { api, calls } = clientWith(() => new Response(JSON.stringify({ outcomes: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+    await api.replaceDefinition("claude");
+    expect(calls[0]).toMatchObject({ method: "POST", url: "/api/chat/definition/replace", body: '{"provider":"claude"}' });
+  });
+});

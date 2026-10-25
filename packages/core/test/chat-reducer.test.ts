@@ -68,6 +68,25 @@ describe("chatReducer: tools", () => {
   });
 });
 
+describe("chatReducer: tools left open", () => {
+  const open: TurnEvent[] = [started(), { type: "tool_start", toolId: "a", name: "Edit", kind: "edit", path: "a.tex" }, { type: "tool_start", toolId: "b", name: "Read", kind: "read" }, { type: "tool_end", toolId: "b", status: "done" }];
+  const tools = (state: ChatState) => lastTurn(state).items.flatMap((item) => (item.kind === "tool" ? [[item.toolId, item.status]] : []));
+
+  it.each(["completed", "cancelled", "failed"] as const)("closes a tool that never ended as interrupted when the turn ends %s, and leaves finished tools alone", (reason) => {
+    expect(tools(run([...open, { type: "done", reason }]))).toEqual([["a", "interrupted"], ["b", "done"]]);
+  });
+
+  it("keeps a tool running while the turn runs", () => {
+    expect(tools(run(open))).toEqual([["a", "running"], ["b", "done"]]);
+  });
+
+  it("closes dangling tools of a stored turn that has no done event, and of a turn whose connection was lost", () => {
+    const record: ChatTurnRecord = { turnId: "t1", provider: "claude", prompt: "p", startedAt: 1, events: open };
+    expect(turnFromRecord(record).items.map((item) => (item.kind === "tool" ? item.status : ""))).toEqual(["interrupted", "done"]);
+    expect(tools(chatReducer(run(open), { type: "connection_lost", message: "x" }))).toEqual([["a", "interrupted"], ["b", "done"]]);
+  });
+});
+
 describe("chatReducer: turn life", () => {
   it("starts a turn from the sent prompt and takes the id from turn_started", () => {
     const sent = chatReducer(INITIAL_CHAT_STATE, { type: "prompt_sent", prompt: "Fix the title" });

@@ -194,7 +194,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
                 onOpenDiagnostic={openAt}
               />
             ),
-            chat: <ChatPanel controller={chat} />,
+            chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} />,
             ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
           }}
         />

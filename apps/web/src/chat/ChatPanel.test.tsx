@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../api/client.ts";
 import { apiError, createFakeApi } from "../testing/fake-api.ts";
 import { ChatController } from "./controller.ts";
 import { ChatPanel } from "./ChatPanel.tsx";
@@ -202,5 +203,85 @@ describe("ChatPanel header", () => {
     const model = screen.getByRole("textbox", { name: "Model" });
     await userEvent.type(model, "sonnet{Enter}");
     await waitFor(() => expect(fake.calls).toContain("setProviderModel claude sonnet"));
+  });
+});
+
+describe("ChatPanel results", () => {
+  const changed = { path: "main.tex" as never, change: "modified", beforeHash: null, afterHash: null, undoable: true, mixed: false } as const;
+
+  async function finishedTurn(fake: ReturnType<typeof createFakeApi>, extra: () => void = () => {}) {
+    await userEvent.type(box(), "Edit{Enter}");
+    await waitFor(() => expect(fake.chat.starts).toHaveLength(1));
+    act(() => {
+      fake.chat.begin("t1");
+      extra();
+      fake.chat.emit({ type: "done", reason: "completed" });
+      fake.chat.emit({ type: "files_changed", turnId: "t1", files: [changed] });
+      fake.chat.history.claude = { provider: "claude", turns: [], undoableTurnId: "t1", undoProblem: null, running: false, currentTurnId: null };
+      fake.chat.end();
+    });
+  }
+
+  it("lists the changed files, opens one in the editor, and undoes the turn", async () => {
+    const fake = createFakeApi();
+    const controller = new ChatController({ api: fake.api, wait: async () => {} });
+    const opened: string[] = [];
+    render(<ChatPanel controller={controller} onOpenFile={(path) => opened.push(path)} />);
+    await act(() => controller.load());
+    await finishedTurn(fake);
+    await userEvent.click(await screen.findByRole("button", { name: "main.tex" }));
+    expect(opened).toEqual(["main.tex"]);
+    fake.chat.history.claude = { provider: "claude", turns: [], undoableTurnId: null, undoProblem: null, running: false, currentTurnId: null };
+    await userEvent.click(screen.getByRole("button", { name: "Undo this turn" }));
+    await waitFor(() => expect(fake.chat.undos).toEqual([{ turnId: "t1", mode: "strict" }]));
+    expect(await screen.findByText("Undone")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo this turn" })).toBeNull();
+  });
+
+  it("offers the three choices when files changed after the turn", async () => {
+    const { fake } = await setup();
+    await finishedTurn(fake);
+    fake.chat.nextUndo = new ApiError({ status: 409, code: "undo_conflict", message: "m", conflicts: [{ path: "main.tex", expected: null, actual: null }] });
+    await userEvent.click(await screen.findByRole("button", { name: "Undo this turn" }));
+    const dialog = await screen.findByRole("dialog", { name: "Some files changed after this turn" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Undo the rest and keep my edits" }));
+    await waitFor(() => expect(fake.chat.undos.at(-1)).toEqual({ turnId: "t1", mode: "skip_conflicts" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a partial undo as a warning that names the skipped files", async () => {
+    const { fake } = await setup();
+    await finishedTurn(fake);
+    fake.chat.nextUndo = { files: [], skipped: ["main.tex"] };
+    await userEvent.click(await screen.findByRole("button", { name: "Undo this turn" }));
+    expect(await screen.findByText(/only partial/)).toHaveTextContent("Not restored: main.tex");
+  });
+
+  it("shows provider errors as cards and notices as banners, with the replace action asking first", async () => {
+    const { fake } = await setup();
+    await userEvent.type(box(), "Go{Enter}");
+    await waitFor(() => expect(fake.chat.starts).toHaveLength(1));
+    act(() => {
+      fake.chat.begin("t1");
+      fake.chat.emit({ type: "notice", level: "warning", message: "You changed the definition.", action: "replace_definition" });
+      fake.chat.emit({ type: "tool_start", toolId: "x", name: "Edit", kind: "edit", path: "a.tex" });
+      fake.chat.emit({ type: "error", code: "rate_limited", message: "Too many requests.", detail: "429" });
+      fake.chat.emit({ type: "done", reason: "failed" });
+      fake.chat.end();
+    });
+    expect(await screen.findByRole("heading", { name: "The provider is limiting requests" })).toBeInTheDocument();
+    expect(screen.getByText("Interrupted")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Replace definition" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(fake.chat.replaced).toEqual(["claude"]));
+  });
+
+  it("says why undo is unavailable when the snapshots cannot be read", async () => {
+    const fake = createFakeApi();
+    fake.chat.history.claude = { provider: "claude", turns: [], undoableTurnId: null, undoProblem: "The snapshot folder is a link.", running: false, currentTurnId: null };
+    const controller = new ChatController({ api: fake.api, wait: async () => {} });
+    render(<ChatPanel controller={controller} />);
+    await act(() => controller.load());
+    expect(screen.getByText(/Undo is unavailable: The snapshot folder is a link\./)).toBeInTheDocument();
   });
 });

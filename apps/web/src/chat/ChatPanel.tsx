@@ -5,15 +5,18 @@ import { Composer } from "./Composer.tsx";
 import type { ChatController } from "./controller.ts";
 import { MessageList } from "./MessageList.tsx";
 import { ProviderHeader } from "./ProviderHeader.tsx";
+import { UndoConflictDialog } from "./UndoConflictDialog.tsx";
 import { ProviderUnavailable } from "./ProviderUnavailable.tsx";
 import "./ChatPanel.css";
 
 interface ChatPanelProps {
   controller: ChatController;
+  /** Opens a project file in the editor. */
+  onOpenFile?: (path: string) => void;
 }
 
 /** The body of the chat pane: the conversation, what went wrong, and the message box. */
-export function ChatPanel({ controller }: ChatPanelProps) {
+export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const provider = view.providers?.selected ?? null;
   const info = view.providers?.providers.find((candidate) => candidate.id === provider);
@@ -56,8 +59,17 @@ export function ChatPanel({ controller }: ChatPanelProps) {
           <EmptyState title="Ask the assistant">Describe a change to your document. The assistant edits your files directly, and you can undo each turn.</EmptyState>
         </div>
       ) : (
-        <MessageList timeline={view.chat.timeline} busy={view.chat.running} />
+        <MessageList
+          timeline={view.chat.timeline}
+          busy={view.chat.running}
+          undoableTurnId={view.chat.undoableTurnId}
+          undone={view.undone}
+          onUndo={(turnId) => void controller.undo(turnId)}
+          {...(onOpenFile === undefined ? {} : { onOpenFile })}
+          onReplaceDefinition={() => void controller.replaceDefinition()}
+        />
       )}
+      {view.chat.undoProblem === null ? null : <p className="chat-panel__status chat-panel__status--plain">Undo is unavailable: {view.chat.undoProblem}</p>}
       {view.reconnecting ? (
         <p className="chat-panel__status" role="status">
           Reconnecting
@@ -79,6 +91,14 @@ export function ChatPanel({ controller }: ChatPanelProps) {
         running={view.chat.running}
         disabledReason={disabledReason}
       />
+      {view.undoChoice === null ? null : (
+        <UndoConflictDialog
+          conflicts={view.undoChoice.conflicts}
+          onCancel={() => controller.cancelUndo()}
+          onKeepMine={() => void controller.undo(view.undoChoice!.turnId, "skip_conflicts")}
+          onOverwrite={() => void controller.undo(view.undoChoice!.turnId, "force")}
+        />
+      )}
       {confirmingNewChat ? (
         <Dialog
           title="Start a new chat?"

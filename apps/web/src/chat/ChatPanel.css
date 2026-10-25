@@ -38,6 +38,10 @@
   content: "...";
 }
 
+.chat-panel__status--plain::after {
+  content: none;
+}
+
 .chat-panel__problem {
   display: flex;
   align-items: center;

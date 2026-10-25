@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ChatItem, ChatTurn, TimelineEntry } from "@caztor/core";
+import { ErrorCard } from "./ErrorCard.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { NoticeBanner } from "./NoticeBanner.tsx";
+import { TurnSummary } from "./TurnSummary.tsx";
 import { ToolActivityCard } from "./ToolActivityCard.tsx";
 import "./MessageList.css";
 
@@ -11,10 +14,17 @@ interface MessageListProps {
   timeline: TimelineEntry[];
   /** A turn is streaming: screen readers hear the finished reply instead of every fragment. */
   busy?: boolean;
+  /** The turn the undo action applies to. */
+  undoableTurnId?: string | null;
+  /** Turns whose undo restored everything. */
+  undone?: readonly string[];
+  onUndo?: (turnId: string) => void;
+  onOpenFile?: (path: string) => void;
+  onReplaceDefinition?: () => void;
 }
 
-/** One item of a reply. Notices and errors are drawn by the parent through `renderNote`. */
-function ReplyItem({ item }: { item: ChatItem }) {
+/** One item of a reply. */
+function ReplyItem({ item, onReplaceDefinition }: { item: ChatItem; onReplaceDefinition: (() => void) | undefined }) {
   switch (item.kind) {
     case "text":
       return (
@@ -25,19 +35,30 @@ function ReplyItem({ item }: { item: ChatItem }) {
     case "tool":
       return <ToolActivityCard tool={item} />;
     case "notice":
+      return <NoticeBanner level={item.level} message={item.message} {...(item.action === undefined ? {} : { action: item.action })} {...(onReplaceDefinition === undefined ? {} : { onReplace: onReplaceDefinition })} />;
     case "error":
-      return <p className="turn__note">{item.message}</p>;
+      return <ErrorCard code={item.code} message={item.message} {...(item.detail === undefined ? {} : { detail: item.detail })} />;
   }
 }
 
-function Turn({ turn }: { turn: ChatTurn }) {
+interface TurnProps {
+  onUndo: ((turnId: string) => void) | undefined;
+  onOpenFile: ((path: string) => void) | undefined;
+  onReplaceDefinition: (() => void) | undefined;
+  turn: ChatTurn;
+  canUndo: boolean;
+  undone: boolean;
+}
+
+function Turn({ turn, canUndo, undone, onUndo, onOpenFile, onReplaceDefinition }: TurnProps) {
   const waiting = turn.status === "running" && turn.items.length === 0;
   return (
     <section className="turn">
       {turn.prompt === null ? null : <div className="message message--user">{turn.prompt}</div>}
       {turn.items.map((item, index) => (
-        <ReplyItem key={item.kind === "text" ? `text-${item.id}` : item.kind === "tool" ? `tool-${item.toolId}` : `${item.kind}-${index}`} item={item} />
+        <ReplyItem key={item.kind === "text" ? `text-${item.id}` : item.kind === "tool" ? `tool-${item.toolId}` : `${item.kind}-${index}`} item={item} onReplaceDefinition={onReplaceDefinition} />
       ))}
+      <TurnSummary turn={turn} canUndo={canUndo} undone={undone} onUndo={() => turn.turnId !== null && onUndo?.(turn.turnId)} onOpenFile={(path) => onOpenFile?.(path)} />
       {waiting ? (
         <p className="turn__working" role="status">
           Working
@@ -48,7 +69,7 @@ function Turn({ turn }: { turn: ChatTurn }) {
 }
 
 /** The conversation as a log region. It follows new output while the reader is at the end and leaves them alone otherwise. */
-export function MessageList({ timeline, busy = false }: MessageListProps) {
+export function MessageList({ timeline, busy = false, undoableTurnId = null, undone = [], onUndo, onOpenFile, onReplaceDefinition }: MessageListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
 
@@ -74,11 +95,17 @@ export function MessageList({ timeline, busy = false }: MessageListProps) {
     >
       {timeline.map((entry) =>
         entry.kind === "turn" ? (
-          <Turn key={entry.turn.key} turn={entry.turn} />
+          <Turn
+            key={entry.turn.key}
+            turn={entry.turn}
+            canUndo={entry.turn.turnId !== null && entry.turn.turnId === undoableTurnId}
+            undone={entry.turn.turnId !== null && undone.includes(entry.turn.turnId)}
+            onUndo={onUndo}
+            onOpenFile={onOpenFile}
+            onReplaceDefinition={onReplaceDefinition}
+          />
         ) : (
-          <p key={entry.key} className="turn__note">
-            {entry.message}
-          </p>
+          <NoticeBanner key={entry.key} level={entry.level} message={entry.message} />
         ),
       )}
     </div>
