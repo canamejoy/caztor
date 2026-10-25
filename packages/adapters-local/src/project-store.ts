@@ -222,6 +222,9 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
           clock: options.clock,
           host: {
             root: () => fs.realpath(root),
+            async rootId() {
+              return (await fs.stat(await fs.realpath(root))).id;
+            },
             list: () => store.list(),
             async signature(path) {
               const located = await locate(path, false);

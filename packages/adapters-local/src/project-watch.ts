@@ -17,6 +17,8 @@ export const FALLBACK_RESCAN_INTERVAL_MS = 5000;
 export interface WatchHost {
   /** Real path of the project folder, the folder to watch. */
   root(): Promise<string>;
+  /** Identifies the project folder itself, so that a folder removed and created again can be told from the old one. */
+  rootId(): Promise<string>;
   /** The visible files and folders: no hidden or reserved entries, no links. */
   list(): Promise<FileEntry[]>;
   /**
@@ -64,6 +66,8 @@ interface Run {
   closeWatcher: (() => void) | null;
   /** The event watcher is open and has not reported a failure. */
   healthy: boolean;
+  /** Identity of the project folder the event watcher was opened on. */
+  watchedRootId: string | null;
   queue: Promise<void>;
 }
 
@@ -181,14 +185,19 @@ export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
     current.closeWatcher?.();
     current.closeWatcher = null;
     current.healthy = false;
+    current.watchedRootId = null;
+    // A failure reported while the watcher is still being opened must not be overwritten by the success below.
+    let failedWhileOpening = false;
     try {
       const root = await host.root();
+      const rootId = await host.rootId();
       if (!current.active) return;
       current.closeWatcher = watcher.watch(
         root,
         (path) => onEvent(current, path),
         // A watcher that fails while running leaves the rescan as the only source of changes until it is opened again.
         () => {
+          failedWhileOpening = true;
           current.healthy = false;
           // The backstop may be waiting for its long period; from now on it is the only source of changes.
           if (current.cancelRescan === null) return;
@@ -197,15 +206,26 @@ export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
           armRescan(current);
         },
       );
-      current.healthy = true;
+      current.watchedRootId = rootId;
+      current.healthy = !failedWhileOpening;
     } catch {
       // The folder is gone or recursive watching is not available here; the rescan covers it and tries again.
     }
   }
 
-  /** One backstop pass: reopens a watcher that is not working, then compares every file. A vanished folder only closes the watcher. */
+  /** True when the project folder is not the one the event watcher was opened on: it was removed and created again. */
+  async function rootReplaced(current: Run): Promise<boolean> {
+    if (!current.healthy) return false;
+    try {
+      return (await host.rootId()) !== current.watchedRootId;
+    } catch {
+      return true;
+    }
+  }
+
+  /** One backstop pass: reopens a watcher that is not working or sits on a replaced folder, then compares every file. A vanished folder only closes the watcher. */
   async function backstop(current: Run): Promise<void> {
-    if (!current.healthy) await openWatcher(current);
+    if (!current.healthy || (await rootReplaced(current))) await openWatcher(current);
     try {
       await scan(current, true);
     } catch (error) {
@@ -235,6 +255,7 @@ export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
       cancelRescan: null,
       closeWatcher: null,
       healthy: false,
+      watchedRootId: null,
       queue: Promise.resolve(),
     };
     void enqueue(current, async () => {

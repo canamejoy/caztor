@@ -41,6 +41,8 @@ export interface FsStats {
   mtimeMs: number;
   /** Permission bits only (for example `0o755`), without the file type. */
   mode: number;
+  /** Identifies the object itself (device and inode): a folder removed and created again gets a different one. */
+  id: string;
   isFile(): boolean;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;

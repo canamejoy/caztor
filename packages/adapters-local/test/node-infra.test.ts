@@ -364,6 +364,19 @@ describe.skipIf(process.env["CAZTOR_REAL_BIN"] !== "1")("real process harness (o
     close();
   });
 
+  it("reports an error when the watched folder is removed and created again, so the caller opens a new watcher", async () => {
+    const root = mkdtempSync(join(tmpdir(), "caztor-watch-"));
+    watchDirs.push(root);
+    writeFileSync(join(root, "a.tex"), "one");
+    const errors: Error[] = [];
+    const close = nodeDirectoryWatcher.watch(root, () => {}, (error) => errors.push(error));
+    rmSync(root, { recursive: true });
+    mkdirSync(root);
+    writeFileSync(join(root, "b.tex"), "two");
+    expect(await until(() => errors.length > 0)).toBe(true);
+    close();
+  });
+
   it("watches folders created later, stops reporting for removed ones and skips reserved folders", async () => {
     const root = mkdtempSync(join(tmpdir(), "caztor-watch-"));
     watchDirs.push(root);

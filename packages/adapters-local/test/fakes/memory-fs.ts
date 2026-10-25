@@ -25,10 +25,24 @@ function join(base: string, name: string): string {
   return base === "/" ? `/${name}` : `${base}/${name}`;
 }
 
+const nodeIds = new WeakMap<Node, string>();
+let nextNodeId = 1;
+
+/** Every node object is one file system object; a node created again is a different one. */
+function idOf(node: Node): string {
+  let id = nodeIds.get(node);
+  if (id === undefined) {
+    id = `memory:${nextNodeId++}`;
+    nodeIds.set(node, id);
+  }
+  return id;
+}
+
 function describe(node: Node, size: number): FsStats & FsDirent {
   return {
     name: "",
     size,
+    id: idOf(node),
     mtimeMs: node.mtimeMs,
     mode: node.mode,
     isFile: () => node.kind === "file",

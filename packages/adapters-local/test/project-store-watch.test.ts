@@ -344,6 +344,39 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
     });
   });
 
+  describe("when the watched folder is replaced between two scans", () => {
+    it("notices the new folder at the next backstop pass, arms a new watcher and then reports edits without waiting for a scan", async () => {
+      const { watcher, changes, start, clock, touch, fs, project } = await setup({}, { "a.tex": "one" });
+      await start();
+      expect(watcher.starts).toBe(1);
+      // Removed and created again with no scan in between: no scan ever sees the folder missing.
+      await fs.rm(project, { recursive: true });
+      await fs.mkdir(project, { recursive: true });
+      await fs.writeFile(`${project}/b.tex`, encode("new project"));
+      clock.advance(RESCAN_MS);
+      await until(() => watcher.starts === 2);
+      await until(() => changes.some((change) => change.path === "b.tex"));
+      expect(watcher.active).toBe(1);
+
+      await fs.writeFile(`${project}/b.tex`, encode("edited by event"));
+      await touch("b.tex");
+      await until(() => changes.at(-1)?.hash !== undefined && changes.at(-1)?.path === "b.tex" && changes.length > 2);
+      expect(changes.at(-1)).toEqual({ path: "b.tex", hash: await hash("edited by event") });
+    });
+
+    it("keeps one watcher when the folder was not replaced", async () => {
+      const { watcher, start, clock, fs, project } = await setup({}, { "a.tex": "one" });
+      await start();
+      await fs.writeFile(`${project}/a.tex`, encode("silent change"));
+      clock.advance(RESCAN_MS);
+      await pause(40);
+      clock.advance(RESCAN_MS);
+      await pause(40);
+      expect(watcher.starts).toBe(1);
+      expect(watcher.active).toBe(1);
+    });
+  });
+
   describe("when the watcher is unreliable", () => {
     it("keeps working through rescans when the recursive watch cannot start", async () => {
       const { watcher, changes, start, clock, fs, project } = await setup({}, { "a.tex": "one" });

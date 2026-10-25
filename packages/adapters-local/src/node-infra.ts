@@ -91,6 +91,7 @@ function withPermissionBits(stats: Stats): FsStats {
     size: stats.size,
     mtimeMs: stats.mtimeMs,
     mode: stats.mode & 0o7777,
+    id: `${stats.dev}:${stats.ino}`,
     isFile: () => stats.isFile(),
     isDirectory: () => stats.isDirectory(),
     isSymbolicLink: () => stats.isSymbolicLink(),
@@ -139,9 +140,22 @@ const UNWATCHED_ROOTS: ReadonlySet<string> = new Set(RESERVED_ROOTS);
  * that path was replaced by a rename, which is exactly how the project store saves a file. A watch on the parent
  * folder keeps seeing the name whatever happens to the file behind it. Does not keep the process alive.
  */
+/** Device and inode of a folder, or null when it cannot be looked at. */
+function identityOf(path: string): string | null {
+  try {
+    const stats = lstatSync(path);
+    return `${stats.dev}:${stats.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+const isGone = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
 function watchTree(root: string, listener: (relativePath: string | null) => void, onError: (error: Error) => void): () => void {
   const handles = new Map<string, FSWatcher>();
   let closed = false;
+  let rootId = identityOf(root);
   const child = (rel: string, name: string) => (rel === "" ? name : `${rel}/${name}`);
   const absolute = (rel: string) => (rel === "" ? root : join(root, ...rel.split("/")));
 
@@ -160,11 +174,13 @@ function watchTree(root: string, listener: (relativePath: string | null) => void
       handle = nodeWatch(absolute(rel), { persistent: false }, (_event, name) => onEntry(rel, name === null ? null : String(name)));
     } catch (error) {
       if (rel === "") throw error;
+      // A folder that vanished is not a failure; one that cannot be watched leaves its files to the rescans.
+      if (!isGone(error)) onError(error as Error);
       return;
     }
     handle.on("error", (error) => {
-      if (rel === "") onError(error);
-      else drop(rel);
+      if (rel !== "") drop(rel);
+      if (rel === "" || !isGone(error)) onError(error);
     });
     handles.set(rel, handle);
     let entries: Dirent[];
@@ -180,6 +196,12 @@ function watchTree(root: string, listener: (relativePath: string | null) => void
 
   function onEntry(rel: string, name: string | null): void {
     if (closed) return;
+    if (rel === "" && identityOf(root) !== rootId) {
+      // The project folder was removed or replaced: this watch follows the old one and will never report again.
+      rootId = null;
+      onError(new Error("The project folder was replaced"));
+      return;
+    }
     if (name === null) {
       listener(null);
       return;
