@@ -51,6 +51,14 @@ describe("MessageList", () => {
     expect(screen.queryByText("Working")).toBeNull();
   });
 
+  it("says when a turn was stopped, and not when it completed", () => {
+    const stopped = play([begin, { type: "text", messageId: "m", text: "Half" }, { type: "done", reason: "cancelled" }]);
+    const { rerender } = render(<MessageList timeline={stopped.timeline} />);
+    expect(screen.getByText("Stopped")).toBeInTheDocument();
+    rerender(<MessageList timeline={play([begin, { type: "done", reason: "completed" }]).timeline} />);
+    expect(screen.queryByText("Stopped")).toBeNull();
+  });
+
   it("does not repeat a turn's text when rendered again with the same state", () => {
     const state = play([begin, { type: "text_delta", messageId: "m", text: "Hel" }, { type: "text_delta", messageId: "m", text: "lo" }]);
     const { container, rerender } = render(<MessageList timeline={state.timeline} />);

@@ -58,6 +58,7 @@ function Turn({ turn, canUndo, undone, onUndo, onOpenFile, onReplaceDefinition }
       {turn.items.map((item, index) => (
         <ReplyItem key={item.kind === "text" ? `text-${item.id}` : item.kind === "tool" ? `tool-${item.toolId}` : `${item.kind}-${index}`} item={item} onReplaceDefinition={onReplaceDefinition} />
       ))}
+      {turn.status === "cancelled" ? <p className="turn__note">Stopped</p> : null}
       <TurnSummary turn={turn} canUndo={canUndo} undone={undone} onUndo={() => turn.turnId !== null && onUndo?.(turn.turnId)} onOpenFile={(path) => onOpenFile?.(path)} />
       {waiting ? (
         <p className="turn__working" role="status">
