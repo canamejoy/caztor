@@ -21,3 +21,5 @@ export type { Provisioner, ProvisionerOptions, RemovalOutcome } from "./provisio
 export { createChatHistory, MAX_HISTORY_BYTES, MAX_HISTORY_TURNS } from "./chat-history.ts";
 export type { ChatHistoryOptions } from "./chat-history.ts";
 export { createAgentsMdVisibility } from "./agents-md.ts";
+export { createClaudeRunner, CLAUDE_ISOLATION_TIER, CLAUDE_TESTED_VERSION, ALLOWED_TOOLS as CLAUDE_ALLOWED_TOOLS } from "./providers/claude/runner.ts";
+export type { ClaudeIsolationTier, ClaudeRunnerOptions } from "./providers/claude/runner.ts";
