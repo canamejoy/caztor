@@ -4,3 +4,6 @@ export * from "./ports.ts";
 export * from "./biblatex-scan.ts";
 export * from "./compile-coordinator.ts";
 export * from "./agent-targets.ts";
+export * from "./prompt.ts";
+export * from "./chat-history.ts";
+export * from "./turn-service.ts";

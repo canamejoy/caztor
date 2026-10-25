@@ -93,7 +93,8 @@ export type AgentEvent =
   | { type: "tool_start"; toolId: string; name: string; kind: ToolKind; path?: string }
   | { type: "tool_update"; toolId: string; path?: string; title?: string }
   | { type: "tool_end"; toolId: string; status: "done" | "failed"; summary?: string }
-  | { type: "notice"; level: "info" | "warning"; message: string }
+  /** `action` names something the chat can offer next to the notice. */
+  | { type: "notice"; level: "info" | "warning"; message: string; action?: "replace_definition" }
   | { type: "error"; code: TurnErrorCode; message: string; detail?: string }
   | {
       type: "done";
