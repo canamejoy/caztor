@@ -175,3 +175,21 @@ export function finalizeRun(outcome: RunOutcome): { status: RunStatus; diagnosti
   if (!outcome.hasPdf) return { status: "failed", diagnostics };
   return { status: hasError ? "failed-with-errors" : "success", diagnostics };
 }
+
+export const BIBER_MISSING_MESSAGE =
+  "biblatex needs biber, which is not supported here, so the bibliography could not be built. Use BibTeX instead: load natbib, or use \\bibliographystyle and \\bibliography.";
+const SPAWN_ERROR = /^No such file or directory \(os error 2\)$/;
+const BIBER_RUN = /Running external tool biber/;
+
+/**
+ * When the engine failed to start biber, it reports only "No such file or directory (os error 2)". If the project uses
+ * biblatex (or the engine says it ran biber) that error is replaced by one that names the cause; the raw text stays as detail.
+ */
+export function explainBiberFailure(diagnostics: Diagnostic[], stderr: string, biblatexInUse: boolean): Diagnostic[] {
+  if (!biblatexInUse && !BIBER_RUN.test(stderr)) return diagnostics;
+  return diagnostics.map((d) =>
+    d.severity === "error" && d.file === null && SPAWN_ERROR.test(d.message)
+      ? { severity: "error", file: null, line: null, message: BIBER_MISSING_MESSAGE, detail: d.message, source: "caztor" }
+      : d,
+  );
+}

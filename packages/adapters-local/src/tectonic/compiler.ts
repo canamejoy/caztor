@@ -11,7 +11,7 @@ import type {
 } from "@caztor/core";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../infra.ts";
 import { buildCompileArgs, buildCompileEnv, LAST_LOG, OUT_DIR, PREVIEW_PDF } from "./command.ts";
-import { finalizeRun, parseStderr, stderrTail, type FileResolver } from "./diagnostics.ts";
+import { explainBiberFailure, finalizeRun, parseStderr, stderrTail, type FileResolver } from "./diagnostics.ts";
 import { mergedLines, phaseOfLine } from "./line-reader.ts";
 import { readBoundedLog, readLogForParsing } from "./log-bounds.ts";
 import { outsideReads, parseLog } from "./log-parser.ts";
@@ -256,13 +256,14 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     const logRead = killed === null ? await readLogForParsing(fs, path(`${OUT_DIR}/${job}.log`)).catch(() => null) : null;
     const log = parseLog(logRead?.text ?? "", files.resolve);
 
-    const diagnostics: Diagnostic[] = [
+    let diagnostics: Diagnostic[] = [
       ...parseStderr(stderr, files.resolve),
       ...log.diagnostics,
       ...outsideReads({ root, stderr, openedFiles: log.openedFiles }),
     ];
     const notice = biblatexNotice(files.sources);
     if (notice !== null) diagnostics.push(notice);
+    diagnostics = explainBiberFailure(diagnostics, stderr, notice !== null);
     if (logRead !== null && logRead.skippedBytes > 0) {
       const total = logRead.text.length + logRead.skippedBytes;
       diagnostics.push({

@@ -195,6 +195,26 @@ describe("TectonicCompiler results", () => {
     expect(result.diagnostics).toEqual([expect.objectContaining({ severity: "warning", source: "caztor", file: "main.tex", line: 2 })]);
   });
 
+  it("explains the opaque spawn error when biblatex needs biber, which is not supported", async () => {
+    const h = harness({ "/proj/main.tex": "\\documentclass{article}\n\\usepackage{biblatex}\n\\addbibresource{r.bib}\n" });
+    h.child({ stderr: [fixture("biblatex-biber-missing.stderr")], exit: { code: 1, signal: null } }, { ".caztor/build/out/main.log": "" });
+    const result = finishedOf(await drain(h.compiler.compile(request(), new AbortController().signal)));
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(result.status).toBe("failed");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toMatch(/biblatex needs biber.*not supported.*BibTeX.*natbib.*\\bibliographystyle/s);
+    expect(errors[0]?.message).not.toContain("os error 2");
+    expect(errors[0]?.detail).toBe("No such file or directory (os error 2)");
+    expect(result.diagnostics.some((d) => d.severity === "warning" && d.file === "main.tex")).toBe(true);
+  });
+
+  it("leaves a spawn error alone when the project does not use biblatex", async () => {
+    const h = harness();
+    h.child({ stderr: ["error: No such file or directory (os error 2)\n"], exit: { code: 1, signal: null } });
+    const result = finishedOf(await drain(h.compiler.compile(request(), new AbortController().signal)));
+    expect(result.diagnostics.filter((d) => d.severity === "error").map((d) => d.message)).toEqual(["No such file or directory (os error 2)"]);
+  });
+
   it("names files read from outside the project in warnings, from the engine warning and from the log", async () => {
     const h = harness();
     const stderr = "warning: accessing absolute path `/elsewhere/secret.tex`; build may not be reproducible in other environments\n";
