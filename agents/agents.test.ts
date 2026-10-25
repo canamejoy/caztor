@@ -147,6 +147,24 @@ describe("agent definitions", () => {
     });
   });
 
+  describe("rules that must not contradict each other", () => {
+    const shared = sharedSection(read("claude"));
+
+    it("asks for the user's request or confirmation before a change to the class, packages or options, and proposes it first", () => {
+      expect(shared).not.toMatch(/unless asked/i);
+      expect(shared).not.toMatch(/add the smallest change that works/i);
+      expect(shared).toMatch(/document class, the package list or the options need the user's request or explicit confirmation/i);
+      expect(shared).toMatch(/propose it first/i);
+    });
+
+    it("forbids the managed block and the definition files, and allows the user's own text in AGENTS.md when asked", () => {
+      expect(shared).not.toMatch(/which include `AGENTS\.md`/);
+      expect(shared).toMatch(/block of `AGENTS\.md` that Caztor manages/);
+      expect(shared).toMatch(/may edit the user's own text in `AGENTS\.md` when the user explicitly asks/i);
+      expect(shared).toContain("caztor:agent:begin");
+    });
+  });
+
   describe("shared academic-writing instructions", () => {
     it("are identical in the three files", () => {
       const shared = PROVIDERS.map((provider) => sharedSection(read(provider)));
@@ -196,12 +214,26 @@ describe("agent definitions", () => {
       expect(section).toMatch(/whole blocks/i);
     });
 
-    it("say that Codex can run commands in its sandbox, so the rule is an instruction, and that its support is untested", () => {
+    it("say that Codex can run commands in its sandbox, so the rule is an instruction", () => {
       const section = providerSection(read("codex"));
       expect(section).toContain("`workspace-write`");
       expect(section).toMatch(/can run commands/i);
-      expect(section).toMatch(/instruction[^.\n]*not an enforced limit|not an enforced limit/i);
-      expect(section).toMatch(/not been tested|has not been verified|untested/i);
+      expect(section).toMatch(/not an enforced limit/i);
+    });
+
+    it("hold no development note, and nothing the model cannot act on", () => {
+      for (const provider of PROVIDERS) {
+        const section = providerSection(read(provider));
+        expect(section).not.toMatch(/was not installed|developed|has not been tested|untested|not been verified/i);
+        expect(section).not.toMatch(/32 KiB|frontmatter|YAML/i);
+        expect(section).not.toMatch(/^- Status:/m);
+      }
+    });
+
+    it("tell the model what it can and cannot do with its tools", () => {
+      expect(providerSection(read("claude"))).toMatch(/cannot run commands/i);
+      expect(providerSection(read("opencode"))).toMatch(/denied/i);
+      expect(providerSection(read("codex"))).toMatch(/may edit the user's own text/i);
     });
 
     it("make no claim about model quality or benchmarks", () => {
