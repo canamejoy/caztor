@@ -10,6 +10,8 @@ export interface FakeApiInit {
   contents?: Record<string, string>;
   /** Whether the LaTeX engine is installed. Default: yes. */
   engineAvailable?: boolean;
+  /** Why the engine is missing, as the server reports it. */
+  engineReason?: string;
   /** A preview PDF that already exists, as after a server restart. */
   pdf?: Uint8Array;
 }
@@ -122,7 +124,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       await begin("getSession");
       return {
         project: { name: init.projectName ?? "thesis" },
-        engine: init.engineAvailable === false ? { available: false } : { available: true, version: "0.17.0" },
+        engine: init.engineAvailable === false ? { available: false, ...(init.engineReason === undefined ? {} : { reason: init.engineReason }) } : { available: true, version: "0.17.0" },
         sandbox: { available: false },
         settings: { ...state.settings },
       };

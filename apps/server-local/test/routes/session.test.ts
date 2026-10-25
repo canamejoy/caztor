@@ -23,7 +23,7 @@ describe("GET /api/session", () => {
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(await response.json()).toEqual({
       project: { name: h.deps.projectName },
-      engine: { available: false },
+      engine: { available: false, reason: "No LaTeX engine is configured." },
       sandbox: { available: false },
       settings: {
         stopOnFirstError: false,
@@ -43,6 +43,12 @@ describe("GET /api/session", () => {
     const body = (await (await h.call("GET", "/api/session")).json()) as Record<string, unknown>;
     expect(body["engine"]).toEqual({ available: true, version: "0.15.0" });
     expect(body["sandbox"]).toEqual({ available: true });
+  });
+
+  it("passes on why the engine is unavailable", async () => {
+    const h = harness({ engine: async () => ({ ok: false, reason: "Tectonic was not found on the PATH." }) });
+    const body = (await (await h.call("GET", "/api/session")).json()) as Record<string, unknown>;
+    expect(body["engine"]).toEqual({ available: false, reason: "Tectonic was not found on the PATH." });
   });
 
   it("does not expose provider sessions or provisioning records", async () => {

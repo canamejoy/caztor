@@ -292,6 +292,15 @@ describe("App", () => {
       expect(preview().getByRole("button", { name: "Compile" })).toBeDisabled();
     });
 
+    it("shows why the engine is unavailable when the server says so", async () => {
+      const fake = project({}, { engineAvailable: false, engineReason: "Tectonic was found but failed to run (exit code 2): error: cannot open the cache" });
+      renderApp(fake);
+      await ready();
+      const notice = await preview().findByRole("alert");
+      expect(notice).toHaveTextContent(/Install Tectonic/);
+      expect(notice).toHaveTextContent("Tectonic was found but failed to run (exit code 2): error: cannot open the cache");
+    });
+
     it("opens the file of a clicked error in the editor with the cursor on its line", async () => {
       const user = userEvent.setup();
       const fake = createFakeApi({

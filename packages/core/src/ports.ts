@@ -63,7 +63,8 @@ export type CompileEvent =
   | { type: "phase"; phase: "downloading" | "typesetting" | "bibliography" | "finalizing" }
   | { type: "finished"; compileId: string; result: CompileResult };
 export interface CompilerPort {
-  available(): Promise<{ ok: boolean; version?: string }>;
+  /** `reason` says why the engine cannot be used when `ok` is false. */
+  available(): Promise<{ ok: boolean; version?: string; reason?: string }>;
   /** Aborting the signal cancels the run. */
   compile(req: CompileRequest, signal: AbortSignal): AsyncIterable<CompileEvent>;
   readArtifact(kind: "pdf" | "log"): Promise<Uint8Array | null>;

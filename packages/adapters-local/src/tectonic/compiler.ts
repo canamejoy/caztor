@@ -11,7 +11,7 @@ import type {
 } from "@caztor/core";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../infra.ts";
 import { buildCompileArgs, buildCompileEnv, LAST_LOG, OUT_DIR, PREVIEW_PDF } from "./command.ts";
-import { finalizeRun, parseStderr, type FileResolver } from "./diagnostics.ts";
+import { finalizeRun, parseStderr, stderrTail, type FileResolver } from "./diagnostics.ts";
 import { mergedLines, phaseOfLine } from "./line-reader.ts";
 import { readBoundedLog, readLogForParsing } from "./log-bounds.ts";
 import { outsideReads, parseLog } from "./log-parser.ts";
@@ -299,6 +299,7 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     async available() {
       const child = spawner.spawn({ file: binary, args: ["--version"], cwd: root, env });
       let output = "";
+      let errorOutput = "";
       const collect = (async () => {
         const decoder = new TextDecoder();
         try {
@@ -307,16 +308,40 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
           // Treated as no output.
         }
       })();
-      void drainQuietly(child.stderr);
-      const cancelProbeLimit = clock.setTimeout(() => child.killGroup("SIGTERM"), PROBE_LIMIT_MS);
+      const collectErrors = (async () => {
+        const decoder = new TextDecoder();
+        try {
+          for await (const chunk of child.stderr) errorOutput += decoder.decode(chunk, { stream: true });
+        } catch {
+          // Treated as no output.
+        }
+      })();
+      let timedOut = false;
+      const cancelProbeLimit = clock.setTimeout(() => {
+        timedOut = true;
+        child.killGroup("SIGTERM");
+      }, PROBE_LIMIT_MS);
       try {
         const result = await child.exit;
-        await collect;
+        await Promise.all([collect, collectErrors]);
+        if (timedOut) return { ok: false, reason: "Tectonic did not answer --version within 5 seconds." };
+        if (result.code !== 0) {
+          const detail = stderrTail(errorOutput, 1);
+          return {
+            ok: false,
+            reason: `Tectonic was found but failed to run (exit code ${result.code ?? "none"})${detail === "" ? "" : `: ${detail}`}`,
+          };
+        }
         const version = /Tectonic\s+(\S+)/.exec(output)?.[1];
-        if (result.code !== 0) return { ok: false };
-        return version === undefined ? { ok: true } : { ok: true, version };
-      } catch {
-        return { ok: false };
+        if (version === undefined) {
+          const seen = output.trim().split(/\r?\n/)[0]?.slice(0, 100) ?? "";
+          return { ok: false, reason: `Tectonic answered --version with output that was not recognised: "${seen}"` };
+        }
+        return { ok: true, version };
+      } catch (error) {
+        if (timedOut) return { ok: false, reason: "Tectonic did not answer --version within 5 seconds." };
+        if (isMissing(error)) return { ok: false, reason: "Tectonic was not found on the PATH." };
+        return { ok: false, reason: `Tectonic could not be started${error instanceof Error ? `: ${error.message}` : "."}` };
       } finally {
         cancelProbeLimit();
       }

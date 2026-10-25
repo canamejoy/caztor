@@ -13,6 +13,8 @@ export interface Settings {
 export interface Capability {
   available: boolean;
   version?: string;
+  /** Why it is not available, when the server knows. */
+  reason?: string;
 }
 
 export interface Session {

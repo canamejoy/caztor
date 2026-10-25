@@ -178,11 +178,23 @@ describe("available", () => {
   it("is unavailable when the binary is missing or fails", async () => {
     const missing = harness();
     missing.child({ spawnError: "ENOENT" });
-    expect(await missing.compiler.available()).toEqual({ ok: false });
+    expect(await missing.compiler.available()).toEqual({ ok: false, reason: "Tectonic was not found on the PATH." });
 
     const broken = harness();
-    broken.child({ exit: { code: 2, signal: null } });
-    expect(await broken.compiler.available()).toEqual({ ok: false });
+    broken.child({ stderr: ["error: cannot open the cache\n"], exit: { code: 2, signal: null } });
+    expect(await broken.compiler.available()).toEqual({
+      ok: false,
+      reason: "Tectonic was found but failed to run (exit code 2): error: cannot open the cache",
+    });
+  });
+
+  it("is unavailable, with the reason, when the version output is not recognised", async () => {
+    const h = harness();
+    h.child({ stdout: ["something else entirely\n"], exit: { code: 0, signal: null } });
+    expect(await h.compiler.available()).toEqual({
+      ok: false,
+      reason: 'Tectonic answered --version with output that was not recognised: "something else entirely"',
+    });
   });
 
   it("gives up on a probe that hangs for 5 seconds", async () => {
@@ -191,7 +203,7 @@ describe("available", () => {
     const probe = h.compiler.available();
     await vi.waitFor(() => expect(h.clock.pendingTimers).toBeGreaterThan(0));
     h.clock.advance(5_000);
-    expect(await probe).toEqual({ ok: false });
+    expect(await probe).toEqual({ ok: false, reason: "Tectonic did not answer --version within 5 seconds." });
     expect(h.fake.signals).toEqual(["SIGTERM"]);
   });
 });

@@ -38,10 +38,20 @@ function parseSettingsPatch(body: unknown): { ok: true; patch: SettingsPatch } |
   return { ok: true, patch: patch as SettingsPatch };
 }
 
-async function probe(run: ApiDeps["engine"]): Promise<{ available: boolean; version?: string }> {
-  if (run === undefined) return { available: false };
+interface Capability {
+  available: boolean;
+  version?: string;
+  reason?: string;
+}
+
+async function probe(run: ApiDeps["engine"], notConfigured?: string): Promise<Capability> {
+  if (run === undefined) return { available: false, ...(notConfigured === undefined ? {} : { reason: notConfigured }) };
   const result = await run();
-  return result.version === undefined ? { available: result.ok } : { available: result.ok, version: result.version };
+  return {
+    available: result.ok,
+    ...(result.version === undefined ? {} : { version: result.version }),
+    ...(result.ok || result.reason === undefined ? {} : { reason: result.reason }),
+  };
 }
 
 /** `GET /api/session` and `PATCH /api/settings`. Registered behind the security gate by `createApp`. */
@@ -50,7 +60,7 @@ export function sessionRoutes(app: Hono, deps: ApiDeps): void {
     const state = await deps.state.load();
     return c.json({
       project: { name: deps.projectName },
-      engine: await probe(deps.engine),
+      engine: await probe(deps.engine, "No LaTeX engine is configured."),
       sandbox: await probe(deps.sandbox),
       settings: settingsOf(state),
     });

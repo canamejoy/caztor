@@ -106,7 +106,10 @@ describe("startServer compile wiring", () => {
   it("reports the engine as unavailable, and refuses a compile readably, when tectonic is not installed", async () => {
     const { spawner } = scriptedSpawner(() => ({ exit: "missing" }));
     const { call } = await start(spawner);
-    expect(((await (await call("GET", "/api/session")).json()) as { engine: unknown }).engine).toEqual({ available: false });
+    expect(((await (await call("GET", "/api/session")).json()) as { engine: unknown }).engine).toEqual({
+      available: false,
+      reason: "Tectonic was not found on the PATH.",
+    });
     const response = await call("POST", "/api/compile", {});
     expect(response.status).toBe(503);
     expect(((await response.json()) as { message: string }).message).toMatch(/tectonic/i);

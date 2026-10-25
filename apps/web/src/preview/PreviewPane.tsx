@@ -31,6 +31,7 @@ export function PreviewPane({ api, engine, engineStatus, compile, settings, onSe
       {!engineStatus.available ? (
         <p role="alert" className="preview-pane__notice">
           {ENGINE_MISSING_MESSAGE}
+          {engineStatus.reason === undefined ? null : <span className="preview-pane__reason">{` ${engineStatus.reason}`}</span>}
         </p>
       ) : compile.problem !== null ? (
         <p role="alert" className="preview-pane__notice">
