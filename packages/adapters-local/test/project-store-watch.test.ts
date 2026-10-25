@@ -399,6 +399,20 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
       expect(changes[0]?.path).toBe("a.tex");
     });
 
+    it("opens the watcher again at once after an error, so the next edit is seen without waiting for a rescan", async () => {
+      const { watcher, changes, start, touch, fs, project } = await setup({}, { "a.tex": "one" });
+      await start();
+      expect(watcher.starts).toBe(1);
+
+      watcher.fail(new Error("the watched folder was replaced"));
+      await until(() => watcher.starts === 2);
+      await fs.writeFile(`${project}/a.tex`, encode("edited outside"));
+      await touch("a.tex");
+
+      await until(() => changes.length > 0);
+      expect(changes).toEqual([{ path: "a.tex", hash: await hash("edited outside") }]);
+    });
+
     it("does not let a failing listener stop the others or the watch", async () => {
       const { watcher, store, clock, fs, project } = await setup({}, { "a.tex": "one" });
       const seen: string[] = [];

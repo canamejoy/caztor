@@ -199,11 +199,14 @@ export function createProjectWatch(options: ProjectWatchOptions): ProjectWatch {
         () => {
           failedWhileOpening = true;
           current.healthy = false;
-          // The backstop may be waiting for its long period; from now on it is the only source of changes.
+          // The backstop may be waiting for its long period. Look again now, which also opens a watcher on the folder as it is, so
+          // the next edit is seen at once instead of after the next rescan.
           if (current.cancelRescan === null) return;
           current.cancelRescan();
           current.cancelRescan = null;
-          armRescan(current);
+          void enqueue(current, () => backstop(current))
+            .catch(() => {})
+            .then(() => armRescan(current));
         },
       );
       current.watchedRootId = rootId;
