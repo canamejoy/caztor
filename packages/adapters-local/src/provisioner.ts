@@ -2,6 +2,7 @@ import { AGENT_BLOCK_BEGIN, AGENT_BLOCK_END, AGENT_TARGETS, hashBytes } from "@c
 import type { RelPath, Result } from "@caztor/core";
 import type { AgentDefinition, ContentHash, ProjectState, ProvisionerPort, ProvisionOutcome, ProviderId, StatePort } from "@caztor/core";
 import { parseAgentFile } from "./agent-definition.ts";
+import { blockBodyHash, findBlock } from "./agents-md.ts";
 import { basename, codeOf, dirname, joinPath } from "./containment.ts";
 import type { FileSystem } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
@@ -152,17 +153,6 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
   }
 
 
-  /** The managed block in `text`: where it starts and ends, none, or markers that cannot be trusted. */
-  function findBlock(text: string): { kind: "none" } | { kind: "broken" } | { kind: "block"; start: number; end: number } {
-    const begins = text.split(AGENT_BLOCK_BEGIN).length - 1;
-    const ends = text.split(AGENT_BLOCK_END).length - 1;
-    if (begins === 0 && ends === 0) return { kind: "none" };
-    const start = text.indexOf(AGENT_BLOCK_BEGIN);
-    const end = text.indexOf(AGENT_BLOCK_END);
-    if (begins !== 1 || ends !== 1 || end < start) return { kind: "broken" };
-    return { kind: "block", start, end: end + AGENT_BLOCK_END.length };
-  }
-
   const encodeText = (text: string) => new TextEncoder().encode(text);
 
 
@@ -182,7 +172,7 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     }
   }
 
-  async function ensureAgentsMd() {
+  async function ensureAgentsMd(replace: boolean) {
     const target = AGENT_TARGETS.codex;
     const canonical = await shipped("codex");
     const body = `${canonical.text.trimEnd()}\n`;
@@ -211,12 +201,14 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     let outsideIsEmpty: boolean;
     let status: ProvisionOutcome["status"];
     if (found.kind === "none") {
-      const separator = text === "" ? "" : text.endsWith("\n") ? "\n" : "\n\n";
-      next = `${text}${separator}${region}\n`;
+      // A file without a final line break gets a block without one too, so removing it gives the file back byte for byte.
+      next = text === "" ? `${region}\n` : text.endsWith("\n") ? `${text}\n${region}\n` : `${text}\n\n${region}`;
       outsideIsEmpty = text.trim() === "";
       status = "created";
     } else {
       const current = text.slice(found.start, found.end);
+      // Text between a pair of markers is replaced only when it is the block Caztor wrote, or the user asked for it.
+      if (current !== region && !replace && (await blockBodyHash(current)) !== known?.hash) return done("skipped_user_modified", fallback);
       const outside = text.slice(0, found.start) + text.slice(found.end);
       outsideIsEmpty = outside.trim() === "";
       next = current === region ? text : text.slice(0, found.start) + region + text.slice(found.end);
@@ -277,10 +269,13 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
       return { target, status: "unchanged" };
     }
     const before = text.slice(0, found.start);
-    let after = text.slice(found.end);
-    if (after.startsWith("\n")) after = after.slice(1);
-    // The blank line that separated a trailing block from the text above it goes with the block.
-    const rest = after === "" && before.endsWith("\n") ? before.slice(0, -1) : before + after;
+    const after = text.slice(found.end);
+    // What separated the block from the text above it goes with the block: a block that ended the file without a line
+    // break was added after a blank line, one that ended it with a line break after one more line break than the text had.
+    let rest: string;
+    if (after === "") rest = before.endsWith("\n\n") ? before.slice(0, -2) : before;
+    else if (after === "\n") rest = before.endsWith("\n") ? before.slice(0, -1) : before;
+    else rest = before + (after.startsWith("\n") ? after.slice(1) : after);
     const onlyOurs = known?.createdByCaztor === true && (before + after).trim() === "";
     if (onlyOurs) {
       await fs.rm(full);
@@ -297,7 +292,7 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     ensure(provider, opts) {
       return provisionLock([lockKey], async () => {
         try {
-          const value = provider === "codex" ? await ensureAgentsMd() : await ensureNative(provider, opts?.replace ?? false);
+          const value = provider === "codex" ? await ensureAgentsMd(opts?.replace ?? false) : await ensureNative(provider, opts?.replace ?? false);
           return { ok: true as const, value };
         } catch (error) {
           return { ok: false as const, error: { message: errorText(error) } };

@@ -62,7 +62,7 @@ describe.each(implementations)("provisioning the AGENTS.md block: %s", (_name, c
       const t = await setupProvisioner(create);
       await t.put("AGENTS.md", "no final newline");
       await t.provisioner.ensure("codex");
-      expect(await t.read("AGENTS.md")).toBe(`no final newline\n\n${block(CODEX_V1)}`);
+      expect(await t.read("AGENTS.md")).toBe(`no final newline\n\n${block(CODEX_V1).trimEnd()}`);
     });
 
     it("replaces only the block when the shipped text changes, keeping what is above and below it", async () => {
@@ -70,6 +70,7 @@ describe.each(implementations)("provisioning the AGENTS.md block: %s", (_name, c
       const above = "# Above\n\nRule one.\n\n";
       const below = "\n## Below\n\nRule two.\r\nno final newline";
       await t.put("AGENTS.md", `${above}${block("Older instructions\nwith two lines")}${below}`);
+      await t.state.update({ provisioned: { "AGENTS.md": { hash: await hashOf("Older instructions\nwith two lines\n"), createdByCaztor: false } } });
       await t.publish("codex", CODEX_V2);
 
       const result = await t.provisioner.ensure("codex");
@@ -79,14 +80,17 @@ describe.each(implementations)("provisioning the AGENTS.md block: %s", (_name, c
       expect((await t.state.load()).provisioned["AGENTS.md"]?.hash).toBe(await hashOf(CODEX_V2));
     });
 
-    it("puts the shipped text back when the user edited inside the block", async () => {
+    it("keeps what the user wrote inside the block and reports it, and puts the shipped text back when asked to replace it", async () => {
       const t = await setupProvisioner(create);
       await t.provisioner.ensure("codex");
       await t.put("AGENTS.md", `# Mine\n\n${block("I edited the managed text")}`);
 
-      const result = await t.provisioner.ensure("codex");
+      const kept = await t.provisioner.ensure("codex");
 
-      expect(result.ok && result.value.outcomes).toEqual([{ target: "AGENTS.md", status: "updated" }]);
+      expect(kept.ok && kept.value.outcomes).toEqual([{ target: "AGENTS.md", status: "skipped_user_modified" }]);
+      expect(await t.read("AGENTS.md")).toBe(`# Mine\n\n${block("I edited the managed text")}`);
+      const replaced = await t.provisioner.ensure("codex", { replace: true });
+      expect(replaced.ok && replaced.value.outcomes).toEqual([{ target: "AGENTS.md", status: "updated" }]);
       expect(await t.read("AGENTS.md")).toBe(`# Mine\n\n${block(CODEX_V1)}`);
     });
 

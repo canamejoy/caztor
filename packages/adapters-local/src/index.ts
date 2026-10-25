@@ -20,3 +20,4 @@ export { createProvisioner } from "./provisioner.ts";
 export type { Provisioner, ProvisionerOptions, RemovalOutcome } from "./provisioner.ts";
 export { createChatHistory, MAX_HISTORY_BYTES, MAX_HISTORY_TURNS } from "./chat-history.ts";
 export type { ChatHistoryOptions } from "./chat-history.ts";
+export { createAgentsMdVisibility } from "./agents-md.ts";

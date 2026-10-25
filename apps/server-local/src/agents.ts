@@ -6,6 +6,7 @@ import {
   type FileSystem,
   type ProjectStore,
   type UserWriteLog,
+  createAgentsMdVisibility,
 } from "@caztor/adapters-local";
 import type { ApiDeps } from "@caztor/api";
 import { createTurnService, type AgentRunnerPort, type ProviderId, type StatePort } from "@caztor/core";
@@ -32,7 +33,7 @@ export function createAgentServices(options: AgentServicesOptions): NonNullable<
     root,
     store,
     clock,
-    skipAgentsMd: async () => (await state.load()).provisioned["AGENTS.md"]?.createdByCaztor === true,
+    skipAgentsMd: createAgentsMdVisibility({ fs, root, state }),
   });
   const provisioner = createProvisioner({ fs, root, state, store, agentsDir: options.agentsDir ?? defaultAgentsDir() });
   const history = createChatHistory({ fs, root });

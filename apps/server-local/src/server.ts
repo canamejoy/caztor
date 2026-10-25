@@ -10,6 +10,7 @@ import {
   type DirectoryWatcher,
   type FileSystem,
   type ProcessSpawner,
+  createAgentsMdVisibility,
 } from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
 import { createCompileCoordinator, type AgentRunnerPort, type ProviderId } from "@caztor/core";
@@ -73,7 +74,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const events = createEventHub();
   const state = createStateStore({ fs: options.fs, root });
   // AGENTS.md is hidden from the tree, the file API and the watcher only while the project state says Caztor created it.
-  const agentsMdCreatedByCaztor = async () => (await state.load()).provisioned["AGENTS.md"]?.createdByCaztor === true;
+  const agentsMdCreatedByCaztor = createAgentsMdVisibility({ fs: options.fs, root, state });
   // The store tells this log about every save made through the file API, so a turn can tell the user's edits from the agent's.
   const userWrites = createUserWriteLog();
   const store = createProjectStore({

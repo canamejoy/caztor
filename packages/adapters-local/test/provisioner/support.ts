@@ -1,4 +1,5 @@
 import { hashBytes, type ContentHash, type ProviderId } from "@caztor/core";
+import { createAgentsMdVisibility } from "../../src/agents-md.ts";
 import { createProvisioner } from "../../src/provisioner.ts";
 import { createProjectStore } from "../../src/project-store.ts";
 import { createStateStore } from "../../src/state-store.ts";
@@ -32,7 +33,7 @@ export async function setupProvisioner(create: () => Sandbox, options: { hooks?:
   for (const provider of ["claude", "opencode", "codex"] as const) await publish(provider, canonical[provider]);
 
   const state = createStateStore({ fs, root: project });
-  const store = createProjectStore({ fs, root: project, agentsMdCreatedByCaztor: async () => (await state.load()).provisioned["AGENTS.md"]?.createdByCaztor === true });
+  const store = createProjectStore({ fs, root: project, agentsMdCreatedByCaztor: createAgentsMdVisibility({ fs, root: project, state }) });
   const provisioner = createProvisioner({ fs, root: project, state, store, agentsDir });
 
   const read = async (path: string) => decode(await box.fs.readFile(`${project}/${path}`));
