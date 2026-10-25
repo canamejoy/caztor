@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { chatHarness, cleanupChatProjects, parseFrames, type ChatHarness, type Frame } from "./chat-support.ts";
@@ -528,6 +528,30 @@ describe("GET /api/chat/history", () => {
     // The second turn changed nothing, so it is not on the undo stack; the first is still undoable.
     expect(history.undoableTurnId).toBe(first);
     expect(history.running).toBe(false);
+  });
+
+  it("answers with a readable problem instead of a server error when the snapshot folder was replaced by a link", async () => {
+    const h = chatHarness();
+    h.runners.claude.script = async function* ({ write }) {
+      write("a.tex", "x");
+      yield { type: "done", reason: "completed" };
+    };
+    const turnId = (await h.sendMessage("first question")).response.headers.get("x-caztor-turn-id")!;
+    mkdirSync(join(h.root, "..", `${turnId}-elsewhere`), { recursive: true });
+    renameSync(join(h.root, ".caztor", "snapshots"), join(h.root, "..", `${turnId}-moved`));
+    symlinkSync(join(h.root, "..", `${turnId}-elsewhere`), join(h.root, ".caztor", "snapshots"));
+
+    const history = await h.call("GET", "/api/chat/history?provider=claude");
+    const undo = await h.call("POST", `/api/chat/turns/${turnId}/undo`, { body: { mode: "strict" } });
+
+    expect(history.status).toBe(200);
+    const body = (await history.json()) as { undoableTurnId: string | null; undoProblem: string | null };
+    expect(body.undoableTurnId).toBeNull();
+    expect(body.undoProblem).toContain("not a plain folder");
+    expect(undo.status).toBe(409);
+    const problem = (await undo.json()) as { error: string; message: string };
+    expect(problem.error).toBe("undo_failed");
+    expect(problem.message).toContain("not a plain folder");
   });
 
   it("uses the selected provider when none is named, and refuses an unknown one", async () => {
