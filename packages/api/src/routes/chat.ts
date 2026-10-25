@@ -1,0 +1,181 @@
+import { PROVIDER_IDS } from "@caztor/core";
+import type { ProviderId, StartRefusal, TurnService } from "@caztor/core";
+import type { Context, Hono } from "hono";
+import type { ApiDeps } from "../deps.ts";
+import { errorResponse, isRecord, readJson } from "../http.ts";
+import { formatSseEvent, HEARTBEAT_FRAME, HEARTBEAT_MS } from "../sse.ts";
+
+const isProvider = (value: unknown): value is ProviderId => typeof value === "string" && (PROVIDER_IDS as readonly string[]).includes(value);
+const UNKNOWN_PROVIDER = "The provider must be claude, opencode or codex.";
+const MODES = ["strict", "skip_conflicts", "force"] as const;
+
+const REFUSAL_STATUS: Record<StartRefusal["code"], 400 | 409> = {
+  busy: 409,
+  invalid_prompt: 400,
+  unknown_provider: 409,
+  not_installed: 409,
+  model_required: 409,
+};
+
+/** A non-negative whole number from a header or query value, else 0. */
+function sequence(value: string | undefined): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/**
+ * `POST /api/chat/turns` (the response is the turn's event stream), the stream of the current or a given turn,
+ * stop, undo, replace definition, history and new chat. A turn runs on the server: closing a stream never stops it.
+ */
+export function chatRoutes(app: Hono, deps: ApiDeps): void {
+  const agents = deps.agents;
+  const unavailable = (c: Context) => errorResponse(c, 503, "chat_unavailable", "The chat is not set up in this server.");
+
+  /** The turn's events as Server-Sent Events: what was missed after `after`, then the rest, ending with the turn. */
+  function stream(c: Context, turns: TurnService, turnId: string, after: number): Response {
+    const encoder = new TextEncoder();
+    let release = (): void => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let cancelTimer = (): void => {};
+        let closed = false;
+        const close = () => {
+          if (closed) return;
+          closed = true;
+          cancelTimer();
+          controller.close();
+        };
+        const beat = () => {
+          if (closed) return;
+          controller.enqueue(encoder.encode(HEARTBEAT_FRAME));
+          cancelTimer = deps.clock.setTimeout(beat, HEARTBEAT_MS);
+        };
+        cancelTimer = deps.clock.setTimeout(beat, HEARTBEAT_MS);
+        const unsubscribe = turns.subscribe(
+          turnId,
+          {
+            onEvent: (event, seq) => {
+              if (!closed) controller.enqueue(encoder.encode(formatSseEvent({ id: seq, event: event.type, data: event })));
+            },
+            onEnd: close,
+          },
+          after,
+        );
+        release = () => {
+          closed = true;
+          cancelTimer();
+          unsubscribe?.();
+        };
+        if (unsubscribe === null) close();
+      },
+      cancel: () => release(),
+    });
+    return c.body(body, 200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      "x-caztor-turn-id": turnId,
+    });
+  }
+
+  /** The provider named by the request, else the project's selected one. */
+  async function providerOf(requested: unknown): Promise<{ ok: true; provider: ProviderId } | { ok: false; code: "invalid_provider" | "no_provider" }> {
+    if (requested !== undefined && requested !== null) return isProvider(requested) ? { ok: true, provider: requested } : { ok: false, code: "invalid_provider" };
+    const selected = (await deps.state.load()).selectedProvider;
+    return selected === null ? { ok: false, code: "no_provider" } : { ok: true, provider: selected };
+  }
+
+  const providerProblem = (c: Context, code: "invalid_provider" | "no_provider") =>
+    errorResponse(c, 400, code, code === "invalid_provider" ? UNKNOWN_PROVIDER : "Choose a provider first.");
+
+  app.post("/api/chat/turns", async (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const body = await readJson(c);
+    if (!body.ok || !isRecord(body.value)) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
+    const { prompt } = body.value;
+    if (typeof prompt !== "string") return errorResponse(c, 400, "invalid_prompt", "The message must be text.");
+    const chosen = await providerOf(body.value["provider"]);
+    if (!chosen.ok) return providerProblem(c, chosen.code);
+    const started = await agents.turns.start({ provider: chosen.provider, prompt });
+    if (!started.ok) return errorResponse(c, REFUSAL_STATUS[started.error.code], started.error.code, started.error.message);
+    return stream(c, agents.turns, started.value.turnId, 0);
+  });
+
+  app.get("/api/chat/turns/current", (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const current = agents.turns.current();
+    if (current === null) return errorResponse(c, 404, "no_turn", "There is no turn to follow yet.");
+    return stream(c, agents.turns, current.turnId, sequence(c.req.header("last-event-id") ?? c.req.query("after")));
+  });
+
+  app.get("/api/chat/turns/:id/events", (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const id = c.req.param("id")!;
+    if (agents.turns.current()?.turnId !== id) return errorResponse(c, 404, "unknown_turn", "Only the latest turn can be followed.");
+    return stream(c, agents.turns, id, sequence(c.req.header("last-event-id") ?? c.req.query("after")));
+  });
+
+  app.post("/api/chat/turns/:id/stop", (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    if (!agents.turns.stop(c.req.param("id")!)) return errorResponse(c, 404, "no_running_turn", "That turn is not running.");
+    return c.json({ stopped: true });
+  });
+
+  app.post("/api/chat/turns/:id/undo", async (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const body = await readJson(c);
+    const mode = body.ok && isRecord(body.value) ? body.value["mode"] : undefined;
+    if (typeof mode !== "string" || !(MODES as readonly string[]).includes(mode)) {
+      return errorResponse(c, 400, "invalid_mode", "The mode must be strict, skip_conflicts or force.");
+    }
+    const result = await agents.turns.undo(c.req.param("id")!, mode as (typeof MODES)[number]);
+    switch (result.status) {
+      case "restored":
+        return c.json(result);
+      case "conflict": {
+        const names = result.conflicts.map((conflict) => conflict.path).join(", ");
+        return errorResponse(c, 409, "undo_conflict", `These files changed after the turn, so nothing was undone: ${names}. Cancel, undo the rest and keep your edits, or overwrite your edits.`, {
+          conflicts: result.conflicts,
+        });
+      }
+      case "unavailable":
+        return errorResponse(c, 409, "undo_unavailable", "This turn can no longer be undone.", { reason: result.reason });
+      case "busy":
+        return errorResponse(c, 409, "busy", "A turn is running. Undo when it has finished.");
+      case "failed":
+        return errorResponse(c, 500, "undo_failed", result.message);
+    }
+  });
+
+  app.post("/api/chat/definition/replace", async (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const body = await readJson(c);
+    const provider = body.ok && isRecord(body.value) ? body.value["provider"] : undefined;
+    if (!isProvider(provider)) return errorResponse(c, 400, "invalid_provider", UNKNOWN_PROVIDER);
+    const result = await agents.turns.replaceDefinition(provider);
+    if (!result.ok) return errorResponse(c, result.error.code === "busy" ? 409 : 500, result.error.code, result.error.message);
+    return c.json(result.value);
+  });
+
+  app.get("/api/chat/history", async (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const chosen = await providerOf(c.req.query("provider"));
+    if (!chosen.ok) return providerProblem(c, chosen.code);
+    const current = agents.turns.current();
+    return c.json({
+      provider: chosen.provider,
+      turns: await agents.history.load(chosen.provider),
+      undoableTurnId: await agents.undoable(),
+      running: current?.running === true,
+      currentTurnId: current?.running === true ? current.turnId : null,
+    });
+  });
+
+  app.post("/api/chat/sessions/reset", async (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const body = await readJson(c);
+    const provider = body.ok && isRecord(body.value) ? body.value["provider"] : undefined;
+    if (!isProvider(provider)) return errorResponse(c, 400, "invalid_provider", UNKNOWN_PROVIDER);
+    if (!(await agents.turns.resetSession(provider))) return errorResponse(c, 409, "busy", "A turn is running. Start a new chat when it has finished.");
+    return c.json({ reset: true });
+  });
+}
