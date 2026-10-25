@@ -131,6 +131,11 @@ export interface AgentRunnerPort {
   detect(): Promise<ProviderStatus>;
   /** Emits exactly one "done" event, and it is the last one. */
   runTurn(req: TurnRequest, signal: AbortSignal): AsyncIterable<AgentEvent>;
+  /**
+   * Called when the turn was cut off because the runner kept going after the abort signal: kills what the current
+   * turn started (the whole process group) at once. Never throws.
+   */
+  forceStop?(): void;
 }
 
 export interface ProvisionOutcome {

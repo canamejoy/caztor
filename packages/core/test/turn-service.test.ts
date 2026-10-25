@@ -26,6 +26,7 @@ function setup(options: { providers?: ProviderId[]; state?: Parameters<typeof me
   const userWrites = fakeUserWrites(log);
   const history = memoryHistory();
   let ids = 0;
+  const timers: Array<{ fn: () => void; ms: number; live: boolean }> = [];
   const t: { onRescan: (() => void) | null } = { onRescan: null };
   const service = createTurnService({
     runners,
@@ -39,6 +40,11 @@ function setup(options: { providers?: ProviderId[]; state?: Parameters<typeof me
     },
     history,
     newId: () => `t${(ids += 1)}`,
+    setTimeout: (fn, ms) => {
+      const timer = { fn, ms, live: true };
+      timers.push(timer);
+      return () => void (timer.live = false);
+    },
   });
   /** Starts a turn and collects its events until it ends. */
   async function turn(prompt = "Fix the typo", provider: ProviderId = "claude"): Promise<{ turnId: string; events: TurnEvent[] }> {
@@ -50,7 +56,7 @@ function setup(options: { providers?: ProviderId[]; state?: Parameters<typeof me
     });
     return { turnId: started.value.turnId, events: seen };
   }
-  return { service, runners, runner: runners.claude, provisioner, snapshots, state, userWrites, history, log, turn, hooks: t };
+  return { service, runners, runner: runners.claude, provisioner, snapshots, state, userWrites, history, log, turn, hooks: t, timers };
 }
 
 const types = (list: TurnEvent[]) => list.map((event) => event.type);
@@ -69,6 +75,127 @@ describe("a conversation that cannot be saved", () => {
       message: "This conversation could not be saved, so it will not be restored after a reload: .caztor/chat is a link, not a plain folder",
     });
     expect(t.history.records).toEqual([]);
+  });
+});
+
+describe("events from a runner", () => {
+  it("passes on the valid ones, drops the rest and says so once", async () => {
+    const t = setup();
+    t.runner.script = async function* () {
+      yield { type: "session", sessionId: "s1" };
+      yield null as never;
+      yield "text_delta" as never;
+      yield { type: "rm_rf" } as never;
+      yield { type: "text_delta", messageId: 7, text: "x" } as never;
+      yield { type: "text", messageId: "m", text: "Hello" };
+      yield { type: "done", reason: "completed" };
+    };
+
+    const { events: seen } = await t.turn();
+
+    expect(types(seen)).toEqual(["turn_started", "session", "notice", "text", "done", "files_changed"]);
+    expect(seen[2]).toEqual({ type: "notice", level: "warning", message: "The agent sent data Caztor does not understand. It was ignored." });
+    expect(t.history.records[0]!.events.some((event) => (event as { type: string }).type === "rm_rf")).toBe(false);
+  });
+
+  it("cuts a huge text before it reaches the clients or the history", async () => {
+    const t = setup();
+    t.runner.script = async function* () {
+      yield { type: "text", messageId: "m", text: "z".repeat(50_000_000) };
+      yield { type: "done", reason: "completed" };
+    };
+
+    const { events: seen } = await t.turn();
+
+    const text = seen.find((event) => event.type === "text");
+    expect(text?.type === "text" && text.text.length).toBeLessThan(250_000);
+    expect(JSON.stringify(t.history.records[0]).length).toBeLessThan(260_000);
+  });
+
+  it("keeps the memory of a turn with a million deltas small and still ends it", async () => {
+    const t = setup();
+    t.runner.script = async function* () {
+      for (let index = 0; index < 300_000; index += 1) yield { type: "text_delta", messageId: "m", text: "a" };
+      yield { type: "done", reason: "completed" };
+    };
+    const started = await t.service.start({ provider: "claude", prompt: "go" });
+    if (!started.ok) throw new Error("refused");
+    await t.service.idle();
+    const replay: TurnEvent[] = [];
+    t.service.subscribe(started.value.turnId, { onEvent: (event) => replay.push(event), onEnd: () => {} });
+
+    expect(replay.length).toBeLessThan(5000);
+    const text = replay.filter((event) => event.type === "text_delta").map((event) => (event.type === "text_delta" ? event.text : "")).join("");
+    expect(text.length).toBe(300_000);
+    expect(replay.at(-1)?.type).toBe("files_changed");
+  });
+});
+
+describe("a runner that does not stop when asked", () => {
+  const never = () => new Promise<never>(() => {});
+
+  it("is cut off after the grace time: the turn ends cancelled, the adapter is told to kill its processes, and the next turn can start", async () => {
+    const t = setup();
+    const forced = vi.fn();
+    t.runner.forceStop = forced;
+    t.runner.script = async function* () {
+      yield { type: "text", messageId: "m", text: "working" };
+      await never();
+    };
+    const started = await t.service.start({ provider: "claude", prompt: "go" });
+    if (!started.ok) throw new Error("refused");
+    await vi.waitFor(() => expect(t.runner.requests.length).toBe(1));
+    expect(t.service.stop(started.value.turnId)).toBe(true);
+    await vi.waitFor(() => expect(t.timers.some((timer) => timer.live)).toBe(true));
+    expect(forced).not.toHaveBeenCalled();
+    const timer = t.timers.find((entry) => entry.live)!;
+    expect(timer.ms).toBe(5000);
+
+    timer.fn();
+    await t.service.idle();
+
+    expect(forced).toHaveBeenCalledTimes(1);
+    const seen: TurnEvent[] = [];
+    t.service.subscribe(started.value.turnId, { onEvent: (event) => seen.push(event), onEnd: () => {} });
+    expect(types(seen)).toContain("done");
+    expect(seen.find((event) => event.type === "done")).toEqual({ type: "done", reason: "cancelled" });
+    expect(seen.find((event) => event.type === "notice")).toMatchObject({ level: "warning", message: expect.stringContaining("did not stop") });
+    expect(t.service.current()?.running).toBe(false);
+    t.runner.script = () => events({ type: "done", reason: "completed" });
+    expect((await t.service.start({ provider: "claude", prompt: "again" })).ok).toBe(true);
+  });
+
+  it("does not force anything when the runner stops in time", async () => {
+    const t = setup();
+    const forced = vi.fn();
+    t.runner.forceStop = forced;
+    t.runner.script = async function* ({ signal }) {
+      await aborted(signal);
+    };
+    const started = await t.service.start({ provider: "claude", prompt: "go" });
+    if (!started.ok) throw new Error("refused");
+    await vi.waitFor(() => expect(t.runner.requests.length).toBe(1));
+    t.service.stop(started.value.turnId);
+    await t.service.idle();
+
+    expect(forced).not.toHaveBeenCalled();
+    expect(t.timers.filter((timer) => timer.live)).toEqual([]);
+  });
+
+  it("lets shutdown finish once the grace time passes", async () => {
+    const t = setup();
+    t.runner.script = async function* () {
+      await never();
+    };
+    await t.service.start({ provider: "claude", prompt: "go" });
+    await vi.waitFor(() => expect(t.runner.requests.length).toBe(1));
+
+    const closing = t.service.shutdown();
+    await vi.waitFor(() => expect(t.timers.some((timer) => timer.live)).toBe(true));
+    t.timers.find((timer) => timer.live)!.fn();
+
+    await closing;
+    expect(t.service.current()?.running).toBe(false);
   });
 });
 

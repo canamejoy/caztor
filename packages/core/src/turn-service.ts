@@ -1,4 +1,5 @@
 import { compactEvents, type ChatHistoryPort } from "./chat-history.ts";
+import { createReplayBuffer, validateAgentEvent, type ReplayBuffer } from "./turn-events.ts";
 import { buildPrompt } from "./prompt.ts";
 import type {
   AgentDefinition,
@@ -53,7 +54,17 @@ export interface TurnServiceDeps {
   newId?: () => string;
   now?: () => number;
   keepTurns?: number;
+  /** Starts a timer and returns the function that cancels it. Defaults to the platform timer. */
+  setTimeout?: (fn: () => void, ms: number) => () => void;
 }
+
+/** How long a runner gets to end after a stop before the turn is cut off and the adapter kills its processes. */
+export const STOP_GRACE_MS = 5000;
+
+const platformTimer = (fn: () => void, ms: number): (() => void) => {
+  const handle = globalThis.setTimeout(fn, ms);
+  return () => globalThis.clearTimeout(handle);
+};
 
 export interface TurnSubscriber {
   /** `seq` counts from 1 within the turn. */
@@ -98,12 +109,16 @@ interface Turn {
   provider: ProviderId;
   prompt: string;
   startedAt: number;
-  events: TurnEvent[];
+  buffer: ReplayBuffer;
+  /** Set once an invalid event from the runner was reported, so the user hears about it only once. */
+  invalidReported: boolean;
   ended: boolean;
   controller: AbortController;
   subscribers: Set<TurnSubscriber>;
   finished: Promise<void>;
 }
+
+const CUT_OFF = Symbol("cut off");
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -116,6 +131,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   const newId = deps.newId ?? (() => crypto.randomUUID());
   const now = deps.now ?? (() => Date.now());
   const keepTurns = deps.keepTurns ?? KEEP_TURNS;
+  const startTimer = deps.setTimeout ?? platformTimer;
 
   let starting = false;
   let last: Turn | null = null;
@@ -125,8 +141,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   const running = () => last !== null && !last.ended;
 
   function emit(turn: Turn, event: TurnEvent): void {
-    turn.events.push(event);
-    const seq = turn.events.length;
+    const seq = turn.buffer.push(event);
     for (const subscriber of [...turn.subscribers]) {
       try {
         subscriber.onEvent(event, seq);
@@ -144,7 +159,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
           provider: turn.provider,
           prompt: turn.prompt,
           startedAt: turn.startedAt,
-          events: compactEvents(turn.events),
+          events: compactEvents(turn.buffer.events()),
         });
       } catch (error) {
         // A conversation that cannot be stored is still shown; it is just not restored after a reload.
@@ -195,8 +210,38 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     const signal = turn.controller.signal;
     let doneSeen = false;
     let failure: unknown;
+    // A runner that ignores the abort signal must not keep the turn, or the server's shutdown, waiting forever.
+    let cancelGrace = (): void => {};
+    let cutOff!: () => void;
+    const cutOffSignal = new Promise<typeof CUT_OFF>((resolve) => (cutOff = () => resolve(CUT_OFF)));
+    const armGrace = () => void (cancelGrace = startTimer(cutOff, STOP_GRACE_MS));
+    if (signal.aborted) armGrace();
+    else signal.addEventListener("abort", armGrace, { once: true });
+    const iterator = runner.runTurn({ prompt, sessionId, model, agent }, signal)[Symbol.asyncIterator]();
     try {
-      for await (const event of runner.runTurn({ prompt, sessionId, model, agent }, signal)) {
+      for (;;) {
+        const next = await Promise.race([iterator.next(), cutOffSignal]);
+        if (next === CUT_OFF) {
+          try {
+            runner.forceStop?.();
+          } catch {
+            // Nothing more can be done about a process that cannot be killed.
+          }
+          void Promise.resolve(iterator.return?.()).catch(() => {});
+          emit(turn, { type: "notice", level: "warning", message: "The agent did not stop when asked, so Caztor ended it." });
+          emit(turn, { type: "done", reason: "cancelled" });
+          doneSeen = true;
+          break;
+        }
+        if (next.done) break;
+        const event = validateAgentEvent(next.value);
+        if (event === null) {
+          if (!turn.invalidReported) {
+            turn.invalidReported = true;
+            emit(turn, { type: "notice", level: "warning", message: "The agent sent data Caztor does not understand. It was ignored." });
+          }
+          continue;
+        }
         if (event.type === "session") await rememberSession(turn, runner, agent, event.sessionId).catch(() => {});
         emit(turn, event);
         if (event.type === "done") {
@@ -206,6 +251,9 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       }
     } catch (error) {
       failure = error;
+    } finally {
+      cancelGrace();
+      signal.removeEventListener("abort", armGrace);
     }
     if (doneSeen) return;
     if (signal.aborted) {
@@ -339,7 +387,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         provider,
         prompt,
         startedAt: now(),
-        events: [],
+        buffer: createReplayBuffer(),
+        invalidReported: false,
         ended: false,
         controller: new AbortController(),
         subscribers: new Set(),
@@ -349,7 +398,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       turn.finished = execute(turn, runner, model)
         .catch((error: unknown) => {
           // Anything unforeseen still ends the turn with an error and a done.
-          if (!turn.events.some((event) => event.type === "done")) failTurn(turn, "provider_error", "The turn failed unexpectedly.", errorText(error));
+          if (!turn.buffer.hasDone()) failTurn(turn, "provider_error", "The turn failed unexpectedly.", errorText(error));
         })
         .then(() => finish(turn));
       return { ok: true, value: { turnId: turn.id } };
@@ -364,9 +413,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     subscribe(turnId, subscriber, after = 0) {
       const turn = last;
       if (turn === null || turn.id !== turnId) return null;
-      turn.events.forEach((event, index) => {
-        if (index + 1 > after) subscriber.onEvent(event, index + 1);
-      });
+      for (const entry of turn.buffer.after(after)) subscriber.onEvent(entry.event, entry.seq);
       if (turn.ended) {
         subscriber.onEnd();
         return () => {};

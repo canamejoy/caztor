@@ -8,3 +8,4 @@ export * from "./prompt.ts";
 export * from "./chat-history.ts";
 export * from "./turn-service.ts";
 export * from "./model.ts";
+export * from "./turn-events.ts";
