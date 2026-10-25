@@ -11,6 +11,7 @@ import {
   type FileSystem,
   type ProcessSpawner,
   createAgentsMdVisibility,
+  createClaudeRunner,
 } from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
 import { createCompileCoordinator, type AgentRunnerPort, type ProviderId } from "@caztor/core";
@@ -86,8 +87,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     agentsMdCreatedByCaztor,
   });
   // The engine receives only the allowlisted part of this environment; nothing else leaves the server process.
+  const spawner = options.spawner ?? createNodeSpawner();
   const compiler = createTectonicCompiler({
-    spawner: options.spawner ?? createNodeSpawner(),
+    spawner,
     clock: systemClock,
     fs: options.fs,
     root,
@@ -102,7 +104,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     state,
     clock: systemClock,
     userWrites,
-    runners: options.runners ?? {},
+    // Claude Code is the one real provider so far; opencode and codex stay unavailable until their adapters exist.
+    runners: options.runners ?? {
+      claude: createClaudeRunner({
+        fs: options.fs,
+        spawner,
+        clock: systemClock,
+        root,
+        env: options.env,
+        projectConfigConfirmed: async () => (await state.load()).projectClaudeConfigConfirmed,
+      }),
+    },
     ...(options.agentsDir === undefined ? {} : { agentsDir: options.agentsDir }),
   });
   const built = createApp(
