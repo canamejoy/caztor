@@ -44,7 +44,9 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
     const changes: FileChange[] = [];
     const start = async () => {
       const stop = store.watch((change) => changes.push(change));
-      await pause();
+      // A rescan waits in the same queue behind the baseline scan, so when it returns the baseline is taken and the
+      // watcher is open; no fixed pause decides whether the files written next count as changes.
+      await store.rescan();
       return stop;
     };
     /** An event for `path`, then the debounce period, then the time the work takes. */
