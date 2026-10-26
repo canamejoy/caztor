@@ -10,6 +10,7 @@
     { "path": "apps/server-local" },
     { "path": "apps/server-local/test" },
     { "path": "apps/web" },
-    { "path": "agents" }
+    { "path": "agents" },
+    { "path": "guides" }
   ]
 }

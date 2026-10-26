@@ -10,6 +10,7 @@ export default defineConfig({
           environment: "node",
           include: [
             "packages/*/test/**/*.test.ts",
+            "guides/**/*.test.ts",
             "apps/server-local/**/*.test.ts",
             "agents/**/*.test.ts",
           ],
