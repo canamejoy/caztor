@@ -57,7 +57,7 @@ Each provider's availability, version and (for opencode) model list are detected
 The assistant runs without your personal setup, so a turn is predictable and cheap (an unisolated one-word Claude turn measured about 25,000 input tokens). What that means for you:
 
 - Your personal **MCP servers, hooks, plugins, skills and global `CLAUDE.md`** are not available to the chat assistant.
-- For opencode, a separate configuration folder is used (`.caztor/opencode-xdg` in the project), so **custom providers defined in your global opencode config may be hidden**. Your sign-in is kept. The chat header names the providers that are hidden.
+- For opencode, a separate configuration folder is used (`.caztor/opencode-xdg` in the project), so **custom providers defined in your global opencode config are hidden**. Your sign-in is kept. Caztor does not run opencode with your own configuration to find out which providers that hides.
 - A turn is stopped with an "isolation failed" message if the assistant reports a tool outside the allowed set (read, edit, write, search), for example `Bash` or an MCP tool.
 - Claude Code **still writes its own session transcripts** under `~/.claude/projects`; Caztor cannot prevent that.
 
@@ -71,7 +71,18 @@ The assistant's instructions live in the repository's `agents/` folder (`claude.
 | opencode | `.opencode/agents/caztor.md` | The whole file |
 | Codex | `AGENTS.md` | Only a block between `<!-- caztor:agent:begin -->` and `<!-- caztor:agent:end -->`; the rest of your file is untouched |
 
-A file you edited yourself is never overwritten (the chat offers a "Replace" action). Deleting the files, or the marked block, removes Caztor's instructions again. These folders are hidden from the file tree. opencode also installs its own plugin package (about 62 MB) into `.caztor/opencode-xdg` and into the project's `.opencode/`; both stay out of snapshots and the file tree.
+A file you edited yourself is never overwritten (the chat offers a "Replace" action). Deleting the files, or the marked block, removes Caztor's instructions again. These folders are hidden from the file tree and left out of snapshots. opencode also installs its own plugin package (about 62 MB) into `.caztor/opencode-xdg` and into the project's `.opencode/`; both stay hidden and outside snapshots, and neither is a reason to ask for trust (see below). Caztor creates `.caztor/opencode-xdg` itself, readable only by you, and refuses to start opencode if it or `.caztor` is a symbolic link.
+
+### A project's own CLI configuration
+
+A project folder can carry configuration that makes the assistant's program start other programs, so opening a project you did not write could run code. Before a turn Caztor looks for it:
+
+| Provider | Files and folders that count |
+|---|---|
+| Claude Code | `.mcp.json`, `.claude/settings.json`, `.claude/settings.local.json` |
+| opencode | `opencode.json` or `opencode.jsonc` (in the project, or in a parent folder up to the repository root) and `.opencode/opencode.json[c]`, unless they hold only display settings; and non-empty `.opencode/plugins/`, `tools/` or `commands/` folders |
+
+If any exist, the turn is refused with an "isolation failed" message and the chat lists the files. **Review project configuration** opens a dialog; the default button is Cancel, and **Trust this project's CLI configuration** records your choice in `.caztor/state.json` together with a hash of the files, so a later change to any of them asks again. opencode's own checks (its version and model list) never run inside the project folder: opencode is started with `--pure` in a private temporary folder that is deleted afterwards. Codex has no such check, because its project configuration could not be tested here.
 
 ## Snapshots and undo
 
@@ -83,6 +94,7 @@ Caztor does not claim to be a sandbox. Open only projects you trust. The first-u
 
 - **Compiling can read any file you can read.** Tectonic is not confined to the project: a document can `\input` a file elsewhere in your home folder and put its text in the PDF or log. Shell escape stays disabled. This is accepted by default; the [sandbox](#opt-in-compile-sandbox) removes it when you enable it.
 - **Agent reads are not confined to the project**, and **whatever an agent reads is sent to the model provider** (Anthropic, OpenAI or the provider you chose in opencode).
+- **A project's own CLI configuration can run programs** once you trust it (see above). Trust it only for projects you wrote or know.
 - **The provider CLI may put account details in the model's context**, for example the signed-in email address.
 - **Codex can run commands** on your computer, inside its own sandbox (`--sandbox workspace-write`). Caztor cannot turn this off. Claude Code and opencode are restricted to file tools.
 - Claude Code writes session transcripts under `~/.claude/projects` (see above).
