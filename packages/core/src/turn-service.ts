@@ -1,3 +1,4 @@
+import { GUIDES_DIR, isGuideTarget } from "./agent-targets.ts";
 import { compactEvents, type ChatHistoryPort } from "./chat-history.ts";
 import { createReplayBuffer, validateAgentEvent, type ReplayBuffer } from "./turn-events.ts";
 import { buildPrompt } from "./prompt.ts";
@@ -326,11 +327,21 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     }
     const { outcomes, agent } = provisioned.value;
     for (const outcome of outcomes) {
+      if (outcome.status === "unavailable") {
+        emit(turn, {
+          type: "notice",
+          level: "warning",
+          message: `The writing guides could not be prepared, so this turn runs without them: ${outcome.detail ?? "the reason is unknown"}`,
+        });
+        continue;
+      }
       if (outcome.status !== "skipped_user_modified") continue;
       emit(turn, {
         type: "notice",
         level: "warning",
-        message: `${outcome.target} was changed by you, so Caztor kept your version. Replace it to use Caztor's definition.`,
+        message: isGuideTarget(outcome.target)
+          ? `The writing guide \`${outcome.target.slice(GUIDES_DIR.length + 1)}\` was changed, so Caztor kept the changed version. Replace it to restore Caztor's guide.`
+          : `${outcome.target} was changed by you, so Caztor kept your version. Replace it to use Caztor's definition.`,
         action: "replace_definition",
       });
     }

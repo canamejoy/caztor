@@ -381,6 +381,68 @@ describe("provisioning", () => {
   });
 });
 
+describe("writing guide outcomes", () => {
+  it("says which guide the user changed, in words that fit a guide, and keeps the replace action", async () => {
+    const t = setup();
+    t.provisioner.outcomes = [
+      { target: ".claude/agents/caztor.md", status: "unchanged" },
+      { target: ".caztor/guides/04-limitations.md", status: "skipped_user_modified" },
+    ];
+    const { events: seen } = await t.turn();
+    expect(seen[0]).toEqual({
+      type: "notice",
+      level: "warning",
+      message: "The writing guide `04-limitations.md` was changed, so Caztor kept the changed version. Replace it to restore Caztor's guide.",
+      action: "replace_definition",
+    });
+    expect(t.runner.requests).toHaveLength(1);
+  });
+
+  it("gives one notice per changed guide, and the definition keeps its own wording", async () => {
+    const t = setup();
+    t.provisioner.outcomes = [
+      { target: ".claude/agents/caztor.md", status: "skipped_user_modified" },
+      { target: ".caztor/guides/INDEX.md", status: "skipped_user_modified" },
+      { target: ".caztor/guides/LICENSE-papersmith-ai.txt", status: "skipped_user_modified" },
+    ];
+    const { events: seen } = await t.turn();
+    const messages = seen.filter((event) => event.type === "notice").map((event) => (event as { message: string }).message);
+    expect(messages).toEqual([
+      ".claude/agents/caztor.md was changed by you, so Caztor kept your version. Replace it to use Caztor's definition.",
+      "The writing guide `INDEX.md` was changed, so Caztor kept the changed version. Replace it to restore Caztor's guide.",
+      "The writing guide `LICENSE-papersmith-ai.txt` was changed, so Caztor kept the changed version. Replace it to restore Caztor's guide.",
+    ]);
+  });
+
+  it("warns that the guides are unavailable, says why, and still runs the turn", async () => {
+    const t = setup();
+    t.provisioner.outcomes = [
+      { target: ".claude/agents/caztor.md", status: "unchanged" },
+      { target: ".caztor/guides", status: "unavailable", detail: "The built-in writing guides could not be read: ENOENT" },
+    ];
+    const { events: seen } = await t.turn();
+    expect(seen[0]).toEqual({
+      type: "notice",
+      level: "warning",
+      message: "The writing guides could not be prepared, so this turn runs without them: The built-in writing guides could not be read: ENOENT",
+    });
+    expect(types(seen)).toContain("files_changed");
+    expect(types(seen)).toContain("done");
+    expect(t.runner.requests).toHaveLength(1);
+  });
+
+  it("stays silent when guides were created, updated or unchanged", async () => {
+    const t = setup();
+    t.provisioner.outcomes = [
+      { target: ".caztor/guides/INDEX.md", status: "created" },
+      { target: ".caztor/guides/08-abstract.md", status: "updated" },
+      { target: ".caztor/guides/01-materials-and-methods.md", status: "unchanged" },
+    ];
+    const { events: seen } = await t.turn();
+    expect(seen.filter((event) => event.type === "notice")).toEqual([]);
+  });
+});
+
 describe("session continuity", () => {
   const sessionTurn = (id: string) => (): ReturnType<typeof events> =>
     events({ type: "session", sessionId: id }, { type: "done", reason: "completed" });
