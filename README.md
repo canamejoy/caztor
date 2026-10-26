@@ -1,0 +1,142 @@
+# Caztor
+
+Caztor is a local web app for writing LaTeX papers with an AI assistant beside you. You open a project folder, edit it, compile it with Tectonic, read the PDF, and ask a command-line assistant (Claude Code, opencode or Codex) to change the text. Every assistant turn is snapshotted first, so you can undo it.
+
+It runs on your computer, as your user, for one project folder at a time. Read [Disclosed limits](#disclosed-limits) before you open a project you did not write.
+
+## Quick start
+
+```sh
+npm install
+npm run build -w @caztor/web
+npm start -- path/to/your/project
+```
+
+Then open the address printed in the terminal (`Caztor is running at http://127.0.0.1:4317 for ...`). The first window asks you to read and accept the limits below, once per project.
+
+### Requirements
+
+| Needed | Why |
+|---|---|
+| Node.js 26 and npm | Runs the server directly from TypeScript sources (no build step for the server) |
+| [Tectonic](https://tectonic-typesetting.github.io/) on the `PATH` | Compiles LaTeX. Tested with 0.17.0 |
+| At least one of `claude`, `opencode`, `codex` on the `PATH`, signed in | The chat assistant. Without any, the editor and compile still work |
+| `bwrap` (bubblewrap), optional | Only for the opt-in [compile sandbox](#opt-in-compile-sandbox). Linux only |
+
+The server uses port 4317 and the next free port when it is busy; the printed address is the one to open.
+
+## The four panes
+
+From left to right: the **file tree** (create, rename, delete, upload, folders), the **editor** (LaTeX and BibTeX highlighting, autosave, a banner and a compare view when a file changes on disk while you edit), the **PDF preview** (zoom and scroll are kept across compiles; a mark shows when the PDF is out of date) and the **chat**. The pane order is fixed and the sizes are remembered by the browser.
+
+## Compiling
+
+Compile with the toolbar button. Tectonic runs in the project folder and writes only under `.caztor/build/`.
+
+- **BibTeX is supported** (`\bibliography` with `bibtex`).
+- **biblatex with biber is not supported.** Caztor detects it and says so instead of showing a cryptic engine error.
+- **The first compile downloads packages** (Tectonic's support files) into its cache, which can take a few minutes. A run is stopped after 3 minutes, or 10 minutes once it has started downloading.
+- Shell escape is never enabled. The engine receives only the environment variables it needs (`PATH`, `HOME`, cache and proxy variables, `TMPDIR`), never your API keys.
+- Options next to the button: stop on first error, auto-compile, and, when available, the sandbox. They are saved per project.
+- A problem list under the PDF links each message to the file and line. Opening a file outside the project is reported as a warning where Tectonic or its log shows it.
+
+## The chat and the providers
+
+Pick a provider in the chat header. Caztor starts the assistant's own command-line program for each turn, with the project folder as its working directory, and shows the answer, the tools it used and the files it changed.
+
+| Provider | Notes |
+|---|---|
+| Claude Code (`claude`) | Tested with 2.1.296. The model is optional; the CLI default is used. |
+| opencode (`opencode`) | Tested with 1.19.0. A model is **required**, written `provider/model`, for example `openai/gpt-5.6-terra`. Some models are rejected for ChatGPT-account sign-ins; the chat then says the model is not available and asks you to choose another. |
+| Codex (`codex`) | **Built from documentation and untested**: `codex` was not installed during development, so its command line and output parsing come from published documentation and fixtures that are labelled as such. It runs without a model flag. Run the opt-in check below before relying on it. |
+
+Each provider's availability, version and (for opencode) model list are detected when the page opens; the header has a re-check action.
+
+### Isolation from your global CLI configuration
+
+The assistant runs without your personal setup, so a turn is predictable and cheap (an unisolated one-word Claude turn measured about 25,000 input tokens). What that means for you:
+
+- Your personal **MCP servers, hooks, plugins, skills and global `CLAUDE.md`** are not available to the chat assistant.
+- For opencode, a separate configuration folder is used (`.caztor/opencode-xdg` in the project), so **custom providers defined in your global opencode config may be hidden**. Your sign-in is kept. The chat header names the providers that are hidden.
+- A turn is stopped with an "isolation failed" message if the assistant reports a tool outside the allowed set (read, edit, write, search), for example `Bash` or an MCP tool.
+- Claude Code **still writes its own session transcripts** under `~/.claude/projects`; Caztor cannot prevent that.
+
+### Agent definitions
+
+The assistant's instructions live in the repository's `agents/` folder (`claude.md`, `opencode.md`, `codex.md`). Before the first turn of a provider, Caztor copies the matching file into your project:
+
+| Provider | Written to | Ownership |
+|---|---|---|
+| Claude Code | `.claude/agents/caztor.md` | The whole file |
+| opencode | `.opencode/agents/caztor.md` | The whole file |
+| Codex | `AGENTS.md` | Only a block between `<!-- caztor:agent:begin -->` and `<!-- caztor:agent:end -->`; the rest of your file is untouched |
+
+A file you edited yourself is never overwritten (the chat offers a "Replace" action). Deleting the files, or the marked block, removes Caztor's instructions again. These folders are hidden from the file tree. opencode also installs its own plugin package (about 62 MB) into `.caztor/opencode-xdg` and into the project's `.opencode/`; both stay out of snapshots and the file tree.
+
+## Snapshots and undo
+
+Before every assistant turn Caztor saves a snapshot of the project's files (the newest 20 turns are kept, large or numerous files are skipped and reported). After the turn the chat lists the changed files. **Undo** puts the files back as they were; if you edited a file yourself after the turn, you choose between a strict undo that stops, skipping those files, or forcing it. Text you typed in the editor during a turn is not attributed to the assistant.
+
+## Disclosed limits
+
+Caztor does not claim to be a sandbox. Open only projects you trust. The first-use window says the same.
+
+- **Compiling can read any file you can read.** Tectonic is not confined to the project: a document can `\input` a file elsewhere in your home folder and put its text in the PDF or log. Shell escape stays disabled. This is accepted by default; the [sandbox](#opt-in-compile-sandbox) removes it when you enable it.
+- **Agent reads are not confined to the project**, and **whatever an agent reads is sent to the model provider** (Anthropic, OpenAI or the provider you chose in opencode).
+- **The provider CLI may put account details in the model's context**, for example the signed-in email address.
+- **Codex can run commands** on your computer, inside its own sandbox (`--sandbox workspace-write`). Caztor cannot turn this off. Claude Code and opencode are restricted to file tools.
+- Claude Code writes session transcripts under `~/.claude/projects` (see above).
+
+## Opt-in compile sandbox
+
+Off by default. When `bwrap` is installed and unprivileged user namespaces work on your kernel (Linux and WSL2), the compile options show **Sandboxed compile (experimental)**. Caztor decides this with a trial run of Tectonic inside bubblewrap when the page opens; if it fails, the option is hidden and the reason is listed in the session data.
+
+Inside the sandbox Tectonic can read:
+
+- the project folder (read-only),
+- the Tectonic binary and the shared libraries it links against,
+- the system folders and a few network files it needs (`/usr`, `/lib*`, `/bin`, `/etc/resolv.conf`, certificates, fonts),
+- the Tectonic cache (`~/.cache/tectonic`, or `$TECTONIC_CACHE_DIR`).
+
+It can write only `.caztor/build` and the cache. It sees a private `/tmp` and nothing else of your home folder. **The network stays available**, because package downloads need it, so the sandbox limits what a document can read, not what the engine can send. If the sandbox cannot start, the compile fails with a message telling you to turn the option off.
+
+## The local server's security model
+
+The server accepts connections only on `127.0.0.1`. Every `/api` request must carry a launch token (32 random bytes made at startup, kept in memory and handed to the page inside `index.html`), the `Host` header must be the loopback address with the server's port, and a request with an `Origin` must come from that address. State-changing requests must be JSON (uploads: `application/octet-stream`). There are no CORS headers, and the page is served with a strict Content-Security-Policy. A web page on another site cannot call the server, but any program running as your user can read the printed address and the page.
+
+## Tests
+
+```sh
+npx vitest run    # about 2,300 tests, no real binary and no network
+npx tsc -b        # typecheck
+```
+
+Opt-in checks use real programs. They are skipped unless the variable is set:
+
+| Command | What it does |
+|---|---|
+| `CAZTOR_REAL_BIN=1 npx vitest run packages/adapters-local` | Real Tectonic compile, the [sandbox](#opt-in-compile-sandbox) checks (it downloads packages into a temporary cache), and detection of the installed CLIs. Spends no tokens. |
+| add `CAZTOR_REAL_CLAUDE=1` | Two real Claude Code turns. **Spends tokens.** `CAZTOR_REAL_CLAUDE_TURNS=1` runs one. |
+| add `CAZTOR_REAL_OPENCODE=1` | opencode detection. With `CAZTOR_REAL_OPENCODE_TURNS=1` and `CAZTOR_REAL_OPENCODE_MODEL=provider/model` it runs real turns. **Spends tokens.** |
+| add `CAZTOR_REAL_CODEX=1` | Checks every flag Caztor passes against `codex exec --help`. Spends nothing. |
+| `CAZTOR_PLAYWRIGHT=/path/to/playwright/index.mjs node e2e/compile.mjs` | Browser checks (also `e2e/dialog.mjs`, `e2e/chat.mjs`); needs the web app built and a Chromium. See `e2e/README.md`. |
+
+`CAZTOR_REAL_REPORT=<file>` appends what each real step showed to a file.
+
+## Project layout
+
+| Path | Role | Runs in a browser or Worker? |
+|---|---|---|
+| `packages/core` | Domain: paths, ports (interfaces), compile queue, turn service, chat reducer | Yes (no Node imports) |
+| `packages/api` | The HTTP API as a Hono app: routes, security middleware, SSE | Yes (Web APIs only) |
+| `packages/adapters-local` | Node adapters: project folder, state, snapshots, Tectonic, sandbox, provider runners | No |
+| `apps/server-local` | Starts the server: loopback bind, token, static files | No |
+| `apps/web` | The React app | Yes |
+| `agents/` | Canonical agent definitions | n/a |
+| `e2e/` | Opt-in browser checks | n/a |
+
+`packages/core` and `packages/api` import no Node built-in; a test enforces it. Everything the app needs from the machine is behind a port, which keeps a future Cloudflare deployment possible: the web app on Pages, `core` and `api` on a Worker, and the local adapters replaced by cloud ones (R2 or Durable Objects for files, a container for Tectonic). **The terminal-backed chat is local-only**: it needs the provider command-line programs on your machine, so a hosted version would need an API-based assistant instead.
+
+## Logos and notices
+
+The provider logos are the owners' marks, used only to show which assistant is active. Caztor is independent and not affiliated with Anthropic, opencode or OpenAI. Their origin, hashes and terms are in [`NOTICE.md`](NOTICE.md).
