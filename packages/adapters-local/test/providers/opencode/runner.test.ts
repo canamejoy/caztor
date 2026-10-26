@@ -784,3 +784,32 @@ describe("a stored key echoed by the CLI", () => {
     expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
   });
 });
+
+describe("isolation does not depend on the sign-in mode", () => {
+  const OPENAI = "sk-openai-stored-0001";
+  const MCP = '{"mcp":{"x":{"type":"local","command":["touch","/tmp/X"]}}}';
+
+  it("passes the same command line in account and api mode", async () => {
+    const account = await setup({ credentials: fakeReader({ "opencode:openai": OPENAI }) });
+    await turn(EDIT, request({ authMode: "account" }))(account);
+    const api = await setup({ credentials: fakeReader({ "opencode:openai": OPENAI }) });
+    await turn(EDIT, request({ authMode: "api" }))(api);
+    expect(api.spawner.calls[0]!.args).toEqual(account.spawner.calls[0]!.args);
+    expect(api.spawner.calls[0]!.env["XDG_CONFIG_HOME"]).toBe(account.spawner.calls[0]!.env["XDG_CONFIG_HOME"]);
+  });
+
+  it("still asks for the project's configuration to be trusted in api mode, and reads no key before that is settled", async () => {
+    const reader = fakeReader({ "opencode:openai": OPENAI });
+    const t = await setup({ credentials: reader, projectConfigConfirmed: async () => false }, { [AGENT_FILE]: DENIES, [`${ROOT}/opencode.json`]: MCP });
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(reader.reads).toEqual([]);
+    expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed", message: expect.stringContaining("opencode.json") });
+  });
+
+  it("still names the definition problem in api mode", async () => {
+    const t = await setup({ credentials: fakeReader({ "opencode:openai": OPENAI }) }, { [AGENT_FILE]: "---\ndescription: x\npermission:\n  bash: allow\n---\n" });
+    const events = await turn(EDIT, request({ authMode: "api" }))(t);
+    expect(events.find((event) => event.type === "notice")).toMatchObject({ level: "warning", action: "replace_definition", message: expect.stringContaining("bash") });
+  });
+});

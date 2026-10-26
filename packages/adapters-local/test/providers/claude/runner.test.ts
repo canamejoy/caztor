@@ -557,3 +557,35 @@ describe("a stored key echoed by the CLI", () => {
     expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
   });
 });
+
+describe("isolation does not depend on the sign-in mode", () => {
+  const STORED = "sk-stored-claude-key-0001";
+  const apiRequest = () => request({ authMode: "api" });
+
+  it("passes the same isolation flags in account and api mode", async () => {
+    const account = await setup({ credentials: fakeReader({ claude: STORED }) });
+    await turn(EDIT, request({ authMode: "account" }))(account);
+    const api = await setup({ credentials: fakeReader({ claude: STORED }) });
+    await turn(EDIT, apiRequest())(api);
+    expect(api.spawner.calls[0]!.args).toEqual(account.spawner.calls[0]!.args);
+  });
+
+  it("still asks for the project's configuration to be trusted in api mode, and reads no key before that is settled", async () => {
+    const reader = fakeReader({ claude: STORED });
+    const t = await setup({ credentials: reader, projectConfigConfirmed: async () => false }, { [`${ROOT}/.mcp.json`]: "{}" });
+    t.spawner.enqueue(EDIT);
+    const events = await collect(t.runner.runTurn(apiRequest(), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(reader.reads).toEqual([]);
+    expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed" });
+  });
+
+  it("still aborts on a tool outside the allowed set in api mode, and the message holds no key", async () => {
+    const t = await setup({ credentials: fakeReader({ claude: STORED }) });
+    const init = `${JSON.stringify({ type: "system", subtype: "init", session_id: "s1", tools: ["Read", "Bash"], mcp_servers: [] })}\n`;
+    const events = await turn({ stdout: [init] }, apiRequest())(t);
+    expect(events).toContainEqual({ type: "error", code: "isolation_failed", message: expect.stringContaining("Bash") });
+    expect(JSON.stringify(events)).not.toContain(STORED);
+    expect(t.spawner.signals).toEqual(["SIGTERM"]);
+  });
+});
