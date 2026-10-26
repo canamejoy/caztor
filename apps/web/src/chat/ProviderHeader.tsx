@@ -39,9 +39,15 @@ export function ProviderHeader({ listing, running, onSelect, onModel, onNewChat 
       </div>
       <div className="provider-header__choices">
         <ProviderSelect providers={listing.providers} selected={listing.selected} disabled={running} onSelect={onSelect} />
-        {active === undefined || !active.installed ? null : <ModelSelect provider={active} disabled={running} onChange={(model) => onModel(active.id, model)} />}
+        {active === undefined || !active.installed || active.supportsModel === false ? null : <ModelSelect provider={active} disabled={running} onChange={(model) => onModel(active.id, model)} />}
       </div>
       {active?.versionWarning === undefined ? null : <p className="provider-header__warning">{active.versionWarning}</p>}
+      {active?.note === undefined ? null : <p className="provider-header__note">{active.note}</p>}
+      {active?.id !== "codex" ? null : (
+        <p role="note" aria-label="Codex runs commands" className="provider-header__warning">
+          Codex can run commands on this computer inside its own sandbox, which limits where it can write. Caztor cannot turn this off.
+        </p>
+      )}
     </div>
   );
 }

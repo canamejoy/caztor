@@ -167,6 +167,46 @@ describe("ChatPanel header", () => {
     await waitFor(() => expect(fake.chat.rechecks).toBe(1));
   });
 
+  it("tells the user that Codex can run commands inside its own sandbox, also while Codex is unavailable", async () => {
+    await setup({
+      providers: {
+        selected: "codex",
+        providers: [
+          { id: "claude", installed: true, requiresModel: false, model: null },
+          { id: "codex", installed: false, unavailableReason: "codex was not found on your PATH.", requiresModel: false, supportsModel: false, model: null },
+        ],
+      },
+    });
+    const disclosure = screen.getByRole("note", { name: "Codex runs commands" });
+    expect(disclosure).toHaveTextContent("Codex can run commands on this computer inside its own sandbox");
+    expect(disclosure).toHaveTextContent("Caztor cannot turn this off");
+  });
+
+  it("shows no command disclosure for the other providers", async () => {
+    await setup();
+    expect(screen.queryByRole("note", { name: "Codex runs commands" })).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: "opencode" }));
+    expect(screen.queryByRole("note", { name: "Codex runs commands" })).toBeNull();
+  });
+
+  it("shows the note a provider carries, and hides the model setting of one that takes no model", async () => {
+    await setup({
+      providers: {
+        selected: "opencode",
+        providers: [
+          { id: "claude", installed: true, requiresModel: false, model: null },
+          { id: "opencode", installed: true, requiresModel: true, note: "Models from providers you defined yourself are not available here: ollama.", model: "a/b" },
+          { id: "codex", installed: true, requiresModel: false, supportsModel: false, model: null },
+        ],
+      },
+    });
+    expect(screen.getByText("Models from providers you defined yourself are not available here: ollama.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Model" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: "Codex" }));
+    expect(screen.queryByRole("textbox", { name: "Model" })).toBeNull();
+    expect(screen.queryByText(/ollama/)).toBeNull();
+  });
+
   it("does not let the provider change while a turn runs", async () => {
     const { fake } = await setup();
     await userEvent.type(box(), "Go{Enter}");

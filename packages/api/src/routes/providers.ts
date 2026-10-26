@@ -52,6 +52,8 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
         ...(status.versionWarning === undefined ? {} : { versionWarning: status.versionWarning }),
         ...(status.models === undefined ? {} : { models: status.models }),
         requiresModel: status.requiresModel,
+        ...(status.supportsModel === false ? { supportsModel: false } : {}),
+        ...(status.note === undefined ? {} : { note: status.note }),
         model: state.models[status.provider] ?? null,
       })),
     });

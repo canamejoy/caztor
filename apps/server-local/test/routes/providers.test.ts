@@ -15,6 +15,8 @@ interface ProviderList {
     versionWarning?: string;
     models?: string[];
     requiresModel: boolean;
+    supportsModel?: boolean;
+    note?: string;
     model: string | null;
   }>;
 }
@@ -49,6 +51,15 @@ describe("GET /api/providers", () => {
     expect(list.providers[1]).toMatchObject({ id: "opencode", installed: true, requiresModel: true, model: "free/model" });
     expect(list.providers[2]).toMatchObject({ id: "codex", installed: false, requiresModel: false, model: null });
     expect(list.providers[2]?.unavailableReason).toMatch(/not available yet/i);
+  });
+
+  it("passes on a note, and that a provider takes no model", async () => {
+    const h = chatHarness();
+    h.runners.claude.status = { provider: "claude", installed: true, requiresModel: false, supportsModel: false, note: "Something to know." };
+    const list = (await (await h.call("GET", "/api/providers")).json()) as ProviderList;
+    expect(list.providers[0]).toEqual({ id: "claude", installed: true, requiresModel: false, supportsModel: false, note: "Something to know.", model: null });
+    expect(list.providers[1]).not.toHaveProperty("supportsModel");
+    expect(list.providers[1]).not.toHaveProperty("note");
   });
 
   it("shows the reason an installed-looking provider is unavailable", async () => {

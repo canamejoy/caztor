@@ -57,6 +57,10 @@ export interface ProviderInfo {
   /** Models the CLI offers, when it can list them. */
   models?: string[];
   requiresModel: boolean;
+  /** False when the CLI offers no way to choose a model, so the model setting is not shown. */
+  supportsModel?: boolean;
+  /** Something to know about this provider that is not an error. */
+  note?: string;
   /** The model chosen for this project, if any. */
   model: string | null;
 }
