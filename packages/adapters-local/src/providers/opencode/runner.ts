@@ -85,6 +85,9 @@ export interface OpencodeRunnerOptions {
   tap?: (line: string) => void;
 }
 
+/** Listing the models takes seconds and a turn detects first, so the list is kept this long. */
+const MODELS_CACHE_MS = 30_000;
+
 const providersOf = (models: string[]): Set<string> => new Set(models.map((model) => model.slice(0, model.indexOf("/"))));
 
 /** A tool the agent must not have used: a finished call outside the allowed set, or a name that is not the CLI's own. */
@@ -105,6 +108,7 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
   const env = buildOpencodeEnv(options.env, root);
   let binary: string | null = null;
   let current: ChildHandle | null = null;
+  let listed: { at: number; models: string[] | null; hidden: string[] } | null = null;
 
   async function locate(): Promise<string | null> {
     binary ??= await resolveBinary(fs, "opencode", options.env["PATH"]);
@@ -199,11 +203,15 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
       if (version === null) return unavailable(`opencode answered --version with output that was not recognised: "${probed.output.trim().split("\n")[0]?.slice(0, 100) ?? ""}"`);
 
       // The models the isolated agent can use, and the ones the user's own setup would add (which isolation hides).
-      const base = pick(options.env, [...OPENCODE_ENV_NAMES, ...OPENCODE_CREDENTIAL_NAMES]);
-      const empty = { ...base, XDG_CONFIG_HOME: `${(options.env["TMPDIR"] ?? "/tmp").replace(/\/+$/, "")}/caztor-opencode-empty-config`, OPENCODE_DISABLE_CLAUDE_CODE: "1", NO_COLOR: "1" };
-      const own = { ...base, ...pick(options.env, ["XDG_CONFIG_HOME"]), NO_COLOR: "1" };
-      const [models, ownModels] = await Promise.all([listModels(["--pure"], empty, file), listModels([], own, file)]);
-      const hidden = models === null || ownModels === null ? [] : [...providersOf(ownModels)].filter((provider) => !providersOf(models).has(provider)).sort();
+      if (listed === null || clock.now() - listed.at >= MODELS_CACHE_MS) {
+        const base = pick(options.env, [...OPENCODE_ENV_NAMES, ...OPENCODE_CREDENTIAL_NAMES]);
+        const empty = { ...base, XDG_CONFIG_HOME: `${(options.env["TMPDIR"] ?? "/tmp").replace(/\/+$/, "")}/caztor-opencode-empty-config`, OPENCODE_DISABLE_CLAUDE_CODE: "1", NO_COLOR: "1" };
+        const own = { ...base, ...pick(options.env, ["XDG_CONFIG_HOME"]), NO_COLOR: "1" };
+        const [models, ownModels] = await Promise.all([listModels(["--pure"], empty, file), listModels([], own, file)]);
+        const hidden = models === null || ownModels === null ? [] : [...providersOf(ownModels)].filter((provider) => !providersOf(models).has(provider)).sort();
+        listed = { at: clock.now(), models, hidden };
+      }
+      const { models, hidden } = listed;
       return {
         provider: "opencode",
         installed: true,

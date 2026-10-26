@@ -12,6 +12,7 @@ import {
   type ProcessSpawner,
   createAgentsMdVisibility,
   createClaudeRunner,
+  createOpencodeRunner,
 } from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
 import { createCompileCoordinator, type AgentRunnerPort, type ProviderId } from "@caztor/core";
@@ -104,8 +105,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     state,
     clock: systemClock,
     userWrites,
-    // Claude Code is the one real provider so far; opencode and codex stay unavailable until their adapters exist.
+    // codex stays unavailable until its adapter exists.
     runners: options.runners ?? {
+      opencode: createOpencodeRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env }),
       claude: createClaudeRunner({
         fs: options.fs,
         spawner,

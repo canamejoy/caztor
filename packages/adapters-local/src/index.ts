@@ -23,3 +23,5 @@ export type { ChatHistoryOptions } from "./chat-history.ts";
 export { createAgentsMdVisibility } from "./agents-md.ts";
 export { createClaudeRunner, CLAUDE_ISOLATION_TIER, CLAUDE_TESTED_VERSION, ALLOWED_TOOLS as CLAUDE_ALLOWED_TOOLS } from "./providers/claude/runner.ts";
 export type { ClaudeIsolationTier, ClaudeRunnerOptions } from "./providers/claude/runner.ts";
+export { createOpencodeRunner, OPENCODE_ISOLATION_TIER, OPENCODE_TESTED_VERSION, OPENCODE_ALLOWED_TOOLS } from "./providers/opencode/runner.ts";
+export type { OpencodeIsolationTier, OpencodeRunnerOptions } from "./providers/opencode/runner.ts";

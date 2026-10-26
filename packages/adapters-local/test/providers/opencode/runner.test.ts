@@ -505,6 +505,23 @@ describe("detection", () => {
     expect(status).not.toHaveProperty("note");
   });
 
+  it("lists the models again only after half a minute, because a turn checks the CLI first and listing takes seconds", async () => {
+    const t = await setup();
+    const listing = (text: string): ChildScript[] => [{ stdout: [text], exit: ok }, { stdout: [text], exit: ok }];
+    t.spawner.enqueue(version);
+    for (const script of listing(MODELS_ISOLATED)) t.spawner.enqueue(script);
+    const first = await t.runner.detect();
+    t.spawner.enqueue(version);
+    const second = await t.runner.detect();
+    expect(t.spawner.calls.map((call) => call.args)).toEqual([["--version"], ["--pure", "models"], ["models"], ["--version"]]);
+    expect(second).toEqual(first);
+    t.clock.advance(30_000);
+    t.spawner.enqueue(version);
+    for (const script of listing("openai/gpt-5.9\n")) t.spawner.enqueue(script);
+    expect(await t.runner.detect()).toMatchObject({ models: ["openai/gpt-5.9"] });
+    expect(t.spawner.calls).toHaveLength(7);
+  });
+
   it("ignores lines of the list that are not a model, such as log lines", async () => {
     const { status } = await detect([version, { stdout: ["INFO starting\nopenai/gpt-5.5\n\n  \nnot a model line\n"], exit: ok }, { stdout: [""], exit: ok }]);
     expect(status).toMatchObject({ models: ["openai/gpt-5.5"] });
