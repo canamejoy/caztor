@@ -1,8 +1,8 @@
 import { parseModel } from "@caztor/core";
 import type { AgentEvent, AgentRunnerPort, ProviderStatus, TurnRequest } from "@caztor/core";
 import { AGENT_NAME } from "../../agent-definition.ts";
-import type { ChildHandle, Clock, FileSystem, ProcessSpawner, SpawnSpec } from "../../infra.ts";
-import { createLineSplitter } from "../lines.ts";
+import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
+import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { resolveBinary } from "../resolve-binary.ts";
 import { createClaudeMapper } from "./mapper.ts";
 import type { ClaudeInit } from "./mapper.ts";
@@ -20,12 +20,7 @@ export const CLAUDE_ISOLATION_TIER: ClaudeIsolationTier = "I1";
 /** The CLI version the flags and the stream were checked against; an older one gets a warning. */
 export const CLAUDE_TESTED_VERSION = "2.1.296";
 
-/** After a stop, SIGINT goes first; SIGTERM follows after `term` ms and SIGKILL `kill` ms after that. */
-export const STOP_ESCALATION_MS = { term: 3000, kill: 2000 } as const;
-const PROBE_LIMIT_MS = 5000;
-/** A process that is still running this long after its result is ended. */
-const LINGER_MS = 2000;
-const STDERR_TAIL_CHARS = 4096;
+export { STOP_ESCALATION_MS };
 const MAX_AGENT_JSON_CHARS = 100_000;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
 
@@ -90,11 +85,6 @@ function isOlder(version: [number, number, number], than: string): boolean {
   }
   return false;
 }
-
-const failed = (code: Extract<AgentEvent, { type: "error" }>["code"], message: string): AgentEvent[] => [
-  { type: "error", code, message },
-  { type: "done", reason: "failed" },
-];
 
 /**
  * The Claude Code adapter: starts `claude -p` without a shell, with the prompt on stdin and only an allowlisted
@@ -197,116 +187,17 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
     }
     yield* prepared.notices;
 
-    let child: ChildHandle;
-    const spec: SpawnSpec = { file, args: prepared.args, cwd: root, env, stdin: req.prompt };
-    try {
-      child = spawner.spawn(spec);
-    } catch {
-      yield* failed("not_installed", "Claude Code could not be started. Is it installed?");
-      return;
-    }
-    current = child;
-
-    let exited = false;
-    const exit = child.exit.then(
-      (result) => ({ result }),
-      (error: unknown) => ({ error }),
-    );
-    const timers: Array<() => void> = [];
-    const schedule = (fn: () => void, ms: number) => void timers.push(clock.setTimeout(fn, ms));
-    void exit.then(() => {
-      exited = true;
-      for (const cancel of timers.splice(0)) cancel();
+    yield* drive({
+      spawner,
+      clock,
+      spec: { file, args: prepared.args, cwd: root, env, stdin: req.prompt },
+      signal,
+      mapper: createClaudeMapper({ root }),
+      notStarted: "Claude Code could not be started. Is it installed?",
+      tap: options.tap,
+      check: (outcome) => (outcome.init === undefined ? null : isolationProblem(outcome.init)),
+      onChild: (child) => void (current = child),
     });
-    /** SIGTERM now, SIGKILL later: for a process that must go and has no one waiting on it. */
-    const terminate = () => {
-      if (exited) return;
-      child.killGroup("SIGTERM");
-      schedule(() => child.killGroup("SIGKILL"), STOP_ESCALATION_MS.kill);
-    };
-    const onAbort = () => {
-      if (exited) return;
-      child.killGroup("SIGINT");
-      schedule(() => {
-        child.killGroup("SIGTERM");
-        schedule(() => child.killGroup("SIGKILL"), STOP_ESCALATION_MS.kill);
-      }, STOP_ESCALATION_MS.term);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
-
-    let stderrTail = "";
-    const errors = (async () => {
-      const decoder = new TextDecoder();
-      try {
-        for await (const chunk of child.stderr) stderrTail = (stderrTail + decoder.decode(chunk, { stream: true })).slice(-STDERR_TAIL_CHARS);
-      } catch {
-        // No error output.
-      }
-    })();
-
-    const mapper = createClaudeMapper({ root });
-    const splitter = createLineSplitter();
-    let ended = false;
-    /** The events to pass on; after a stop the CLI's own error and done are replaced by one cancelled done. */
-    const pass = (events: AgentEvent[]): AgentEvent[] => {
-      const out: AgentEvent[] = [];
-      for (const event of events) {
-        if (signal.aborted && (event.type === "error" || event.type === "done")) continue;
-        out.push(event);
-        if (event.type === "done") ended = true;
-      }
-      return out;
-    };
-
-    try {
-      reading: for await (const chunk of child.stdout) {
-        const lines = splitter.push(chunk);
-        if (splitter.dropped() > 0) yield* pass(mapper.oversize());
-        for (const text of lines) {
-          options.tap?.(text);
-          const outcome = mapper.feed(text);
-          yield* pass(outcome.events);
-          if (outcome.init !== undefined) {
-            const problem = isolationProblem(outcome.init);
-            if (problem !== null) {
-              terminate();
-              yield* failed("isolation_failed", problem);
-              ended = true;
-              return;
-            }
-          }
-          if (outcome.fatal) {
-            terminate();
-            ended = true;
-            return;
-          }
-          if (ended) {
-            // The CLI normally exits at once; one that lingers is ended.
-            schedule(terminate, LINGER_MS);
-            break reading;
-          }
-        }
-      }
-      const last = splitter.rest();
-      if (!ended && last !== "") yield* pass(mapper.feed(last).events);
-      if (ended) return;
-
-      const outcome = await exit;
-      await errors;
-      if ("error" in outcome && !signal.aborted) {
-        yield* failed("not_installed", "Claude Code could not be started. Is it installed?");
-        ended = true;
-        return;
-      }
-      yield* pass(mapper.finish({ cancelled: signal.aborted, stderrTail }));
-      if (!ended) yield { type: "done", reason: "cancelled" };
-      ended = true;
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-      if (current === child) current = null;
-      if (!ended && !exited) terminate();
-    }
   }
 
   return {
@@ -321,51 +212,17 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
       const unavailable = (unavailableReason: string): ProviderStatus => ({ provider: "claude", installed: false, unavailableReason, requiresModel: false });
       const file = await locate();
       if (file === null) return unavailable("Claude Code was not found on the PATH.");
-      let child: ChildHandle;
-      try {
-        child = spawner.spawn({ file, args: ["--version"], cwd: root, env });
-      } catch (error) {
-        return unavailable(`Claude Code could not be started${error instanceof Error ? `: ${error.message}` : "."}`);
-      }
-      let output = "";
-      let errorOutput = "";
-      const read = async (stream: AsyncIterable<Uint8Array>, add: (text: string) => void) => {
-        const decoder = new TextDecoder();
-        try {
-          for await (const chunk of stream) add(decoder.decode(chunk, { stream: true }));
-        } catch {
-          // Treated as no output.
-        }
+      const probed = await probe({ spawner, clock, file, args: ["--version"], cwd: root, env, label: "Claude Code" });
+      if (!probed.ok) return unavailable(probed.reason);
+      const version = versionOf(probed.output);
+      if (version === null) return unavailable(`Claude Code answered --version with output that was not recognised: "${probed.output.trim().split("\n")[0]?.slice(0, 100) ?? ""}"`);
+      return {
+        provider: "claude",
+        installed: true,
+        version: version.join("."),
+        requiresModel: false,
+        ...(isOlder(version, CLAUDE_TESTED_VERSION) ? { versionWarning: `Caztor was tested with Claude Code ${CLAUDE_TESTED_VERSION} or newer; this version may behave differently.` } : {}),
       };
-      const collected = Promise.all([read(child.stdout, (text) => void (output += text)), read(child.stderr, (text) => void (errorOutput += text))]);
-      let timedOut = false;
-      const cancelLimit = clock.setTimeout(() => {
-        timedOut = true;
-        child.killGroup("SIGTERM");
-      }, PROBE_LIMIT_MS);
-      try {
-        const result = await child.exit;
-        await collected;
-        if (timedOut) return unavailable("Claude Code did not answer --version within 5 seconds.");
-        if (result.code !== 0) {
-          const detail = errorOutput.trim().split("\n").at(-1)?.slice(0, 200) ?? "";
-          return unavailable(`Claude Code was found but failed to run (exit code ${result.code ?? "none"})${detail === "" ? "" : `: ${detail}`}`);
-        }
-        const version = versionOf(output);
-        if (version === null) return unavailable(`Claude Code answered --version with output that was not recognised: "${output.trim().split("\n")[0]?.slice(0, 100) ?? ""}"`);
-        return {
-          provider: "claude",
-          installed: true,
-          version: version.join("."),
-          requiresModel: false,
-          ...(isOlder(version, CLAUDE_TESTED_VERSION) ? { versionWarning: `Caztor was tested with Claude Code ${CLAUDE_TESTED_VERSION} or newer; this version may behave differently.` } : {}),
-        };
-      } catch (error) {
-        if (timedOut) return unavailable("Claude Code did not answer --version within 5 seconds.");
-        return unavailable(`Claude Code could not be started${error instanceof Error ? `: ${error.message}` : "."}`);
-      } finally {
-        cancelLimit();
-      }
     },
   };
 }
