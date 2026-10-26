@@ -132,6 +132,8 @@ try {
 
     // 2. Streaming with tool card, changed files and undo (strict).
     await send("please edit the title");
+    // The first message of a project that never chose a provider saves the shown choice first; the log appears after that.
+    await log.waitFor({ timeout: 5000 });
     const grew = await page.evaluate(
       () =>
         new Promise((resolve) => {
@@ -219,6 +221,17 @@ try {
     await chat.getByRole("radio", { name: "Codex" }).click();
     await chat.getByRole("heading", { name: /Codex is not available/ }).waitFor({ timeout: 5000 });
     check("an unavailable provider shows its reason and a re-check", (await chat.getByText(/not available yet/).count()) >= 1 && (await chat.getByRole("button", { name: "Check again" }).count()) === 1 && (await box.isDisabled()));
+    check("selecting Codex shows the disclosure that it can run commands in its sandbox", (await chat.getByRole("note", { name: "Codex runs commands" }).innerText()).includes("inside its own sandbox"));
+    const codexLogo = chat.getByRole("group", { name: "Assistant" }).getByRole("img", { name: "Codex" }).first();
+    check("the Codex logo file loads from this origin", await codexLogo.evaluate((image) => image.complete && image.naturalWidth > 0));
+    const dot = await chat.getByRole("radio", { name: "Codex" }).locator(".provider-select__flag").boundingBox();
+    const mark = await chat.getByRole("radio", { name: "Codex" }).getByRole("img").boundingBox();
+    check("the unavailable dot does not overlap the Codex logo", dot !== null && mark !== null && (dot.x >= mark.x + mark.width || dot.y >= mark.y + mark.height || dot.x + dot.width <= mark.x || dot.y + dot.height <= mark.y));
+    await page.screenshot({ path: join(outDir, "05-codex-unavailable-light.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await pause(400);
+    await page.screenshot({ path: join(outDir, "06-codex-unavailable-dark.png") });
+    await page.emulateMedia({ colorScheme: "light" });
     await chat.getByRole("radio", { name: "opencode" }).click();
     await box.waitFor();
     await send("hello opencode");
