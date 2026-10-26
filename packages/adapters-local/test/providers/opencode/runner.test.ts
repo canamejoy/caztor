@@ -522,6 +522,23 @@ describe("detection", () => {
     expect(t.spawner.calls).toHaveLength(7);
   });
 
+  it("gives the model listing 15 seconds, because it takes longer on a busy machine, and goes on without a list after that", async () => {
+    const t = await setup();
+    t.spawner.enqueue(version);
+    t.spawner.enqueue({});
+    t.spawner.enqueue({ stdout: [MODELS_GLOBAL], exit: ok });
+    const pending = t.runner.detect();
+    await vi.waitFor(() => expect(t.spawner.calls).toHaveLength(3));
+    t.clock.advance(5000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(t.spawner.signals).toEqual([]);
+    t.clock.advance(10_000);
+    const status = await pending;
+    expect(t.spawner.signals).toEqual(["SIGTERM"]);
+    expect(status).toMatchObject({ installed: true, version: "1.19.0", requiresModel: true });
+    expect(status).not.toHaveProperty("models");
+  });
+
   it("ignores lines of the list that are not a model, such as log lines", async () => {
     const { status } = await detect([version, { stdout: ["INFO starting\nopenai/gpt-5.5\n\n  \nnot a model line\n"], exit: ok }, { stdout: [""], exit: ok }]);
     expect(status).toMatchObject({ models: ["openai/gpt-5.5"] });

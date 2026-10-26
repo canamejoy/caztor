@@ -87,6 +87,8 @@ export interface OpencodeRunnerOptions {
 
 /** Listing the models takes seconds and a turn detects first, so the list is kept this long. */
 const MODELS_CACHE_MS = 30_000;
+/** The listing starts the CLI twice at once, which takes longer on a busy machine than `--version` does. */
+const MODELS_LIMIT_MS = 15_000;
 
 const providersOf = (models: string[]): Set<string> => new Set(models.map((model) => model.slice(0, model.indexOf("/"))));
 
@@ -180,7 +182,7 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
 
   /** The model names `opencode models` prints, or null when it cannot be read. */
   async function listModels(extra: string[], listEnv: Record<string, string>, file: string): Promise<string[] | null> {
-    const result = await probe({ spawner, clock, file, args: [...extra, "models"], cwd: root, env: listEnv, label: "opencode" });
+    const result = await probe({ spawner, clock, file, args: [...extra, "models"], cwd: root, env: listEnv, label: "opencode", limitMs: MODELS_LIMIT_MS });
     if (!result.ok) return null;
     return [...new Set(result.output.split("\n").map((line) => line.trim()).filter((line) => MODEL_LINE.test(line)))].sort();
   }
