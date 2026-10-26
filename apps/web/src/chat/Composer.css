@@ -36,18 +36,17 @@
 
 .composer__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
 }
 
 .composer__hint {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
+  order: -1;
+  flex: 1 1 100%;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .composer__button {

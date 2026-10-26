@@ -51,6 +51,30 @@ describe("ChatController load", () => {
     expect(controller.getSnapshot().providers).not.toBeNull();
   });
 
+  it("chooses the first installed provider when the project has no choice yet, claude first", async () => {
+    const { fake, controller } = setup({
+      providers: {
+        selected: null,
+        providers: [
+          { id: "opencode", installed: true, requiresModel: true, model: null },
+          { id: "claude", installed: true, requiresModel: false, model: null },
+          { id: "codex", installed: false, unavailableReason: "no", requiresModel: false, model: null },
+        ],
+      },
+    });
+    await controller.load();
+    expect(fake.calls).toContain("selectProvider claude");
+    expect(controller.getSnapshot().providers?.selected).toBe("claude");
+    expect(fake.calls).toContain("chatHistory claude");
+  });
+
+  it("leaves the choice empty when no provider is installed", async () => {
+    const { fake, controller } = setup({ providers: { selected: null, providers: [{ id: "claude", installed: false, unavailableReason: "no", requiresModel: false, model: null }] } });
+    await controller.load();
+    expect(controller.getSnapshot().providers?.selected).toBeNull();
+    expect(fake.calls.some((call) => call.startsWith("selectProvider"))).toBe(false);
+  });
+
   it("follows a turn that is already running after a page reload, without duplicating what it shows", async () => {
     const { fake, controller } = setup();
     fake.chat.history.claude = history({ running: true, currentTurnId: "t1" });

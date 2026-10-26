@@ -24,8 +24,11 @@ export function ProviderHeader({ listing, running, onSelect, onModel, onNewChat 
         <div className="provider-header__identity">
           {active === undefined ? null : <ProviderLogo provider={active.id} size="large" />}
           {active === undefined ? null : (
-            <span className={`provider-header__state${active.installed ? "" : " provider-header__state--off"}`}>
-              {active.installed ? (active.version === undefined ? "Ready" : `Ready, version ${active.version}`) : "Not available"}
+            <span
+              className={`provider-header__state${active.installed ? "" : " provider-header__state--off"}`}
+              {...(active.version === undefined ? {} : { title: `Version ${active.version}` })}
+            >
+              {active.installed ? "Ready" : "Not available"}
             </span>
           )}
         </div>

@@ -31,6 +31,8 @@ export interface ChatViewState {
   drafts: Partial<Record<ProviderId, string>>;
 }
 
+/** The order in which an unchosen provider is picked. */
+const FIRST_CHOICE: readonly ProviderId[] = ["claude", "opencode", "codex"];
 const FIRST_RETRY_MS = 500;
 const LONGEST_RETRY_MS = 5000;
 const MAX_RECONNECTS = 8;
@@ -105,7 +107,10 @@ export class ChatController {
   async load(): Promise<void> {
     this.patch({ loading: true, loadError: null });
     try {
-      const providers = await this.api.listProviders();
+      let providers = await this.api.listProviders();
+      // A project that never chose gets the first provider that can run, so the chat is usable at once.
+      const first = providers.selected === null ? FIRST_CHOICE.find((id) => providers.providers.some((p) => p.id === id && p.installed)) : undefined;
+      if (first !== undefined) providers = await this.api.selectProvider(first);
       this.patch({ providers });
       await this.loadHistory(providers.selected);
     } catch (error) {

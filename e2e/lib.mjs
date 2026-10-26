@@ -23,8 +23,8 @@ export function makeProject(files) {
 }
 
 /** Starts the local server (the web app must be built) and resolves with its address and a function that stops it. */
-export function startServer(projectDir) {
-  const child = spawn(process.execPath, ["apps/server-local/src/main.ts", projectDir], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
+export function startServer(projectDir, { entry = "apps/server-local/src/main.ts", env = {} } = {}) {
+  const child = spawn(process.execPath, [entry, projectDir], { cwd: repo, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   return new Promise((resolveStart, reject) => {
     let output = "";
     const timer = setTimeout(() => reject(new Error(`The server did not start: ${output}`)), 15000);
