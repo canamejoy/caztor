@@ -119,7 +119,7 @@ describe.each(implementations)("undo of a turn: %s", (_name, create) => {
       t.userWrites.begin();
       await t.put("a.tex", "alpha by the agent");
       await t.store.write(rel("a.tex"), encode("alpha by both"), await hashOf("alpha by the agent"));
-      const writes = t.userWrites.end();
+      const writes = await t.userWrites.end();
       const listed = await t.snapshots.diff("t1", writes);
       expect(listed.map((file) => [file.path, file.mixed])).toEqual([["a.tex", true]]);
 

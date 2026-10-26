@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { createProjectStore, createStateStore, nodeFileSystem, systemClock, createUserWriteLog } from "@caztor/adapters-local";
+import { createProjectStore, createStateStore, nodeFileSystem, systemClock, createUserWriteLog, type FileSystem } from "@caztor/adapters-local";
 import { createApp, createEventHub, type ApiDeps } from "@caztor/api";
 import type { ProviderId } from "@caztor/core";
 import { afterEach } from "vitest";
@@ -47,7 +47,7 @@ export interface ChatHarness {
 }
 
 /** The real app over a real project folder with the real snapshot store, provisioner, history and turn service; only the agent CLIs are fake. */
-export function chatHarness(options: { claude?: boolean; opencode?: boolean } = {}): ChatHarness {
+export function chatHarness(options: { claude?: boolean; opencode?: boolean; /** Wraps the file system of the file API's store only, to hold a save at a chosen step. */ wrapStoreFs?: (fs: FileSystem) => FileSystem } = {}): ChatHarness {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "caztor-chat-")));
   dirs.push(root);
   const claude = createFakeRunner(root, "claude");
@@ -56,7 +56,7 @@ export function chatHarness(options: { claude?: boolean; opencode?: boolean } = 
   const userWrites = createUserWriteLog();
   const state = createStateStore({ fs: nodeFileSystem, root });
   const store = createProjectStore({
-    fs: nodeFileSystem,
+    fs: options.wrapStoreFs === undefined ? nodeFileSystem : options.wrapStoreFs(nodeFileSystem),
     root,
     userWrites,
     agentsMdCreatedByCaztor: async () => (await state.load()).provisioned["AGENTS.md"]?.createdByCaztor === true,

@@ -1,3 +1,4 @@
+import { hashBytes } from "@caztor/core";
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -610,5 +611,88 @@ describe("chat without agents wired", () => {
     expect(send.status).toBe(503);
     expect(await send.json()).toMatchObject({ error: "chat_unavailable" });
     expect((await h.call("GET", "/api/chat/history?provider=claude")).status).toBe(503);
+  });
+});
+
+describe("a user save that is on disk but not recorded yet when the turn ends", () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  /** Runs a turn in which the agent edits main.tex, and the user's save is held between its rename and its record while the agent finishes. */
+  async function raced() {
+    let armed = false;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let renamed: () => void = () => {};
+    const onDisk = new Promise<void>((resolve) => (renamed = resolve));
+    const h = chatHarness({
+      wrapStoreFs: (fs) => ({
+        ...fs,
+        async rename(from, to) {
+          await fs.rename(from, to);
+          if (armed && to.endsWith("main.tex")) {
+            renamed();
+            await gate;
+          }
+        },
+      }),
+    });
+    writeFileSync(join(h.root, "main.tex"), "base");
+    h.runners.claude.script = async function* ({ write, gate: agentGate }) {
+      write("main.tex", "agent");
+      yield { type: "text", messageId: "m", text: "Edited." };
+      await agentGate;
+      yield { type: "done", reason: "completed" };
+    };
+    const response = await h.call("POST", "/api/chat/turns", { body: { provider: "claude", prompt: "Edit" } });
+    const turnId = response.headers.get("x-caztor-turn-id")!;
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    let sawDone: () => void = () => {};
+    const doneSeen = new Promise<void>((resolve) => (sawDone = resolve));
+    const reading = (async () => {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) return parseFrames(text);
+        text += decoder.decode(chunk.value, { stream: true });
+        if (text.includes("event: done")) sawDone();
+      }
+    })();
+    await vi.waitFor(() => expect(read(h, "main.tex")).toBe("agent"));
+    armed = true;
+    const saving = h.store.write("main.tex" as never, encode("user"), (await hashBytes(encode("agent"))) as never);
+    await onDisk;
+    expect(read(h, "main.tex")).toBe("user");
+    h.runners.claude.release();
+    await doneSeen;
+    // The turn now works out its changed files and ends the recording; the save stays held until that has happened
+    // (a correct recorder waits for it, so this pause only makes the failure of a naive one certain).
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    release();
+    expect((await saving).ok).toBe(true);
+    const frames = await reading;
+    return { h, turnId, frames };
+  }
+
+  it("lists the file as changed by both, so it is a conflict and not a plain agent change", async () => {
+    const { frames } = await raced();
+    const summary = frames.at(-1)!.data as { files: Array<{ path: string; mixed: boolean }> };
+    expect(summary.files).toMatchObject([{ path: "main.tex", mixed: true }]);
+  });
+
+  it("keeps the user's save through a strict undo", async () => {
+    const { h, turnId } = await raced();
+    const response = await h.call("POST", `/api/chat/turns/${turnId}/undo`, { body: { mode: "strict" } });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "undo_conflict" });
+    expect(read(h, "main.tex")).toBe("user");
+  });
+
+  it("keeps the user's save through a skip_conflicts undo", async () => {
+    const { h, turnId } = await raced();
+    const response = await h.call("POST", `/api/chat/turns/${turnId}/undo`, { body: { mode: "skip_conflicts" } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "restored", skipped: ["main.tex"] });
+    expect(read(h, "main.tex")).toBe("user");
   });
 });

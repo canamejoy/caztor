@@ -35,8 +35,8 @@ export interface UserWriteRecording {
   begin(): void;
   /** What was saved so far, without stopping. */
   peek(): ReadonlyMap<RelPath, UserWrite>;
-  /** Stops recording and returns what was saved. */
-  end(): ReadonlyMap<RelPath, UserWrite>;
+  /** Waits for the saves still in flight, stops recording and returns what was saved. */
+  end(): Promise<ReadonlyMap<RelPath, UserWrite>>;
 }
 
 const sameWrites = (a: ReadonlyMap<RelPath, UserWrite>, b: ReadonlyMap<RelPath, UserWrite>): boolean =>
@@ -295,7 +295,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
    * The recorder keeps running until the comparison is done, so a save that lands between the agent's last event and the
    * list of changes still counts as the user's. If one landed during the comparison, it is made again with the final record.
    */
-  async function changedFiles(turn: Turn, endRecording: () => ReadonlyMap<RelPath, UserWrite>): Promise<ChangedFile[]> {
+  async function changedFiles(turn: Turn, endRecording: () => Promise<ReadonlyMap<RelPath, UserWrite>>): Promise<ChangedFile[]> {
     try {
       await deps.rescan();
     } catch {
@@ -303,7 +303,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     }
     const used = userWrites.peek();
     const files = await compare(turn, used);
-    const final = endRecording();
+    const final = await endRecording();
     return sameWrites(used, final) ? files : compare(turn, final);
   }
 
@@ -336,8 +336,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     try {
       const captured = await snapshots.capture(turn.id);
       if (!captured.ok) {
-        userWrites.end();
         recording = false;
+        await userWrites.end();
         failTurn(turn, "snapshot_failed", `The turn did not start because a snapshot of your project could not be taken: ${captured.error.message}`);
         return;
       }
@@ -363,7 +363,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       });
       emit(turn, { type: "files_changed", turnId: turn.id, files });
     } finally {
-      if (recording) userWrites.end();
+      if (recording) await userWrites.end();
     }
   }
 

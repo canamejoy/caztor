@@ -20,6 +20,70 @@ describe.each(implementations)("project store user-write attribution and modes: 
     return { ...box, project, store, log };
   }
 
+  describe("a save that is on disk but not recorded yet", () => {
+    /** A file system whose rename on `held` completes on disk, then waits: the window between the rename and the record. */
+    async function gated(held: string) {
+      const box = await setup();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let renamed: () => void = () => {};
+      const onDisk = new Promise<void>((resolve) => (renamed = resolve));
+      // A derived object, because a spread would drop the methods of a class instance.
+      const slow = Object.create(box.fs) as typeof box.fs;
+      slow.rename = async (from: string, to: string) => {
+        await box.fs.rename(from, to);
+        if (to.endsWith(held)) {
+          renamed();
+          await gate;
+        }
+      };
+      const store = createProjectStore({ fs: slow, root: box.project, userWrites: box.log });
+      return { ...box, store, release, onDisk };
+    }
+
+    it("makes ending the recording wait for the save, so the save is attributed to the user", async () => {
+      const { store, log, fs, project, release, onDisk } = await gated("a.tex");
+      await fs.writeFile(`${project}/a.tex`, encode("agent"));
+      log.begin();
+      const saving = store.write(rel("a.tex"), encode("user"), await hashOf("agent"));
+      await onDisk;
+      expect(await fs.readFile(`${project}/a.tex`)).toEqual(encode("user"));
+      let ended = false;
+      const ending = log.end().then((writes) => {
+        ended = true;
+        return writes;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(ended).toBe(false);
+      release();
+      expect((await saving).ok).toBe(true);
+      const writes = await ending;
+      expect(writes.get(rel("a.tex"))).toEqual({ first: await hashOf("agent"), last: await hashOf("user") });
+    });
+
+    it("waits for a rename and a removal in flight in the same way", async () => {
+      const { store, log, fs, project, release, onDisk } = await gated("moved.tex");
+      await fs.writeFile(`${project}/a.tex`, encode("one"));
+      log.begin();
+      const moving = store.rename(rel("a.tex"), rel("moved.tex"));
+      await onDisk;
+      const ending = log.end();
+      release();
+      await moving;
+      const writes = await ending;
+      expect(writes.get(rel("a.tex"))).toEqual({ first: await hashOf("one"), last: null });
+      expect(writes.get(rel("moved.tex"))).toEqual({ first: null, last: await hashOf("one") });
+    });
+
+    it("does not wait when nothing is in flight, and a failed save does not block the end", async () => {
+      const { store, log, fs, project } = await setup();
+      await fs.writeFile(`${project}/a.tex`, encode("one"));
+      log.begin();
+      expect((await store.write(rel("a.tex"), encode("x"), await hashOf("stale"))).ok).toBe(false);
+      expect((await log.end()).size).toBe(0);
+    });
+  });
+
   describe("recording", () => {
     it("reports the hashes before and after a save, a create and a delete made during a turn", async () => {
       const { store, log, fs, project } = await setup();
@@ -30,9 +94,9 @@ describe.each(implementations)("project store user-write attribution and modes: 
       await store.write(rel("a.tex"), encode("two"), await hashOf("one"));
       await store.write(rel("new.tex"), encode("fresh"), null);
       await store.remove(rel("gone.tex"));
-      const writes = log.end();
+      const writes = await log.end();
 
-      expect(writes.get(rel("a.tex"))).toEqual({ first: await hashOf("one"), last: await hashOf("two") });
+       expect(writes.get(rel("a.tex"))).toEqual({ first: await hashOf("one"), last: await hashOf("two") });
       expect(writes.get(rel("new.tex"))).toEqual({ first: null, last: await hashOf("fresh") });
       expect(writes.get(rel("gone.tex"))).toEqual({ first: await hashOf("bye"), last: null });
     });
@@ -42,7 +106,7 @@ describe.each(implementations)("project store user-write attribution and modes: 
       await fs.writeFile(`${project}/a.tex`, encode("one"));
       log.begin();
       await store.write(rel("a.tex"), encode("two"), "any");
-      expect(log.end().get(rel("a.tex"))).toEqual({ first: await hashOf("one"), last: await hashOf("two") });
+      expect((await log.end()).get(rel("a.tex"))).toEqual({ first: await hashOf("one"), last: await hashOf("two") });
     });
 
     it("records nothing outside a turn, and nothing for a rejected save", async () => {
@@ -53,7 +117,7 @@ describe.each(implementations)("project store user-write attribution and modes: 
       log.begin();
       const stale = await store.write(rel("a.tex"), encode("three"), await hashOf("one"));
       expect(stale.ok).toBe(false);
-      expect(log.end().size).toBe(0);
+      expect((await log.end()).size).toBe(0);
     });
 
     it("records every file under a folder that is renamed or removed", async () => {
@@ -67,7 +131,7 @@ describe.each(implementations)("project store user-write attribution and modes: 
       log.begin();
       expect((await store.rename(rel("chapters"), rel("parts"))).ok).toBe(true);
       expect((await store.remove(rel("old"), { recursive: true })).ok).toBe(true);
-      const writes = log.end();
+      const writes = await log.end();
 
       expect([...writes.keys()].sort()).toEqual([
         "chapters/deep/two.tex",

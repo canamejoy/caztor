@@ -70,7 +70,7 @@ describe.each(implementations)("snapshot diff: %s", (_name, create) => {
       t.userWrites.begin();
       await t.put("a.tex", "alpha by agent");
       await t.store.write(rel("c.tex"), encode("gamma by user"), await hashOf("gamma"));
-      const writes = t.userWrites.end();
+      const writes = await t.userWrites.end();
 
       const files = await t.snapshots.diff("t1", writes);
 
@@ -83,7 +83,7 @@ describe.each(implementations)("snapshot diff: %s", (_name, create) => {
       t.userWrites.begin();
       await t.store.write(rel("mine.tex"), encode("new"), null);
       await t.store.remove(rel("b.tex"));
-      const writes = t.userWrites.end();
+      const writes = await t.userWrites.end();
 
       expect(await t.snapshots.diff("t1", writes)).toEqual([]);
     });
@@ -94,7 +94,7 @@ describe.each(implementations)("snapshot diff: %s", (_name, create) => {
       t.userWrites.begin();
       await t.put("a.tex", "alpha by agent");
       await t.store.write(rel("a.tex"), encode("alpha by user"), await hashOf("alpha by agent"));
-      const writes = t.userWrites.end();
+      const writes = await t.userWrites.end();
 
       const files = await t.snapshots.diff("t1", writes);
 
@@ -109,7 +109,7 @@ describe.each(implementations)("snapshot diff: %s", (_name, create) => {
       t.userWrites.begin();
       await t.store.write(rel("a.tex"), encode("alpha by user"), await hashOf("alpha"));
       await t.put("a.tex", "alpha by agent");
-      const writes = t.userWrites.end();
+      const writes = await t.userWrites.end();
 
       const files = await t.snapshots.diff("t1", writes);
 
@@ -122,7 +122,7 @@ describe.each(implementations)("snapshot diff: %s", (_name, create) => {
       t.userWrites.begin();
       await t.store.write(rel("a.tex"), encode("temporary"), await hashOf("alpha"));
       await t.store.write(rel("a.tex"), encode("alpha"), await hashOf("temporary"));
-      const writes = t.userWrites.end();
+      const writes = await t.userWrites.end();
 
       expect(await t.snapshots.diff("t1", writes)).toEqual([]);
     });

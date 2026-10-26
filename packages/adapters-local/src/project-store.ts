@@ -174,6 +174,10 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
 
     const parentDir = dirname(target);
     const temp = joinPath(parentDir, `${TEMP_PREFIX}${crypto.randomUUID()}`);
+    // Hashed before the rename, so nothing separates the change on disk from its record but the rename itself, and
+    // announced before it so ending a recording waits for it.
+    const hash = await hashBytes(bytes);
+    const settled = recorder?.inflight() ?? (() => {});
     try {
       // Created owner-only when a file is replaced: the content is never readable by others while the original was not.
       const finalMode = requestedMode ?? mode;
@@ -191,12 +195,13 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       // The replacement must not change who may read, write or run the file.
       if (finalMode !== null) await fs.chmod(temp, finalMode);
       await fs.rename(temp, target);
+      recorder?.record(path, before, hash);
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => {});
       return fromFsError(error, path);
+    } finally {
+      settled();
     }
-    const hash = await hashBytes(bytes);
-    recorder?.record(path, before, hash);
     return { ok: true, value: { hash } };
   }
 
@@ -288,12 +293,17 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
           await fs.lstat(source.value);
           if (await exists(destination.value)) return failure("exists", to);
           const moved = recorder?.recording() === true ? await hashesUnder(source.value, from) : null;
-          await fs.rename(source.value, destination.value);
-          if (moved !== null) {
-            for (const [path, hash] of moved) {
-              recorder?.record(path, hash, null);
-              recorder?.record((to + path.slice(from.length)) as RelPath, null, hash);
+          const settled = moved === null ? () => {} : (recorder?.inflight() ?? (() => {}));
+          try {
+            await fs.rename(source.value, destination.value);
+            if (moved !== null) {
+              for (const [path, hash] of moved) {
+                recorder?.record(path, hash, null);
+                recorder?.record((to + path.slice(from.length)) as RelPath, null, hash);
+              }
             }
+          } finally {
+            settled();
           }
           return { ok: true as const, value: undefined };
         } catch (error) {
@@ -318,8 +328,13 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
             if (current !== opts.expect) return { ok: false as const, error: { code: "conflict" as const, path, currentHash: current } };
           }
           const removed = recorder?.recording() === true ? await hashesUnder(target, path) : null;
-          await fs.rm(target, { recursive: stats.isDirectory() });
-          if (removed !== null) for (const [file, hash] of removed) recorder?.record(file, hash, null);
+          const settled = removed === null ? () => {} : (recorder?.inflight() ?? (() => {}));
+          try {
+            await fs.rm(target, { recursive: stats.isDirectory() });
+            if (removed !== null) for (const [file, hash] of removed) recorder?.record(file, hash, null);
+          } finally {
+            settled();
+          }
           return { ok: true as const, value: undefined };
         } catch (error) {
           if (opts?.expect !== undefined && codeOf(error) === "ENOENT") {

@@ -196,7 +196,7 @@ export function fakeSnapshots(log: CallLog): FakeSnapshots {
 export interface FakeUserWrites {
   begin(): void;
   peek(): ReadonlyMap<RelPath, UserWrite>;
-  end(): ReadonlyMap<RelPath, UserWrite>;
+  end(): Promise<ReadonlyMap<RelPath, UserWrite>>;
   /** A save by the user through the file API; counted only while recording. */
   save(path: string, before: string | null, after: string | null): void;
   recording: boolean;
@@ -215,7 +215,7 @@ export function fakeUserWrites(log: CallLog): FakeUserWrites {
     peek() {
       return new Map(writes ?? []);
     },
-    end() {
+    async end() {
       log.push("end");
       const done = writes ?? new Map<RelPath, UserWrite>();
       writes = null;
