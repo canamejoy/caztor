@@ -50,6 +50,8 @@ export interface Diagnostic {
 export interface CompileRequest {
   main: RelPath;
   stopOnFirstError: boolean;
+  /** Run the engine inside the OS sandbox. Off unless the project turned it on. */
+  sandboxed?: boolean;
 }
 export interface CompileResult {
   status: "success" | "failed-with-errors" | "failed" | "timed-out" | "cancelled" | "engine-missing";

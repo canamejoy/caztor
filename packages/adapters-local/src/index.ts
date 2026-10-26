@@ -27,3 +27,5 @@ export { createOpencodeRunner, OPENCODE_ISOLATION_TIER, OPENCODE_TESTED_VERSION,
 export type { OpencodeIsolationTier, OpencodeRunnerOptions } from "./providers/opencode/runner.ts";
 export { createCodexRunner, CODEX_ISOLATION_TIER } from "./providers/codex/runner.ts";
 export type { CodexRunnerOptions } from "./providers/codex/runner.ts";
+export { buildSandboxedSpec, createSandbox, parseLddPaths, sandboxStartFailure } from "./sandbox.ts";
+export type { Sandbox, SandboxOptions, SandboxProbe, SandboxProfile } from "./sandbox.ts";

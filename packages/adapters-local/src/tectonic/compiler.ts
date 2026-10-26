@@ -9,12 +9,13 @@ import type {
   RelPath,
   TexSource,
 } from "@caztor/core";
-import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../infra.ts";
+import type { ChildHandle, Clock, CommandWrapper, FileSystem, ProcessSpawner } from "../infra.ts";
 import { buildCompileArgs, buildCompileEnv, LAST_LOG, OUT_DIR, PREVIEW_PDF } from "./command.ts";
 import { explainBiberFailure, finalizeRun, parseStderr, stderrTail, type FileResolver } from "./diagnostics.ts";
 import { mergedLines, phaseOfLine } from "./line-reader.ts";
 import { readBoundedLog, readLogForParsing } from "./log-bounds.ts";
 import { outsideReads, parseLog } from "./log-parser.ts";
+import { sandboxStartFailure, type Sandbox } from "../sandbox.ts";
 
 /** Wall-clock limit of a run, in milliseconds. */
 export const TIME_LIMIT_MS = 180_000;
@@ -40,6 +41,8 @@ export interface TectonicCompilerOptions {
   /** The server's environment. Only the allowlisted names reach the engine. */
   parentEnv: Readonly<Record<string, string | undefined>>;
   binary?: string;
+  /** Runs the engine inside bubblewrap for requests with `sandboxed: true`. Without it such a request is refused. */
+  sandbox?: Sandbox;
   newCompileId?: () => string;
 }
 
@@ -149,6 +152,9 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
       source: "caztor",
     });
 
+    const sandboxFailure = (detail?: string): Diagnostic =>
+      failure("The sandbox could not start. Turn off \"Sandboxed compile\" in the compile options to compile without it.", detail);
+
     let args: string[];
     try {
       args = buildCompileArgs(req);
@@ -159,6 +165,17 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     if (signal.aborted) {
       yield finished("cancelled", []);
       return;
+    }
+
+    let wrap: CommandWrapper = (spec) => spec;
+    if (req.sandboxed === true) {
+      try {
+        if (options.sandbox === undefined) throw new Error("This build has no sandbox.");
+        wrap = await options.sandbox.wrapper();
+      } catch (error) {
+        yield finished("failed", [sandboxFailure(error instanceof Error ? error.message : undefined)]);
+        return;
+      }
     }
 
     let files: Awaited<ReturnType<typeof projectFiles>>;
@@ -221,7 +238,7 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     let exit: { code: number | null; signal: string | null } | { error: unknown };
     try {
       spawnedAt = clock.now();
-      child = spawner.spawn({ file: binary, args, cwd: root, env });
+      child = spawner.spawn(wrap({ file: binary, args, cwd: root, env }));
       armLimit(TIME_LIMIT_MS);
       if (signal.aborted) terminate("cancelled");
       const settled = child.exit.then(
@@ -252,6 +269,11 @@ export function createTectonicCompiler(options: TectonicCompilerOptions): Compil
     }
 
     const stderr = lines.join("\n");
+    const refused = killed === null && req.sandboxed === true ? sandboxStartFailure(stderr) : null;
+    if (refused !== null) {
+      yield finished("failed", [sandboxFailure(refused)]);
+      return;
+    }
     const hasPdf = killed === null && (await exists(path(`${OUT_DIR}/${job}.pdf`)));
     const logRead = killed === null ? await readLogForParsing(fs, path(`${OUT_DIR}/${job}.log`)).catch(() => null) : null;
     const log = parseLog(logRead?.text ?? "", files.resolve);

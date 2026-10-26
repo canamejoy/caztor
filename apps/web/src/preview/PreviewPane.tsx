@@ -15,6 +15,7 @@ interface PreviewPaneProps {
   api: Pick<ApiClient, "readPdf" | "readLog">;
   engine: PdfEngine;
   engineStatus: Capability;
+  sandboxStatus: Capability;
   compile: CompileState;
   settings: Settings;
   onSettingsChange: (patch: Partial<Settings>) => Promise<string | null>;
@@ -24,10 +25,10 @@ interface PreviewPaneProps {
 }
 
 /** The body of the preview pane: compile switches, notices, the PDF and the log panel below it. */
-export function PreviewPane({ api, engine, engineStatus, compile, settings, onSettingsChange, prefs, onOpenDiagnostic }: PreviewPaneProps) {
+export function PreviewPane({ api, engine, engineStatus, sandboxStatus, compile, settings, onSettingsChange, prefs, onOpenDiagnostic }: PreviewPaneProps) {
   return (
     <div className="preview-pane">
-      <CompileOptions settings={settings} onChange={onSettingsChange} />
+      <CompileOptions settings={settings} sandbox={sandboxStatus} onChange={onSettingsChange} />
       {!engineStatus.available ? (
         <p role="alert" className="preview-pane__notice">
           {ENGINE_MISSING_MESSAGE}

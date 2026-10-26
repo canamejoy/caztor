@@ -83,7 +83,7 @@ describe("POST /api/compile", () => {
     expect(response.status).toBe(202);
     expect(await response.json()).toEqual({ compileId: "c1", queued: false });
     await vi.waitFor(() => expect(runs).toHaveLength(1));
-    expect(runs[0]?.req).toEqual({ main: "main.tex", stopOnFirstError: false });
+    expect(runs[0]?.req).toEqual({ main: "main.tex", stopOnFirstError: false, sandboxed: false });
   });
 
   it("follows the persisted toggle and the configured main file", async () => {
@@ -91,7 +91,7 @@ describe("POST /api/compile", () => {
     await h.deps.state.update({ stopOnFirstError: true, mainFile: "paper/thesis.tex" as never });
     await h.call("POST", "/api/compile", { body: {} });
     await vi.waitFor(() => expect(runs).toHaveLength(1));
-    expect(runs[0]?.req).toEqual({ main: "paper/thesis.tex", stopOnFirstError: true });
+    expect(runs[0]?.req).toEqual({ main: "paper/thesis.tex", stopOnFirstError: true, sandboxed: false });
   });
 
   it("accepts an empty body and a body that names the main file", async () => {

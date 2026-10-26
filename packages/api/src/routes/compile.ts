@@ -64,7 +64,7 @@ export function compileRoutes(app: Hono, deps: ApiDeps): void {
     const choice = await chooseMain(deps, body.main, state.mainFile);
     if (!choice.ok) return errorResponse(c, choice.status, choice.error, choice.message);
     if (!(await compile.compiler.available()).ok) return errorResponse(c, 503, "engine_unavailable", ENGINE_MISSING);
-    const accepted = compile.coordinator.request({ main: choice.main, stopOnFirstError: state.stopOnFirstError });
+    const accepted = compile.coordinator.request({ main: choice.main, stopOnFirstError: state.stopOnFirstError, sandboxed: state.sandboxedCompile });
     return c.json(accepted, 202);
   });
 

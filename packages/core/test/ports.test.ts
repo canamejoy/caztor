@@ -112,7 +112,7 @@ describe("port shapes", () => {
     >();
     expectTypeOf<ProjectStorePort["watch"]>().returns.toEqualTypeOf<() => void>();
     expectTypeOf<CompilerPort["compile"]>().parameters.toEqualTypeOf<
-      [req: { main: RelPath; stopOnFirstError: boolean }, signal: AbortSignal]
+      [req: { main: RelPath; stopOnFirstError: boolean; sandboxed?: boolean }, signal: AbortSignal]
     >();
     expectTypeOf<AgentRunnerPort["provider"]>().toEqualTypeOf<"claude" | "opencode" | "codex">();
     expectTypeOf<SnapshotPort["restore"]>().parameters.toEqualTypeOf<

@@ -187,6 +187,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
                 api={api}
                 engine={pdfEngine}
                 engineStatus={projectSession.engine}
+                sandboxStatus={projectSession.sandbox}
                 compile={compile}
                 settings={settings}
                 onSettingsChange={change}

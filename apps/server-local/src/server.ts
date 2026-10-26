@@ -4,6 +4,7 @@ import {
   createProjectStore,
   createUserWriteLog,
   createStateStore,
+  createSandbox,
   createTectonicCompiler,
   nodeDirectoryWatcher,
   systemClock,
@@ -90,8 +91,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
   // The engine receives only the allowlisted part of this environment; nothing else leaves the server process.
   const spawner = options.spawner ?? createNodeSpawner();
+  // The opt-in bubblewrap sandbox: probed on demand, used only for projects that turned it on.
+  const sandbox = createSandbox({ spawner, clock: systemClock, fs: options.fs, root, env: options.env });
   const compiler = createTectonicCompiler({
     spawner,
+    sandbox,
     clock: systemClock,
     fs: options.fs,
     root,
@@ -128,6 +132,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       events,
       clock: systemClock,
       engine: () => compiler.available(),
+      sandbox: () => sandbox.probe(),
       compile: { coordinator, compiler },
       agents,
     },
