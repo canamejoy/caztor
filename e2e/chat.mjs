@@ -54,6 +54,10 @@ try {
     await chat.getByText("Undone").waitFor({ timeout: 10000 });
     check("undo restored main.tex", read("main.tex") === MAIN);
     await page.screenshot({ path: join(outDir, "real-2-undone.png") });
+    // The cost of the real turn, from the `done` event the server stored in the project's history.
+    const stored = readFileSync(join(dir, ".caztor", "chat", "claude.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const usage = stored.flatMap((turn) => turn.events.filter((event) => event.type === "done").map((event) => event.usage));
+    console.log(`Real turns: ${stored.length}; cost per turn (USD): ${JSON.stringify(usage.map((u) => u?.costUsd ?? null))}`);
     check("no console errors or CSP violations", problems.length === 0, problems.join(" | "));
   } else {
     // 1. The header: the real logo, and no provider name as text.
