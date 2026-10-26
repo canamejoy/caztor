@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import type { CompileEvent, CompileRequest, RelPath } from "@caztor/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Clock } from "../../src/infra.ts";
@@ -74,12 +75,23 @@ function processesMentioning(needle: string): string[] {
   return found;
 }
 
-/** Drops the creation date and the document id, the only parts of a PDF that differ between two runs. */
+/**
+ * The PDF with every compressed stream expanded and the creation date, modification date and document id removed,
+ * which are the only parts that differ between two runs (the dates sit inside compressed object streams).
+ */
 function stable(pdf: Uint8Array): string {
-  return Buffer.from(pdf)
-    .toString("latin1")
-    .replace(/\/(CreationDate|ModDate) \([^)]*\)/g, "")
+  const raw = Buffer.from(pdf).toString("latin1");
+  const expanded = raw.replace(/stream\r?\n([\s\S]*?)\r?\nendstream/g, (whole, body: string) => {
+    try {
+      return `stream\n${inflateSync(Buffer.from(body, "latin1")).toString("latin1")}\nendstream`;
+    } catch {
+      return whole;
+    }
+  });
+  return expanded
+    .replace(/\/(CreationDate|ModDate) ?\([^)]*\)/g, "")
     .replace(/\/ID ?\[[^\]]*\]/g, "")
+    .replace(/D:\d{14}[^)>\s]*/g, "")
     .replace(/<xmp:(CreateDate|ModifyDate|MetadataDate)>[^<]*<\/xmp:\1>/g, "")
     .replace(/<xmpMM:(DocumentID|InstanceID)>[^<]*<\/xmpMM:\1>/g, "");
 }
@@ -110,6 +122,13 @@ describe.skipIf(process.env["CAZTOR_REAL_BIN"] !== "1")("real bubblewrap sandbox
     const [a, b] = [await compilerFor(plainRoot).compiler.readArtifact("pdf"), await boxed.compiler.readArtifact("pdf")];
     expect(a).not.toBeNull();
     expect(stable(b!)).toBe(stable(a!));
+
+    // Control: the comparison would notice a different document.
+    const otherRoot = folder(tmpdir(), "caztor-other-");
+    write(otherRoot, { ...PROJECT, "chapters/one.tex": "A different chapter, with more words in it.\n" });
+    const other = compilerFor(otherRoot).compiler;
+    expect((await run(other, req("main.tex", false))).status).toBe("success");
+    expect(stable((await other.readArtifact("pdf"))!)).not.toBe(stable(a!));
   }, 180_000);
 
   it("cannot read an absolute path in the home folder or a ../ path outside the project, which work without it", async () => {
