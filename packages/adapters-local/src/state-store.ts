@@ -138,7 +138,7 @@ export function createStateStore(options: StateStoreOptions): StatePort {
     update(patch) {
       const run = async (): Promise<ProjectState> => {
         const dir = await stateDir();
-        if (dir === null) throw new Error("The state directory resolves outside the project");
+        if (dir === null) throw new Error("The .caztor folder is a link, so Caztor cannot keep the project's settings in it. Replace the link with a plain folder.");
         const next = sanitize({ ...(await read(dir)), ...patch });
         await write(dir, next);
         return next;

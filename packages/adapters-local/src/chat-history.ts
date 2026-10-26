@@ -101,8 +101,13 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
    * history can neither be written nor read outside its own folder. A missing part is fine: it is created on write.
    */
   async function guard(provider: ProviderId): Promise<void> {
-    const parts: Array<[string, boolean]> = [[`${root}/.caztor`, true], [folder, true], [fileOf(provider), false]];
-    for (const [path, isFolder] of parts) {
+    // The names in messages are relative to the project: a path on this computer is not for the user to read.
+    const parts: Array<[string, string, boolean]> = [
+      [`${root}/.caztor`, ".caztor", true],
+      [folder, ".caztor/chat", true],
+      [fileOf(provider), `.caztor/chat/${provider}.jsonl`, false],
+    ];
+    for (const [path, shown, isFolder] of parts) {
       let stats;
       try {
         stats = await fs.lstat(path);
@@ -110,8 +115,8 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
         if ((error as { code?: string } | null)?.code === "ENOENT") return;
         throw error;
       }
-      if (stats.isSymbolicLink()) throw new ChatHistoryRefused(isFolder ? `${path} is a link, not a plain folder` : `${path} is a link`);
-      if (isFolder ? !stats.isDirectory() : !stats.isFile()) throw new ChatHistoryRefused(`${path} is not a plain ${isFolder ? "folder" : "file"}`);
+      if (stats.isSymbolicLink()) throw new ChatHistoryRefused(isFolder ? `${shown} is a link, not a plain folder` : `${shown} is a link`);
+      if (isFolder ? !stats.isDirectory() : !stats.isFile()) throw new ChatHistoryRefused(`${shown} is not a plain ${isFolder ? "folder" : "file"}`);
     }
   }
 

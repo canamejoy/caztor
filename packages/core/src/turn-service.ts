@@ -321,7 +321,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     const signal = turn.controller.signal;
     const provisioned = await provisioner.ensure(turn.provider);
     if (!provisioned.ok) {
-      failTurn(turn, "provider_error", `The agent definition could not be prepared: ${provisioned.error.message}`);
+      failTurn(turn, "provider_error", `Caztor could not prepare the project for the assistant: ${provisioned.error.message}`);
       return;
     }
     const { outcomes, agent } = provisioned.value;

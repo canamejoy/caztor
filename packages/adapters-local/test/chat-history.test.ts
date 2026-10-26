@@ -109,9 +109,26 @@ describe.each(implementations)("chat history: %s", (_name, create) => {
       await t.fs.mkdir(`${t.root}/outside`, { recursive: true });
       t.symlink(`${t.root}/outside`, `${t.project}/.caztor`);
 
-      await expect(t.history.append(record("t1"))).rejects.toThrow(/not a plain folder/);
+      const failure = await t.history.append(record("t1")).then(() => new Error("it did not fail"), (error: Error) => error);
+      expect(failure.message).toBe(".caztor is a link, not a plain folder");
 
       expect(await t.fs.readdir(`${t.root}/outside`)).toEqual([]);
+    });
+
+    it("names the refused place relative to the project, never by a path on this computer", async () => {
+      const t = await setup();
+      await t.fs.mkdir(`${t.root}/outside`, { recursive: true });
+      await t.fs.mkdir(`${t.project}/.caztor`, { recursive: true });
+      t.symlink(`${t.root}/outside`, `${t.project}/.caztor/chat`);
+      const folder = await t.history.append(record("t1")).then(() => new Error("it did not fail"), (error: Error) => error);
+      expect(folder.message).toBe(".caztor/chat is a link, not a plain folder");
+      await t.fs.rm(`${t.project}/.caztor/chat`);
+      await t.fs.mkdir(`${t.project}/.caztor/chat`, { recursive: true });
+      await t.fs.writeFile(`${t.root}/secret.jsonl`, encode(SECRET));
+      t.symlink(`${t.root}/secret.jsonl`, t.file("claude"));
+      const file = await t.history.append(record("t1")).then(() => new Error("it did not fail"), (error: Error) => error);
+      expect(file.message).toBe(".caztor/chat/claude.jsonl is a link");
+      for (const failure of [folder, file]) expect(failure.message).not.toContain(t.root);
     });
 
     it.each([

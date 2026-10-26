@@ -138,7 +138,9 @@ describe.each(implementations)("state store: %s", (_name, create) => {
     await fs.mkdir(`${root}/outside`);
     symlink(`${root}/outside`, `${project}/.caztor`);
 
-    await expect(store.update({ autoCompile: false })).rejects.toThrow(/outside the project/);
+    const failure = await store.update({ autoCompile: false }).then(() => new Error("it did not fail"), (error: Error) => error);
+    expect(failure.message).toBe("The .caztor folder is a link, so Caztor cannot keep the project's settings in it. Replace the link with a plain folder.");
+    expect(failure.message).not.toContain(root);
     expect(await fs.readdir(`${root}/outside`)).toEqual([]);
     expect(await store.load()).toEqual(defaultProjectState());
   });

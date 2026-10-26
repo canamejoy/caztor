@@ -357,6 +357,15 @@ describe("provisioning", () => {
     ]);
   });
 
+  it("does not blame the agent definition for a problem with the project folder it needs", async () => {
+    const t = setup();
+    t.provisioner.failure = ".caztor is a link, so Caztor cannot keep its settings there.";
+    const { events: seen } = await t.turn();
+    const message = (seen[0] as { message: string }).message;
+    expect(message).toBe("Caztor could not prepare the project for the assistant: .caztor is a link, so Caztor cannot keep its settings there.");
+    expect(message).not.toMatch(/agent definition could not be prepared/);
+  });
+
   it("keeps a definition the user changed, says so with the replace action, and still runs the turn", async () => {
     const t = setup();
     t.provisioner.outcomes = [{ target: ".claude/agents/caztor.md", status: "skipped_user_modified" }];
