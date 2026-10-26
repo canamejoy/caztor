@@ -1,5 +1,5 @@
 import { parseModel, PROVIDER_IDS } from "@caztor/core";
-import type { ProviderId, ProviderStatus } from "@caztor/core";
+import type { ProjectConfigFinding, ProviderId, ProviderStatus } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
@@ -39,9 +39,19 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     return PROVIDER_IDS.map((provider) => cache.get(provider)!);
   }
 
+  /** The project files that make this provider's CLI run programs, or null. Read fresh every time: it is cheap and must be current. */
+  async function projectConfigOf(provider: ProviderId): Promise<ProjectConfigFinding | null> {
+    try {
+      return (await runners[provider]?.projectConfig?.()) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async function listing(c: Context, refresh = false): Promise<Response> {
     const found = await statuses(refresh);
     const state = await deps.state.load();
+    const configs = new Map(await Promise.all(found.map(async (status) => [status.provider, await projectConfigOf(status.provider)] as const)));
     return c.json({
       selected: state.selectedProvider,
       providers: found.map((status) => ({
@@ -54,6 +64,15 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
         requiresModel: status.requiresModel,
         ...(status.supportsModel === false ? { supportsModel: false } : {}),
         ...(status.note === undefined ? {} : { note: status.note }),
+        ...(configs.get(status.provider) == null
+          ? {}
+          : {
+              projectConfig: {
+                files: configs.get(status.provider)!.files,
+                fingerprint: configs.get(status.provider)!.fingerprint,
+                confirmed: state.projectCliConfigTrusted[status.provider] === configs.get(status.provider)!.fingerprint,
+              },
+            }),
         model: state.models[status.provider] ?? null,
       })),
     });
@@ -69,6 +88,24 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     const provider = isRecord(body.value) ? body.value["provider"] : undefined;
     if (!isProvider(provider)) return errorResponse(c, 400, "invalid_provider", UNKNOWN_PROVIDER);
     await deps.state.update({ selectedProvider: provider });
+    return listing(c);
+  });
+
+  app.post("/api/providers/:id/project-config/trust", async (c: Context) => {
+    const id = c.req.param("id");
+    if (!isProvider(id)) return errorResponse(c, 404, "unknown_provider", UNKNOWN_PROVIDER);
+    const body = await readJson(c);
+    if (!body.ok) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
+    const fingerprint = isRecord(body.value) ? body.value["fingerprint"] : undefined;
+    if (typeof fingerprint !== "string" || fingerprint === "") return errorResponse(c, 400, "invalid_fingerprint", 'The request must have a "fingerprint" field.');
+    const current = await projectConfigOf(id);
+    if (current === null) return errorResponse(c, 409, "no_project_config", "This project has no CLI configuration that needs to be trusted.");
+    // The user confirms what was shown. If the files changed since, nothing is stored and the dialog must be shown again.
+    if (current.fingerprint !== fingerprint) {
+      return errorResponse(c, 409, "project_config_changed", "The project's CLI configuration changed since it was shown. Review it again.");
+    }
+    const { projectCliConfigTrusted } = await deps.state.load();
+    await deps.state.update({ projectCliConfigTrusted: { ...projectCliConfigTrusted, [id]: current.fingerprint } });
     return listing(c);
   });
 

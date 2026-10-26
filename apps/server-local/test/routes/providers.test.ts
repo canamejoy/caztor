@@ -17,6 +17,7 @@ interface ProviderList {
     requiresModel: boolean;
     supportsModel?: boolean;
     note?: string;
+    projectConfig?: { files: string[]; confirmed: boolean; fingerprint: string };
     model: string | null;
   }>;
 }
@@ -26,6 +27,7 @@ const REQUESTS: Array<[string, string, unknown]> = [
   ["POST", "/api/providers/recheck", {}],
   ["PUT", "/api/providers/selected", { provider: "claude" }],
   ["PUT", "/api/providers/claude/model", { model: "sonnet" }],
+  ["POST", "/api/providers/claude/project-config/trust", { fingerprint: "sha256:x" }],
 ];
 
 describe("provider routes are behind the security gate", () => {
@@ -173,5 +175,55 @@ describe("PUT /api/providers/:id/model", () => {
     expect((await h.call("PUT", "/api/providers/gemini/model", { body: { model: "x" } })).status).toBe(404);
     expect((await h.call("PUT", "/api/providers/claude/model", { body: {} })).status).toBe(400);
     expect((await h.deps.state.load()).models).toEqual({});
+  });
+});
+
+describe("the project's CLI configuration", () => {
+  const FINGERPRINT = `sha256:${"a".repeat(64)}`;
+
+  it("is listed with its files, unconfirmed, only for a provider whose project carries some", async () => {
+    const h = chatHarness();
+    h.runners.opencode.config = { files: ["opencode.json", ".opencode/plugins/"], fingerprint: FINGERPRINT };
+    const list = (await (await h.call("GET", "/api/providers")).json()) as ProviderList;
+    expect(list.providers[1]?.projectConfig).toEqual({ files: ["opencode.json", ".opencode/plugins/"], confirmed: false, fingerprint: FINGERPRINT });
+    expect(list.providers[0]).not.toHaveProperty("projectConfig");
+  });
+
+  it("is trusted by sending back the fingerprint of the files that were shown, and is remembered per provider", async () => {
+    const h = chatHarness();
+    h.runners.opencode.config = { files: ["opencode.json"], fingerprint: FINGERPRINT };
+    const response = await h.call("POST", "/api/providers/opencode/project-config/trust", { body: { fingerprint: FINGERPRINT } });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as ProviderList).providers[1]?.projectConfig).toEqual({ files: ["opencode.json"], confirmed: true, fingerprint: FINGERPRINT });
+    expect((await h.deps.state.load()).projectCliConfigTrusted).toEqual({ opencode: FINGERPRINT });
+  });
+
+  it("is not trusted when the files changed since they were shown, and says to review them again", async () => {
+    const h = chatHarness();
+    h.runners.opencode.config = { files: ["opencode.json"], fingerprint: `sha256:${"b".repeat(64)}` };
+    const response = await h.call("POST", "/api/providers/opencode/project-config/trust", { body: { fingerprint: FINGERPRINT } });
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: string }).error).toBe("project_config_changed");
+    expect((await h.deps.state.load()).projectCliConfigTrusted).toEqual({});
+  });
+
+  it("stops counting as trusted when a file changes after the confirmation", async () => {
+    const h = chatHarness();
+    h.runners.opencode.config = { files: ["opencode.json"], fingerprint: FINGERPRINT };
+    await h.call("POST", "/api/providers/opencode/project-config/trust", { body: { fingerprint: FINGERPRINT } });
+    h.runners.opencode.config = { files: ["opencode.json"], fingerprint: `sha256:${"c".repeat(64)}` };
+    const list = (await (await h.call("GET", "/api/providers")).json()) as ProviderList;
+    expect(list.providers[1]?.projectConfig?.confirmed).toBe(false);
+  });
+
+  it.each([
+    ["an unknown provider", "/api/providers/nobody/project-config/trust", { fingerprint: FINGERPRINT }, 404],
+    ["a body without a fingerprint", "/api/providers/opencode/project-config/trust", {}, 400],
+    ["a provider with nothing to trust", "/api/providers/claude/project-config/trust", { fingerprint: FINGERPRINT }, 409],
+  ])("refuses %s", async (_name, path, body, status) => {
+    const h = chatHarness();
+    h.runners.opencode.config = { files: ["opencode.json"], fingerprint: FINGERPRINT };
+    expect((await h.call("POST", path, { body })).status).toBe(status);
+    expect((await h.deps.state.load()).projectCliConfigTrusted).toEqual({});
   });
 });

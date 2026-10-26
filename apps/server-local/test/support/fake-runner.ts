@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentEvent, AgentRunnerPort, ProviderId, ProviderStatus, TurnRequest } from "@caztor/core";
+import type { AgentEvent, AgentRunnerPort, ProjectConfigFinding, ProviderId, ProviderStatus, TurnRequest } from "@caztor/core";
 
 export interface RunContext {
   req: TurnRequest;
@@ -19,6 +19,8 @@ export interface FakeAgentRunner extends AgentRunnerPort {
   /** Every request the runner got, in order. */
   requests: TurnRequest[];
   status: ProviderStatus;
+  /** The project CLI configuration the runner reports, or null for none. */
+  config: ProjectConfigFinding | null;
   detections: number;
   isolationTier: string;
   /** What the next turns do; a script is an async generator of normalized events. */
@@ -38,6 +40,7 @@ export function createFakeRunner(root: string, provider: ProviderId = "claude"):
     },
     isolationTier: "fake-tier",
     requests: [],
+    config: null,
     detections: 0,
     status: { provider, installed: true, version: "1.0.0", requiresModel: false },
     script: async function* () {
@@ -47,6 +50,9 @@ export function createFakeRunner(root: string, provider: ProviderId = "claude"):
     release() {
       release();
       gate = new Promise<void>((resolve) => (release = resolve));
+    },
+    async projectConfig() {
+      return runner.config;
     },
     async detect() {
       runner.detections += 1;

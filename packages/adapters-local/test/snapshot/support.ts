@@ -46,6 +46,7 @@ export function hooked(fs: FileSystem, hooks: Hooks): FileSystem {
     rm: (path, opts) => fs.rm(path, opts),
     copyFile: (from, to) => fs.copyFile(from, to),
     chmod: (path, mode) => fs.chmod(path, mode),
+    mkdtemp: (prefix) => fs.mkdtemp(prefix),
   };
 }
 

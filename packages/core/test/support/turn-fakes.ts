@@ -41,7 +41,7 @@ export function emptyState(): ProjectState {
     autoCompile: true,
     sandboxedCompile: false,
     disclosureAcknowledged: false,
-    projectClaudeConfigConfirmed: false,
+    projectCliConfigTrusted: {},
     provisioned: {},
   };
 }

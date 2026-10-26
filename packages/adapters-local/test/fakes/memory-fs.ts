@@ -258,6 +258,15 @@ export class MemoryFileSystem implements FileSystem {
     node.ctimeMs = this.tick();
   }
 
+  private tempCounter = 0;
+
+  async mkdtemp(prefix: string): Promise<string> {
+    const path = `${prefix}${(this.tempCounter += 1).toString(36).padStart(6, "0")}`;
+    await this.mkdir(path, { recursive: true });
+    await this.chmod(path, 0o700);
+    return path;
+  }
+
   async copyFile(from: string, to: string): Promise<void> {
     const bytes = await this.readFile(from);
     await this.writeFile(to, bytes);

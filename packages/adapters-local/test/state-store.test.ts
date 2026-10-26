@@ -34,11 +34,17 @@ describe.each(implementations)("state store: %s", (_name, create) => {
       autoCompile: true,
       sandboxedCompile: false,
       disclosureAcknowledged: false,
-      projectClaudeConfigConfirmed: false,
+      projectCliConfigTrusted: {},
       models: {},
       sessions: {},
       provisioned: {},
     });
+  });
+
+  it("keeps the trusted project configuration fingerprints of known providers and drops anything else", async () => {
+    const { store, writeRaw } = await setup();
+    await writeRaw(JSON.stringify({ projectCliConfigTrusted: { opencode: hash("cc"), claude: 7, nobody: hash("dd"), codex: "plain" } }));
+    expect((await store.load()).projectCliConfigTrusted).toEqual({ opencode: hash("cc") });
   });
 
   it.each([
@@ -124,6 +130,7 @@ describe.each(implementations)("state store: %s", (_name, create) => {
       rm: (p, o) => fs.rm(p, o),
       copyFile: (a, b) => fs.copyFile(a, b),
       chmod: (p, m) => fs.chmod(p, m),
+      mkdtemp: (p) => fs.mkdtemp(p),
     });
     const { store, writeRaw, statePath, project, fs } = await setup(failingRename);
     await writeRaw(JSON.stringify({ autoCompile: false }));
@@ -167,6 +174,7 @@ describe.each(implementations)("state store: %s", (_name, create) => {
       rm: (p, o) => fs.rm(p, o),
       copyFile: (a, b) => fs.copyFile(a, b),
       chmod: (p, m) => fs.chmod(p, m),
+      mkdtemp: (p) => fs.mkdtemp(p),
     });
     const { store, project, fs } = await setup(denied);
     await fs.mkdir(`${project}/.caztor`);

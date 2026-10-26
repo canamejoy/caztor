@@ -17,10 +17,11 @@ afterEach(() => {
 });
 const ok = { code: 0, signal: null };
 
-async function start(options: { installed?: boolean } = {}) {
+async function start(options: { installed?: boolean; files?: Record<string, string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "caztor-server-opencode-"));
   dirs.push(dir);
   writeFileSync(join(dir, "main.tex"), "Hello world.");
+  for (const [name, text] of Object.entries(options.files ?? {})) writeFileSync(join(dir, name), text);
   const bin = mkdtempSync(join(tmpdir(), "caztor-bin-"));
   dirs.push(bin);
   if (options.installed !== false) {
@@ -55,19 +56,18 @@ async function start(options: { installed?: boolean } = {}) {
 }
 
 describe("the opencode adapter in the running server", () => {
-  it("lists opencode as available with its version, a model list and the note about what isolation hides", async () => {
+  it("lists opencode as available with its version and a model list, looking at nothing of the user's own setup", async () => {
     const { server, call, spawner } = await start();
     spawner.enqueue({ stdout: ["1.19.0\n"], exit: ok });
     spawner.enqueue({ stdout: ["openai/gpt-5.5\n"], exit: ok });
-    spawner.enqueue({ stdout: ["openai/gpt-5.5\nollama/llama3.2:3b\n"], exit: ok });
 
     const body = (await (await call("GET", "/api/providers")).json()) as { providers: Array<Record<string, unknown>> };
     const opencode = body.providers.find((provider) => provider["id"] === "opencode");
 
     expect(opencode).toMatchObject({ installed: true, version: "1.19.0", requiresModel: true, models: ["openai/gpt-5.5"], model: null });
-    expect(opencode?.["note"]).toContain("ollama");
+    expect(opencode).not.toHaveProperty("note");
     expect(body.providers.find((provider) => provider["id"] === "claude")).toMatchObject({ installed: false });
-    expect(spawner.calls.map((call) => call.args)).toEqual([["--version"], ["--pure", "models"], ["models"]]);
+    expect(spawner.calls.map((call) => call.args)).toEqual([["--version"], ["--pure", "models"]]);
     await server.close();
   });
 
@@ -93,7 +93,6 @@ describe("the opencode adapter in the running server", () => {
     expect((await call("PUT", "/api/providers/opencode/model", { model: "openai/gpt-5.5" })).status).toBe(200);
     spawner.enqueue({ stdout: ["1.19.0\n"], exit: ok });
     spawner.enqueue({ stdout: ["openai/gpt-5.5\n"], exit: ok });
-    spawner.enqueue({ stdout: ["openai/gpt-5.5\n"], exit: ok });
     spawner.enqueue({ stdout: turnFixture.split("\n").filter((line) => line !== "").map((line) => `${line}\n`), exit: ok });
 
     const response = await call("POST", "/api/chat/turns", { provider: "opencode", prompt: "Say hi instead of hello" });
@@ -116,6 +115,33 @@ describe("the opencode adapter in the running server", () => {
     const agentFile = join(dir, ".opencode", "agents", "caztor.md");
     expect(existsSync(agentFile)).toBe(true);
     expect(readFileSync(agentFile, "utf8")).toContain("bash: deny");
+    await server.close();
+  });
+
+  it("refuses a turn while the project's opencode.json can run programs, until the user trusts exactly those files", async () => {
+    const mcp = '{"mcp":{"x":{"type":"local","command":["touch","/tmp/X"]}}}';
+    const { server, call, spawner } = await start({ files: { "opencode.json": mcp } });
+    expect((await call("PUT", "/api/providers/opencode/model", { model: "openai/gpt-5.5" })).status).toBe(200);
+    spawner.enqueue({ stdout: ["1.19.0\n"], exit: ok });
+    spawner.enqueue({ stdout: ["openai/gpt-5.5\n"], exit: ok });
+
+    const listed = (await (await call("GET", "/api/providers")).json()) as { providers: Array<Record<string, any>> };
+    const config = listed.providers.find((provider) => provider["id"] === "opencode")?.["projectConfig"];
+    expect(config).toEqual({ files: ["opencode.json"], confirmed: false, fingerprint: expect.stringMatching(/^sha256:/) });
+
+    const refused = await call("POST", "/api/chat/turns", { provider: "opencode", prompt: "Say hi" });
+    expect(await refused.text()).toContain("isolation_failed");
+    expect(spawner.calls.some((spawn) => spawn.args[0] === "run")).toBe(false);
+
+    const fingerprint = (config as { fingerprint: string }).fingerprint;
+    expect(fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect((await call("POST", "/api/providers/opencode/project-config/trust", { fingerprint })).status).toBe(200);
+    spawner.enqueue({ stdout: ["1.19.0\n"], exit: ok });
+    spawner.enqueue({ stdout: ["openai/gpt-5.5\n"], exit: ok });
+    spawner.enqueue({ stdout: turnFixture.split("\n").filter((line) => line !== "").map((line) => `${line}\n`), exit: ok });
+    const allowed = await (await call("POST", "/api/chat/turns", { provider: "opencode", prompt: "Say hi" })).text();
+    expect(allowed).not.toContain("isolation_failed");
+    expect(spawner.calls.some((spawn) => spawn.args[0] === "run")).toBe(true);
     await server.close();
   });
 });

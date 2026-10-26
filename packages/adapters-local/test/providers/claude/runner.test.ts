@@ -219,21 +219,40 @@ describe("the fallback tiers", () => {
     expect(t.runner.isolation).toBe("I2");
   });
 
-  it.each([".mcp.json", ".claude/settings.json", ".claude/settings.local.json"])("tier I2 blocks the turn while %s exists and nobody confirmed it", async (name) => {
-    const t = await setup({ tier: "I2", projectConfigConfirmed: async () => false }, { [`${ROOT}/${name}`]: "{}" });
-    const events = await turn(EDIT)(t);
-    expect(t.spawner.calls).toEqual([]);
-    expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed", message: expect.stringContaining(name) });
-    expect(types(events).at(-1)).toBe("done");
+  it.each([".mcp.json", ".claude/settings.json", ".claude/settings.local.json"])("blocks the turn while %s exists and nobody confirmed it, whatever the tier", async (name) => {
+    for (const tier of ["I1", "I2", "I3"] as const) {
+      const t = await setup({ tier, projectConfigConfirmed: async () => false }, { [`${ROOT}/${name}`]: "{}" });
+      const events = await turn(EDIT)(t);
+      expect(t.spawner.calls).toEqual([]);
+      expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed", message: expect.stringContaining(name) });
+      expect(events[0]).toMatchObject({ message: expect.stringContaining("Trust this project's CLI configuration") });
+      expect(types(events).at(-1)).toBe("done");
+    }
   });
 
-  it("tier I2 goes on once the project configuration was confirmed, or when there is none", async () => {
-    const confirmed = await setup({ tier: "I2", projectConfigConfirmed: async () => true }, { [`${ROOT}/.mcp.json`]: "{}" });
+  it("blocks the turn when nothing was ever confirmed, because no confirmation function is wired", async () => {
+    const t = await setup({}, { [`${ROOT}/.mcp.json`]: "{}" });
+    const events = await turn(EDIT)(t);
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toMatchObject({ code: "isolation_failed" });
+  });
+
+  it("goes on once the project configuration was confirmed, or when there is none", async () => {
+    const confirmed = await setup({ projectConfigConfirmed: async () => true }, { [`${ROOT}/.mcp.json`]: "{}" });
     await turn(EDIT)(confirmed);
     expect(confirmed.spawner.calls).toHaveLength(1);
-    const none = await setup({ tier: "I2", projectConfigConfirmed: async () => false });
+    const none = await setup({ projectConfigConfirmed: async () => false });
     await turn(EDIT)(none);
     expect(none.spawner.calls).toHaveLength(1);
+  });
+
+  it("asks about the fingerprint of the files it found, so a confirmation stops counting when they change", async () => {
+    const asked: string[] = [];
+    const t = await setup({ projectConfigConfirmed: async (fingerprint) => (asked.push(fingerprint), false) }, { [`${ROOT}/.mcp.json`]: '{"a":1}' });
+    const found = await t.runner.projectConfig?.();
+    await turn(EDIT)(t);
+    expect(found).toMatchObject({ files: [".mcp.json"], fingerprint: expect.stringMatching(/^sha256:/) });
+    expect(asked).toEqual([found?.fingerprint]);
   });
 
   it("tier I3 passes no isolation flag, says isolation is unavailable and accepts the servers it cannot remove", async () => {

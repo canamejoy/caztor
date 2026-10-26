@@ -81,6 +81,8 @@ export interface FileSystem {
   copyFile(from: string, to: string): Promise<void>;
   /** Sets the permission bits; follows a final symbolic link. */
   chmod(path: string, mode: number): Promise<void>;
+  /** Creates a new folder whose name is `prefix` plus a random suffix, readable only by this user (mode 0700), and returns its path. */
+  mkdtemp(prefix: string): Promise<string>;
 }
 
 /**

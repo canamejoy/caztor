@@ -18,7 +18,7 @@ export function defaultProjectState(): ProjectState {
     autoCompile: true,
     sandboxedCompile: false,
     disclosureAcknowledged: false,
-    projectClaudeConfigConfirmed: false,
+    projectCliConfigTrusted: {},
     provisioned: {},
   };
 }
@@ -65,6 +65,12 @@ function sanitize(raw: unknown): ProjectState {
       if (isProvider(provider) && session !== null) sessions[provider] = session;
     }
   }
+  const trusted: ProjectState["projectCliConfigTrusted"] = {};
+  if (isRecord(raw["projectCliConfigTrusted"])) {
+    for (const [provider, fingerprint] of Object.entries(raw["projectCliConfigTrusted"])) {
+      if (isProvider(provider) && isHash(fingerprint)) trusted[provider] = fingerprint;
+    }
+  }
   if (isRecord(raw["provisioned"])) {
     for (const [path, entry] of Object.entries(raw["provisioned"])) {
       // The native definitions live in reserved folders, which `parseRelPath` refuses, so their paths are allowed by name.
@@ -85,7 +91,7 @@ function sanitize(raw: unknown): ProjectState {
     autoCompile: pick(raw["autoCompile"], defaults.autoCompile, isBoolean),
     sandboxedCompile: pick(raw["sandboxedCompile"], defaults.sandboxedCompile, isBoolean),
     disclosureAcknowledged: pick(raw["disclosureAcknowledged"], defaults.disclosureAcknowledged, isBoolean),
-    projectClaudeConfigConfirmed: pick(raw["projectClaudeConfigConfirmed"], defaults.projectClaudeConfigConfirmed, isBoolean),
+    projectCliConfigTrusted: trusted,
     provisioned,
   };
 }

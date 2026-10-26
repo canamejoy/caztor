@@ -82,3 +82,15 @@ describe("MemoryFileSystem", () => {
     expect(decode(await fs.readFile("/p/escape/secret.txt"))).toBe("s");
   });
 });
+
+describe("MemoryFileSystem.mkdtemp", () => {
+  it("creates distinct empty folders that begin with the prefix", async () => {
+    const fs = new MemoryFileSystem({ "/tmp/keep": "x" });
+    const a = await fs.mkdtemp("/tmp/box-");
+    const b = await fs.mkdtemp("/tmp/box-");
+    expect(a).not.toBe(b);
+    expect(a.startsWith("/tmp/box-")).toBe(true);
+    expect((await fs.stat(a)).isDirectory()).toBe(true);
+    expect(await fs.readdir(a)).toEqual([]);
+  });
+});

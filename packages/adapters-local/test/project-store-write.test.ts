@@ -146,6 +146,7 @@ describe.each(implementations)("project store writes and containment: %s", (_nam
         rm: (p, o) => fs.rm(p, o),
         copyFile: (a, b) => fs.copyFile(a, b),
         chmod: (p, m) => fs.chmod(p, m),
+        mkdtemp: (p) => fs.mkdtemp(p),
       });
       const { store, project, fs, text } = await setup(failing);
       await fs.writeFile(`${project}/a.tex`, encode("old"));

@@ -4,6 +4,7 @@ import { AGENT_NAME } from "../../agent-definition.ts";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { isOlder, versionOf } from "../version.ts";
+import { configRefusal, scanClaudeProjectConfig } from "../project-config.ts";
 import { resolveBinary } from "../resolve-binary.ts";
 import { createClaudeMapper } from "./mapper.ts";
 import type { ClaudeInit } from "./mapper.ts";
@@ -65,14 +66,13 @@ export interface ClaudeRunnerOptions {
   /** The server's environment; only `buildClaudeEnv` of it reaches the CLI. */
   env: Readonly<Record<string, string | undefined>>;
   tier?: ClaudeIsolationTier;
-  /** Tier I2 only: true once the user confirmed that the project's own Claude Code configuration may run. */
-  projectConfigConfirmed?: () => Promise<boolean>;
+  /** Whether the user trusted the project's own Claude Code configuration, as it is now (its fingerprint). Without it nothing is trusted. */
+  projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
   /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
   tap?: (line: string) => void;
 }
 
 const BASE_ARGS = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "acceptEdits"];
-const PROJECT_CONFIG_FILES = [".mcp.json", ".claude/settings.json", ".claude/settings.local.json"];
 
 /**
  * The Claude Code adapter: starts `claude -p` without a shell, with the prompt on stdin and only an allowlisted
@@ -91,19 +91,6 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
     return binary;
   }
 
-  async function projectConfigFiles(): Promise<string[]> {
-    const found: string[] = [];
-    for (const name of PROJECT_CONFIG_FILES) {
-      try {
-        await fs.lstat(`${root}/${name}`);
-        found.push(name);
-      } catch {
-        // Not there.
-      }
-    }
-    return found;
-  }
-
   /** The argument list and the notices that go before the turn, or the events that end it at once. */
   async function prepare(req: TurnRequest): Promise<{ args: string[]; notices: AgentEvent[] } | { stop: AgentEvent[] }> {
     const model = parseModel(req.model);
@@ -117,16 +104,11 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
     }
     if (tools.length === 0) return { stop: failed("isolation_failed", "The agent definition has no file reading or editing tool, so the turn was not started.") };
 
-    if (tier === "I2") {
-      const files = await projectConfigFiles();
-      if (files.length > 0 && !(await (options.projectConfigConfirmed?.() ?? Promise.resolve(false)))) {
-        return {
-          stop: failed(
-            "isolation_failed",
-            `This project has its own Claude Code configuration (${files.join(", ")}), which can start programs. Confirm it in the Caztor settings before the agent runs.`,
-          ),
-        };
-      }
+    // The flags below keep the project's settings and MCP servers out under tier I1, but `--help` documents that and
+    // only a model call would show it, so the gate applies to every tier.
+    const found = await scanClaudeProjectConfig(fs, root);
+    if (found !== null && !(await (options.projectConfigConfirmed?.(found.fingerprint) ?? Promise.resolve(false)))) {
+      return { stop: failed("isolation_failed", configRefusal("Claude Code", found.files)) };
     }
 
     const args = [...BASE_ARGS];
@@ -191,6 +173,7 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
   return {
     provider: "claude",
     isolation: tier,
+    projectConfig: () => scanClaudeProjectConfig(fs, root),
     runTurn: (req, signal) => run(req, signal),
     forceStop() {
       current?.killGroup("SIGKILL");

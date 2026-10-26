@@ -34,6 +34,7 @@ function intercept(fs: FileSystem, before: Hooks, afterWrite: () => Promise<void
     rm: (p, o) => fs.rm(p, o),
     copyFile: (a, b) => fs.copyFile(a, b),
     chmod: (p, m) => fs.chmod(p, m),
+    mkdtemp: (p) => fs.mkdtemp(p),
   };
 }
 

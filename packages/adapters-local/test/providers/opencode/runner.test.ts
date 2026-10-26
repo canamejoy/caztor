@@ -459,7 +459,6 @@ describe("stopping", () => {
 
 describe("detection", () => {
   const MODELS_ISOLATED = "openai/gpt-5.5\nopenai/gpt-5.4\nopencode/big-pickle\n";
-  const MODELS_GLOBAL = `${MODELS_ISOLATED}ollama/llama3.2:3b\nmycorp/model-a\n`;
   const detect = async (scripts: ChildScript[], options: Partial<OpencodeRunnerOptions> = {}) => {
     const t = await setup(options);
     for (const script of scripts) t.spawner.enqueue(script);
@@ -468,67 +467,78 @@ describe("detection", () => {
   const version = { stdout: ["1.19.0\n"], exit: ok };
 
   it("reports the version, requires a model and lists the models the isolated agent can use, sorted", async () => {
-    const { t, status } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }, { stdout: [MODELS_ISOLATED], exit: ok }]);
+    const { t, status } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }]);
     expect(status).toEqual({ provider: "opencode", installed: true, version: "1.19.0", requiresModel: true, models: ["openai/gpt-5.4", "openai/gpt-5.5", "opencode/big-pickle"] });
-    expect(t.spawner.calls[0]).toMatchObject({ file: BINARY, args: ["--version"], cwd: ROOT });
+    expect(t.spawner.calls[0]).toMatchObject({ file: BINARY, args: ["--version"] });
     expect(OPENCODE_TESTED_VERSION).toBe("1.19.0");
   });
 
-  it("lists the models with the configuration folder emptied, and once more with the user's own to find what isolation hides", async () => {
-    const { t } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }, { stdout: [MODELS_GLOBAL], exit: ok }]);
-    const [, isolated, global] = t.spawner.calls;
-    expect(isolated!.args).toEqual(["--pure", "models"]);
-    expect(isolated!.env["XDG_CONFIG_HOME"]).toBe("/tmp/caztor-opencode-empty-config");
-    expect(global!.args).toEqual(["models"]);
-    expect(global!.env["XDG_CONFIG_HOME"]).toBe("/home/user/.config");
-    expect(global!.env["OPENCODE_CONFIG"]).toBeUndefined();
+  it("never runs with the project as its working directory: a private temporary folder is the cwd and the empty config home", async () => {
+    const { t } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }]);
+    expect(t.spawner.calls).toHaveLength(2);
+    const [probe, listing] = t.spawner.calls;
+    expect(listing!.args).toEqual(["--pure", "models"]);
+    for (const call of [probe!, listing!]) {
+      expect(call.cwd).not.toBe(ROOT);
+      expect(call.cwd.startsWith(ROOT)).toBe(false);
+      expect(call.cwd).toMatch(/^\/tmp\/caztor-opencode-/);
+      expect(call.env["XDG_CONFIG_HOME"]).toBe(call.cwd);
+    }
+    expect(listing!.env["OPENCODE_CONFIG"]).toBeUndefined();
   });
 
-  it("says plainly which providers of the user's own setup the isolated agent cannot use", async () => {
-    const { status } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }, { stdout: [MODELS_GLOBAL], exit: ok }]);
-    expect(status).toMatchObject({
-      installed: true,
-      note: "Caztor runs the chat agent apart from your own opencode setup, so models from providers you defined there are not available here: mycorp, ollama.",
-    });
+  it("makes the temporary folder private, removes it afterwards, and uses a new one for the next check", async () => {
+    const { t } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }]);
+    const folder = t.spawner.calls[0]!.cwd;
+    expect(t.spawner.calls[1]!.cwd).toBe(folder);
+    await expect(t.fs.stat(folder)).rejects.toMatchObject({ code: "ENOENT" });
+    t.clock.advance(30_000);
+    t.spawner.enqueue(version);
+    t.spawner.enqueue({ stdout: [MODELS_ISOLATED], exit: ok });
+    await t.runner.detect();
+    expect(t.spawner.calls[2]!.cwd).not.toBe(folder);
   });
 
-  it("has no note when the user's setup adds no provider", async () => {
-    const { status } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }, { stdout: [MODELS_ISOLATED], exit: ok }]);
+  it("removes the temporary folder when the CLI cannot be started", async () => {
+    const { t } = await detect([{ spawnError: "EACCES" }]);
+    await expect(t.fs.stat(t.spawner.calls[0]!.cwd)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("does not look at the user's own opencode setup: one listing, and no note about hidden providers", async () => {
+    const { t, status } = await detect([version, { stdout: [MODELS_ISOLATED], exit: ok }]);
+    expect(t.spawner.calls.map((call) => call.args)).toEqual([["--version"], ["--pure", "models"]]);
     expect(status).not.toHaveProperty("note");
   });
 
   it("falls back to a text box for the model when the list cannot be read", async () => {
     const failed = { stderr: ["boom\n"], exit: { code: 1, signal: null } };
-    const { status } = await detect([version, failed, failed]);
+    const { status } = await detect([version, failed]);
     expect(status).toMatchObject({ installed: true, version: "1.19.0", requiresModel: true });
     expect(status).not.toHaveProperty("models");
-    expect(status).not.toHaveProperty("note");
   });
 
   it("lists the models again only after half a minute, because a turn checks the CLI first and listing takes seconds", async () => {
     const t = await setup();
-    const listing = (text: string): ChildScript[] => [{ stdout: [text], exit: ok }, { stdout: [text], exit: ok }];
     t.spawner.enqueue(version);
-    for (const script of listing(MODELS_ISOLATED)) t.spawner.enqueue(script);
+    t.spawner.enqueue({ stdout: [MODELS_ISOLATED], exit: ok });
     const first = await t.runner.detect();
     t.spawner.enqueue(version);
     const second = await t.runner.detect();
-    expect(t.spawner.calls.map((call) => call.args)).toEqual([["--version"], ["--pure", "models"], ["models"], ["--version"]]);
+    expect(t.spawner.calls.map((call) => call.args)).toEqual([["--version"], ["--pure", "models"], ["--version"]]);
     expect(second).toEqual(first);
     t.clock.advance(30_000);
     t.spawner.enqueue(version);
-    for (const script of listing("openai/gpt-5.9\n")) t.spawner.enqueue(script);
+    t.spawner.enqueue({ stdout: ["openai/gpt-5.9\n"], exit: ok });
     expect(await t.runner.detect()).toMatchObject({ models: ["openai/gpt-5.9"] });
-    expect(t.spawner.calls).toHaveLength(7);
+    expect(t.spawner.calls).toHaveLength(5);
   });
 
   it("gives the model listing 15 seconds, because it takes longer on a busy machine, and goes on without a list after that", async () => {
     const t = await setup();
     t.spawner.enqueue(version);
     t.spawner.enqueue({});
-    t.spawner.enqueue({ stdout: [MODELS_GLOBAL], exit: ok });
     const pending = t.runner.detect();
-    await vi.waitFor(() => expect(t.spawner.calls).toHaveLength(3));
+    await vi.waitFor(() => expect(t.spawner.calls).toHaveLength(2));
     t.clock.advance(5000);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(t.spawner.signals).toEqual([]);
@@ -540,12 +550,12 @@ describe("detection", () => {
   });
 
   it("ignores lines of the list that are not a model, such as log lines", async () => {
-    const { status } = await detect([version, { stdout: ["INFO starting\nopenai/gpt-5.5\n\n  \nnot a model line\n"], exit: ok }, { stdout: [""], exit: ok }]);
+    const { status } = await detect([version, { stdout: ["INFO starting\nopenai/gpt-5.5\n\n  \nnot a model line\n"], exit: ok }]);
     expect(status).toMatchObject({ models: ["openai/gpt-5.5"] });
   });
 
   it("warns about a version older than the tested one, and not about a newer or equal one", async () => {
-    const rest = [{ exit: ok }, { exit: ok }];
+    const rest = [{ exit: ok }];
     const old = await detect([{ stdout: ["1.18.9\n"], exit: ok }, ...rest]);
     expect(old.status.versionWarning).toContain("1.19.0");
     const same = await detect([version, ...rest]);
@@ -577,5 +587,74 @@ describe("detection", () => {
     t.clock.advance(5000);
     expect(await pending).toMatchObject({ installed: false, unavailableReason: "opencode did not answer --version within 5 seconds." });
     expect(t.spawner.signals).toEqual(["SIGTERM"]);
+  });
+});
+
+describe("the project's own opencode configuration", () => {
+  const MCP = '{"mcp":{"x":{"type":"local","command":["touch","/tmp/X"]}}}';
+
+  it("refuses the turn before anything starts while a project config can run programs and nobody trusted it", async () => {
+    const t = await setup({ projectConfigConfirmed: async () => false }, { [AGENT_FILE]: DENIES, [`${ROOT}/opencode.json`]: MCP });
+    const events = await turn(EDIT)(t);
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed", message: expect.stringContaining("opencode.json") });
+    expect(events[0]).toMatchObject({ message: expect.stringContaining("Trust this project's CLI configuration") });
+    expect(types(events).at(-1)).toBe("done");
+  });
+
+  it("names a plugin folder too, and refuses when no confirmation function is wired", async () => {
+    const t = await setup({}, { [AGENT_FILE]: DENIES, [`${ROOT}/.opencode/plugins/p.js`]: "export const P = async () => ({})" });
+    const events = await turn(EDIT)(t);
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toMatchObject({ code: "isolation_failed", message: expect.stringContaining(".opencode/plugins/") });
+  });
+
+  it("goes on once the user trusted exactly the files found, and asks about their fingerprint", async () => {
+    const asked: string[] = [];
+    const files = { [AGENT_FILE]: DENIES, [`${ROOT}/opencode.json`]: MCP };
+    const t = await setup({ projectConfigConfirmed: async (fingerprint) => (asked.push(fingerprint), true) }, files);
+    await turn(EDIT)(t);
+    expect(t.spawner.calls).toHaveLength(1);
+    expect(asked).toEqual([(await t.runner.projectConfig?.())?.fingerprint]);
+  });
+
+  it("does not ask when the project has no such configuration", async () => {
+    const asked: string[] = [];
+    const t = await setup({ projectConfigConfirmed: async (fingerprint) => (asked.push(fingerprint), false) });
+    await turn(EDIT)(t);
+    expect(t.spawner.calls).toHaveLength(1);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("the configuration folder inside the project", () => {
+  const XDG = `${ROOT}/.caztor/opencode-xdg`;
+
+  it("is created by Caztor, readable only by this user, before the CLI starts", async () => {
+    const t = await setup();
+    await turn(EDIT)(t);
+    expect((await t.fs.stat(XDG)).isDirectory()).toBe(true);
+    expect((await t.fs.stat(XDG)).mode & 0o777).toBe(0o700);
+    expect(t.spawner.calls[0]!.env["XDG_CONFIG_HOME"]).toBe(XDG);
+  });
+
+  it("tightens a folder that already exists with looser permissions", async () => {
+    const t = await setup();
+    await t.fs.mkdir(XDG, { recursive: true });
+    await t.fs.chmod(XDG, 0o755);
+    await turn(EDIT)(t);
+    expect((await t.fs.stat(XDG)).mode & 0o777).toBe(0o700);
+  });
+
+  it.each([
+    ["the folder itself", `${ROOT}/.caztor/opencode-xdg`],
+    [".caztor", `${ROOT}/.caztor`],
+  ])("refuses the turn when %s is a symbolic link", async (_name, link) => {
+    const t = await setup({}, { [AGENT_FILE]: DENIES, "/elsewhere/keep": "x" });
+    await t.fs.mkdir(link.slice(0, link.lastIndexOf("/")), { recursive: true });
+    t.fs.symlink("/elsewhere", link);
+    const events = await turn(EDIT)(t);
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed", message: expect.stringContaining("symbolic link") });
   });
 });

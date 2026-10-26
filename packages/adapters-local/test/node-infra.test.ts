@@ -418,3 +418,25 @@ describe.skipIf(process.env["CAZTOR_REAL_BIN"] !== "1")("real process harness (o
     close();
   });
 });
+
+describe("nodeFileSystem.mkdtemp", () => {
+  it("creates a new private folder each time, readable by nobody else, and it can be removed again", async () => {
+    const { mkdtempSync, statSync, existsSync, rmSync, realpathSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { nodeFileSystem } = await import("../src/node-infra.ts");
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "caztor-mkdtemp-")));
+    try {
+      const a = await nodeFileSystem.mkdtemp(join(parent, "box-"));
+      const b = await nodeFileSystem.mkdtemp(join(parent, "box-"));
+      expect(a).not.toBe(b);
+      expect(a.startsWith(join(parent, "box-"))).toBe(true);
+      expect(statSync(a).mode & 0o777).toBe(0o700);
+      await nodeFileSystem.rm(a, { recursive: true, force: true });
+      expect(existsSync(a)).toBe(false);
+      expect(existsSync(b)).toBe(true);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});

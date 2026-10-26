@@ -111,7 +111,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     clock: systemClock,
     userWrites,
     runners: options.runners ?? {
-      opencode: createOpencodeRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env }),
+      opencode: createOpencodeRunner({
+        fs: options.fs,
+        spawner,
+        clock: systemClock,
+        root,
+        env: options.env,
+        projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.opencode === fingerprint,
+      }),
       codex: createCodexRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env }),
       claude: createClaudeRunner({
         fs: options.fs,
@@ -119,7 +126,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         clock: systemClock,
         root,
         env: options.env,
-        projectConfigConfirmed: async () => (await state.load()).projectClaudeConfigConfirmed,
+        projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.claude === fingerprint,
       }),
     },
     ...(options.agentsDir === undefined ? {} : { agentsDir: options.agentsDir }),

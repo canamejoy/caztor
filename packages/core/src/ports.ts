@@ -130,11 +130,20 @@ export interface TurnRequest {
   model: string | null;
   agent: AgentDefinition;
 }
+/** Project files that make a provider CLI run programs; shown to the user, who may trust them. */
+export interface ProjectConfigFinding {
+  /** Paths relative to the project folder; a folder ends with a slash. */
+  files: string[];
+  /** A hash of the files' names and contents: a confirmation counts only while it is unchanged. */
+  fingerprint: string;
+}
 export interface AgentRunnerPort {
   readonly provider: ProviderId;
   /** Isolation tier id; part of the session record. */
   readonly isolation: string;
   detect(): Promise<ProviderStatus>;
+  /** The project's own CLI configuration that would run programs when a turn starts, or null. Absent for a provider that has none. */
+  projectConfig?(): Promise<ProjectConfigFinding | null>;
   /** Emits exactly one "done" event, and it is the last one. */
   runTurn(req: TurnRequest, signal: AbortSignal): AsyncIterable<AgentEvent>;
   /**
@@ -205,7 +214,8 @@ export interface ProjectState {
   autoCompile: boolean;
   sandboxedCompile: boolean;
   disclosureAcknowledged: boolean;
-  projectClaudeConfigConfirmed: boolean;
+  /** Per provider, the fingerprint of the project CLI configuration the user trusted. */
+  projectCliConfigTrusted: Partial<Record<ProviderId, string>>;
   provisioned: Record<string, { hash: ContentHash; createdByCaztor: boolean }>;
 }
 export interface StatePort {

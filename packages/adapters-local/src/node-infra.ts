@@ -138,6 +138,11 @@ export const nodeFileSystem: FileSystem = {
   },
   copyFile: (from, to) => fsp.copyFile(from, to),
   chmod: (path, mode) => fsp.chmod(path, mode),
+  async mkdtemp(prefix) {
+    const dir = await fsp.mkdtemp(prefix);
+    await fsp.chmod(dir, 0o700);
+    return dir;
+  },
 };
 
 /** Top-level folders the store never shows or touches: no watcher is opened inside them. */
