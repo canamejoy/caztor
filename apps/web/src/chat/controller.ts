@@ -1,8 +1,8 @@
 import { chatReducer, INITIAL_CHAT_STATE, type ChatAction, type ChatState } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode } from "../api/types.ts";
+import type { ApiClient, AuthMode, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode } from "../api/types.ts";
 
-type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "trustProjectConfig" | "resetChat" | "undoTurn" | "replaceDefinition">;
+type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "setAuthMode" | "saveCredential" | "deleteCredential" | "trustProjectConfig" | "resetChat" | "undoTurn" | "replaceDefinition">;
 
 export interface ChatControllerOptions {
   api: ChatApi;
@@ -166,6 +166,44 @@ export class ChatController {
       return null;
     } catch (error) {
       return messageOf(error, "The model could not be saved.");
+    }
+  }
+
+  /** Chooses account or API sign-in. Answers null, or the readable reason the server refused it. */
+  async setAuthMode(provider: ProviderId, mode: AuthMode): Promise<string | null> {
+    try {
+      this.patch({ providers: this.shown(await this.api.setAuthMode(provider, mode)) });
+      return null;
+    } catch (error) {
+      return messageOf(error, "The sign-in method could not be changed.");
+    }
+  }
+
+  /** Stores a key, then reads the provider list again so the form shows set and its last four. Answers null, or a readable reason. */
+  async saveKey(slot: string, key: string): Promise<string | null> {
+    try {
+      await this.api.saveCredential(slot, key);
+    } catch (error) {
+      return messageOf(error, "The key could not be saved.");
+    }
+    return this.refreshProviders();
+  }
+
+  async deleteKey(slot: string): Promise<string | null> {
+    try {
+      await this.api.deleteCredential(slot);
+    } catch (error) {
+      return messageOf(error, "The key could not be deleted.");
+    }
+    return this.refreshProviders();
+  }
+
+  private async refreshProviders(): Promise<string | null> {
+    try {
+      this.patch({ providers: this.shown(await this.api.listProviders()) });
+      return null;
+    } catch (error) {
+      return messageOf(error, "The key was saved, but the provider list could not be read again.");
     }
   }
 

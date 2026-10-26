@@ -66,6 +66,9 @@ export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
           running={view.chat.running}
           onSelect={(next) => void controller.selectProvider(next)}
           onModel={(next, model) => controller.setModel(next, model)}
+          onAuthMode={(next, mode) => controller.setAuthMode(next, mode)}
+          onSaveKey={(slot, key) => controller.saveKey(slot, key)}
+          onDeleteKey={(slot) => controller.deleteKey(slot)}
           onNewChat={() => setConfirmingNewChat(true)}
         />
       )}
@@ -98,6 +101,7 @@ export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
           onUndo={(turnId) => void controller.undo(turnId)}
           {...(onOpenFile === undefined ? {} : { onOpenFile })}
           onReplaceDefinition={() => void controller.replaceDefinition()}
+          {...(info?.auth === undefined ? {} : { signIn: { mode: info.auth.mode, loginHint: info.auth.loginHint } })}
         />
       )}
       {view.chat.undoProblem === null ? null : <p className="chat-panel__status chat-panel__status--plain">Undo is unavailable: {view.chat.undoProblem}</p>}

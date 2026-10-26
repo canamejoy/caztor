@@ -46,6 +46,34 @@ export interface CompileStatusReport {
   pdfAvailable: boolean;
 }
 
+/** How a provider's CLI signs in: with the user's own login, or with an API key Caztor keeps. */
+export type AuthMode = "account" | "api";
+
+/** Whether a key is stored in one slot, and at most its last four characters. The key itself never reaches the browser. */
+export interface KeyStatus {
+  slot: string;
+  set: boolean;
+  last4?: string;
+}
+
+/** The sign-in state of one provider. */
+export interface ProviderAuth {
+  mode: AuthMode;
+  /** The modes the provider offers. A provider with API access only through its login offers just `account`. */
+  modes: AuthMode[];
+  keys: KeyStatus[];
+  /** The slot the active key is stored in; null when it cannot be told yet (`slotProblem` says why). */
+  slot: string | null;
+  slotProblem?: string;
+  /** A key is stored for the active slot, so API mode can be used. */
+  apiReady: boolean;
+  /** Why keys cannot be shown or saved (the store is unusable), when that is so. */
+  storeProblem?: string;
+  login: "signed_in" | "signed_out" | "unknown";
+  /** The terminal step that signs in to the provider's CLI. Commands are written between backticks. */
+  loginHint: string;
+}
+
 /** One provider as `GET /api/providers` lists it. */
 export interface ProviderInfo {
   id: ProviderId;
@@ -65,6 +93,8 @@ export interface ProviderInfo {
   model: string | null;
   /** The project's own CLI configuration that would run programs, when it has some. `fingerprint` identifies what was listed. */
   projectConfig?: { files: string[]; confirmed: boolean; fingerprint: string };
+  /** How the provider signs in. Absent when the server does not report it. */
+  auth?: ProviderAuth;
 }
 
 export interface ProvidersListing {
@@ -148,6 +178,11 @@ export interface ApiClient {
   trustProjectConfig(provider: ProviderId, fingerprint: string): Promise<ProvidersListing>;
   /** Sets the model of a provider; null clears it. A value the server rejects fails with its readable message. */
   setProviderModel(provider: ProviderId, model: string | null): Promise<ProvidersListing>;
+  /** Chooses how the provider signs in. `api` is refused with `api_key_missing` when no key is stored. */
+  setAuthMode(provider: ProviderId, mode: AuthMode): Promise<ProvidersListing>;
+  /** Stores a key. The answer holds only whether it is set and its last four characters. */
+  saveCredential(slot: string, key: string): Promise<KeyStatus>;
+  deleteCredential(slot: string): Promise<KeyStatus>;
   /** Starts a new conversation with the provider. Refused with `busy` while a turn runs. */
   resetChat(provider: ProviderId): Promise<void>;
   /**

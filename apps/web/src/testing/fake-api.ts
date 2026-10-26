@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, ChatHistory, CompileResult, CompileStatusReport, FileEntry, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
+import type { ApiClient, ChatHistory, CompileResult, CompileStatusReport, FileEntry, KeyStatus, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
 
 export interface FakeApiInit {
   projectName?: string;
@@ -33,6 +33,8 @@ export interface FakeChat {
   nextUndo: UndoOutcome | ApiError | null;
   /** Providers whose definition was replaced. */
   replaced: ProviderId[];
+  /** The keys the UI sent, in order. Kept apart from `calls`, which never holds a key. */
+  savedKeys: Array<{ slot: string; key: string }>;
   /** How many times the providers were detected again on request. */
   rechecks: number;
   /** How many streams are connected right now. */
@@ -153,6 +155,21 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     ...patch,
   });
   const listing: ProvidersListing = init.providers ?? { selected: "claude", providers: [info("claude"), info("opencode"), info("codex")] };
+  /** Records a key's status in every provider that lists the slot, and whether the active slot has a key. */
+  const setKey = (slot: string, status: KeyStatus) => {
+    listing.providers = listing.providers.map((candidate) =>
+      candidate.auth === undefined || !candidate.auth.keys.some((key) => key.slot === slot)
+        ? candidate
+        : {
+            ...candidate,
+            auth: {
+              ...candidate.auth,
+              keys: candidate.auth.keys.map((key) => (key.slot === slot ? status : key)),
+              apiReady: candidate.auth.slot === slot ? status.set : candidate.auth.apiReady,
+            },
+          },
+    );
+  };
   type Connection = { send(event: TurnEvent, seq: number): void; close(): void; fail(error: ApiError): void };
   let connection: Connection | null = null;
   let turnLog: Array<{ event: TurnEvent; seq: number }> = [];
@@ -167,6 +184,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     undos: [],
     nextUndo: null,
     replaced: [],
+    savedKeys: [],
     follows: [],
     connections: () => (connection === null ? 0 : 1),
     refuseNext: (error) => void (refusal = error),
@@ -363,6 +381,26 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       await begin(`setProviderModel ${provider} ${model ?? "null"}`);
       listing.providers = listing.providers.map((candidate) => (candidate.id === provider ? { ...candidate, model } : candidate));
       return structuredClone(listing);
+    },
+    async setAuthMode(provider, mode) {
+      await begin(`setAuthMode ${provider} ${mode}`);
+      const target = listing.providers.find((candidate) => candidate.id === provider);
+      if (mode === "api" && target?.auth?.apiReady !== true) throw apiError("api_key_missing", `No API key is stored for ${provider}. Add one first, then switch.`, 409);
+      listing.providers = listing.providers.map((candidate) => (candidate.id === provider && candidate.auth !== undefined ? { ...candidate, auth: { ...candidate.auth, mode } } : candidate));
+      return structuredClone(listing);
+    },
+    async saveCredential(slot, key) {
+      await begin(`saveCredential ${slot}`);
+      chat.savedKeys.push({ slot, key });
+      const status: KeyStatus = { slot, set: true, ...(key.length >= 12 ? { last4: key.slice(-4) } : {}) };
+      setKey(slot, status);
+      return status;
+    },
+    async deleteCredential(slot) {
+      await begin(`deleteCredential ${slot}`);
+      const status: KeyStatus = { slot, set: false };
+      setKey(slot, status);
+      return status;
     },
     async resetChat(provider) {
       await begin(`resetChat ${provider}`);

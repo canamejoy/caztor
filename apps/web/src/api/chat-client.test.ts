@@ -159,3 +159,26 @@ describe("undo and definition", () => {
     expect(calls[0]).toMatchObject({ method: "POST", url: "/api/chat/definition/replace", body: '{"provider":"claude"}' });
   });
 });
+
+describe("sign-in mode and keys", () => {
+  it("sets the mode with a JSON body and sends a key only in the body of a PUT, never in the URL", async () => {
+    const { api, calls } = clientWith(
+      (seen) => new Response(JSON.stringify(seen.url.startsWith("/api/credentials") ? { slot: "opencode:openai", set: true, last4: "1234" } : { selected: "claude", providers: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    await api.setAuthMode("claude", "api");
+    expect(await api.saveCredential("opencode:openai", "sk-secret-abcdef1234")).toEqual({ slot: "opencode:openai", set: true, last4: "1234" });
+    await api.deleteCredential("opencode:openai");
+    expect(calls.map((call) => `${call.method} ${call.url} ${call.body ?? ""}`)).toEqual([
+      'PUT /api/providers/claude/auth-mode {"mode":"api"}',
+      'PUT /api/credentials/opencode%3Aopenai {"key":"sk-secret-abcdef1234"}',
+      "DELETE /api/credentials/opencode%3Aopenai ",
+    ]);
+    expect(calls.every((call) => call.headers["content-type"] === "application/json")).toBe(true);
+    expect(calls.every((call) => !call.url.includes("sk-secret"))).toBe(true);
+  });
+
+  it("fails with the server's readable message, which holds no key", async () => {
+    const { api } = clientWith(() => new Response(JSON.stringify({ error: "invalid_key", message: "A key can use only printable ASCII characters, without spaces." }), { status: 400 }));
+    await expect(api.saveCredential("claude", "bad key")).rejects.toMatchObject({ code: "invalid_key", message: "A key can use only printable ASCII characters, without spaces." });
+  });
+});

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ChatItem, ChatTurn, TimelineEntry } from "@caztor/core";
-import { ErrorCard } from "./ErrorCard.tsx";
+import { ErrorCard, type SignInContext } from "./ErrorCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { NoticeBanner } from "./NoticeBanner.tsx";
 import { TurnSummary } from "./TurnSummary.tsx";
@@ -21,10 +21,12 @@ interface MessageListProps {
   onUndo?: (turnId: string) => void;
   onOpenFile?: (path: string) => void;
   onReplaceDefinition?: () => void;
+  /** How the active provider signs in, so an authentication failure names the right fix. */
+  signIn?: SignInContext;
 }
 
 /** One item of a reply. */
-function ReplyItem({ item, onReplaceDefinition }: { item: ChatItem; onReplaceDefinition: (() => void) | undefined }) {
+function ReplyItem({ item, onReplaceDefinition, signIn }: { item: ChatItem; onReplaceDefinition: (() => void) | undefined; signIn: SignInContext | undefined }) {
   switch (item.kind) {
     case "text":
       return (
@@ -37,7 +39,7 @@ function ReplyItem({ item, onReplaceDefinition }: { item: ChatItem; onReplaceDef
     case "notice":
       return <NoticeBanner level={item.level} message={item.message} {...(item.action === undefined ? {} : { action: item.action })} {...(onReplaceDefinition === undefined ? {} : { onReplace: onReplaceDefinition })} />;
     case "error":
-      return <ErrorCard code={item.code} message={item.message} {...(item.detail === undefined ? {} : { detail: item.detail })} />;
+      return <ErrorCard code={item.code} message={item.message} {...(item.detail === undefined ? {} : { detail: item.detail })} {...(signIn === undefined ? {} : { signIn })} />;
   }
 }
 
@@ -45,18 +47,19 @@ interface TurnProps {
   onUndo: ((turnId: string) => void) | undefined;
   onOpenFile: ((path: string) => void) | undefined;
   onReplaceDefinition: (() => void) | undefined;
+  signIn: SignInContext | undefined;
   turn: ChatTurn;
   canUndo: boolean;
   undone: boolean;
 }
 
-function Turn({ turn, canUndo, undone, onUndo, onOpenFile, onReplaceDefinition }: TurnProps) {
+function Turn({ turn, canUndo, undone, onUndo, onOpenFile, onReplaceDefinition, signIn }: TurnProps) {
   const waiting = turn.status === "running" && turn.items.length === 0;
   return (
     <section className="turn">
       {turn.prompt === null ? null : <div className="message message--user">{turn.prompt}</div>}
       {turn.items.map((item, index) => (
-        <ReplyItem key={item.kind === "text" ? `text-${item.id}` : item.kind === "tool" ? `tool-${item.toolId}` : `${item.kind}-${index}`} item={item} onReplaceDefinition={onReplaceDefinition} />
+        <ReplyItem key={item.kind === "text" ? `text-${item.id}` : item.kind === "tool" ? `tool-${item.toolId}` : `${item.kind}-${index}`} item={item} onReplaceDefinition={onReplaceDefinition} signIn={signIn} />
       ))}
       {turn.status === "cancelled" ? <p className="turn__note">Stopped</p> : null}
       <TurnSummary turn={turn} canUndo={canUndo} undone={undone} onUndo={() => turn.turnId !== null && onUndo?.(turn.turnId)} onOpenFile={(path) => onOpenFile?.(path)} />
@@ -70,7 +73,7 @@ function Turn({ turn, canUndo, undone, onUndo, onOpenFile, onReplaceDefinition }
 }
 
 /** The conversation as a log region. It follows new output while the reader is at the end and leaves them alone otherwise. */
-export function MessageList({ timeline, busy = false, undoableTurnId = null, undone = [], onUndo, onOpenFile, onReplaceDefinition }: MessageListProps) {
+export function MessageList({ timeline, busy = false, undoableTurnId = null, undone = [], onUndo, onOpenFile, onReplaceDefinition, signIn }: MessageListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
 
@@ -104,6 +107,7 @@ export function MessageList({ timeline, busy = false, undoableTurnId = null, und
             onUndo={onUndo}
             onOpenFile={onOpenFile}
             onReplaceDefinition={onReplaceDefinition}
+            signIn={signIn}
           />
         ) : (
           <NoticeBanner key={entry.key} level={entry.level} message={entry.message} />

@@ -1,6 +1,7 @@
 import type { ProviderId } from "@caztor/core";
-import type { ProviderInfo, ProvidersListing } from "../api/types.ts";
+import type { AuthMode, ProviderInfo, ProvidersListing } from "../api/types.ts";
 import { Icon } from "../components/Icon.tsx";
+import { AuthPanel } from "./AuthPanel.tsx";
 import { ModelSelect } from "./ModelSelect.tsx";
 import { ProviderLogo } from "./ProviderLogo.tsx";
 import { ProviderSelect } from "./ProviderSelect.tsx";
@@ -12,11 +13,14 @@ interface ProviderHeaderProps {
   running: boolean;
   onSelect: (provider: ProviderId) => void;
   onModel: (provider: ProviderId, model: string | null) => Promise<string | null>;
+  onAuthMode: (provider: ProviderId, mode: AuthMode) => Promise<string | null>;
+  onSaveKey: (slot: string, key: string) => Promise<string | null>;
+  onDeleteKey: (slot: string) => Promise<string | null>;
   onNewChat: () => void;
 }
 
 /** The top of the chat pane: the active provider's logo, its state, the provider and model choices, and New chat. */
-export function ProviderHeader({ listing, running, onSelect, onModel, onNewChat }: ProviderHeaderProps) {
+export function ProviderHeader({ listing, running, onSelect, onModel, onAuthMode, onSaveKey, onDeleteKey, onNewChat }: ProviderHeaderProps) {
   const active: ProviderInfo | undefined = listing.providers.find((provider) => provider.id === listing.selected);
   return (
     <div className="provider-header" role="group" aria-label="Assistant">
@@ -41,6 +45,7 @@ export function ProviderHeader({ listing, running, onSelect, onModel, onNewChat 
         <ProviderSelect providers={listing.providers} selected={listing.selected} disabled={running} onSelect={onSelect} />
         {active === undefined || !active.installed || active.supportsModel === false ? null : <ModelSelect provider={active} disabled={running} onChange={(model) => onModel(active.id, model)} />}
       </div>
+      {active === undefined || !active.installed ? null : <AuthPanel provider={active} running={running} onMode={onAuthMode} onSaveKey={onSaveKey} onDeleteKey={onDeleteKey} />}
       {active?.versionWarning === undefined ? null : <p className="provider-header__warning">{active.versionWarning}</p>}
       {active?.note === undefined ? null : <p className="provider-header__note">{active.note}</p>}
       {active?.id !== "codex" ? null : (

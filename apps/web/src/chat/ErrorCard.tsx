@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { TurnErrorCode } from "@caztor/core";
 import { Icon } from "../components/Icon.tsx";
+import { HintText } from "./LoginHint.tsx";
 import "./ErrorCard.css";
 
 export type ErrorCode = TurnErrorCode | "connection_lost";
@@ -20,14 +21,22 @@ const HELP: Record<ErrorCode, { title: string; action: string }> = {
   connection_lost: { title: "The connection to Caztor was lost", action: "Reload the page to see where the assistant got to." },
 };
 
+/** How the provider was signed in when the turn ran, so an authentication failure can name the right fix. */
+export interface SignInContext {
+  mode: "account" | "api";
+  /** The terminal step that signs in to the provider's CLI. */
+  loginHint: string;
+}
+
 interface ErrorCardProps {
   code: ErrorCode;
   message: string;
   detail?: string;
+  signIn?: SignInContext;
 }
 
 /** A failed turn in plain language: what happened, what to do next, and the raw detail only when asked. */
-export function ErrorCard({ code, message, detail }: ErrorCardProps) {
+export function ErrorCard({ code, message, detail, signIn }: ErrorCardProps) {
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const help = HELP[code];
@@ -38,7 +47,15 @@ export function ErrorCard({ code, message, detail }: ErrorCardProps) {
         <h3 className="error-card__title">{help.title}</h3>
       </div>
       <p className="error-card__message">{message}</p>
-      <p className="error-card__action">{help.action}</p>
+      {code === "auth" && signIn?.mode === "api" ? (
+        <p className="error-card__action">Check the API key in the sign-in settings above, then send your message again.</p>
+      ) : code === "auth" && signIn?.mode === "account" ? (
+        <p className="error-card__action">
+          <HintText text={signIn.loginHint} /> Then send your message again.
+        </p>
+      ) : (
+        <p className="error-card__action">{help.action}</p>
+      )}
       {detail === undefined || detail === "" ? null : (
         <>
           <button type="button" className="error-card__toggle" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen(!open)}>

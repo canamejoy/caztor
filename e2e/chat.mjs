@@ -17,7 +17,9 @@ const { chromium } = await loadPlaywright();
 
 const MAIN = "\\documentclass{article}\n\\title{Old title}\n\\begin{document}\nHello.\n\\end{document}\n";
 const dir = makeProject({ "main.tex": MAIN, "extra.tex": "% extra\n" });
-const server = await startServer(dir, { entry: "e2e/chat-server.ts", env: { CAZTOR_E2E_REAL: real ? "1" : "0" } });
+// API keys go to a temporary configuration home: the user's own ~/.config is never read or written by this check.
+const configHome = mkdtempSync(join(tmpdir(), "caztor-e2e-config-"));
+const server = await startServer(dir, { entry: "e2e/chat-server.ts", env: { CAZTOR_E2E_REAL: real ? "1" : "0", XDG_CONFIG_HOME: configHome } });
 const browser = await chromium.launch();
 let failed = false;
 const check = (name, ok, detail = "") => {
@@ -128,7 +130,7 @@ try {
     const loaded = await header.getByRole("img", { name: "Claude Code" }).first().evaluate((image) => image.complete && image.naturalWidth > 0);
     check("the logo file loads from this origin", loaded);
     check("the provider name is not repeated as text", (await header.getByText("Claude Code", { exact: true }).count()) === 0);
-    check("opencode and codex are listed, codex unavailable", (await header.getByRole("radio").count()) === 3);
+    check("opencode and codex are listed, codex unavailable", (await header.getByRole("radiogroup", { name: "Provider" }).getByRole("radio").count()) === 3);
 
     // 2. Streaming with tool card, changed files and undo (strict).
     await send("please edit the title");
@@ -245,6 +247,43 @@ try {
     await chat.getByText("Done. The title is updated.").waitFor({ timeout: 15000 });
     check("whole text parts appear complete", (await chat.getByText("Done. The title is updated.").count()) === 1);
     await providersFirst();
+
+    // 4b. The sign-in method: a toggle, a masked write-only key form and the login hint. The key here is a fake.
+    await chat.getByRole("radio", { name: "Claude Code", checked: true }).waitFor();
+    const signIn = chat.getByRole("group", { name: "Sign-in method" });
+    await signIn.waitFor();
+    check("the sign-in toggle starts on account", (await signIn.getByRole("radio", { name: "Account" }).getAttribute("aria-checked")) === "true");
+    check("API key is marked not configured", (await signIn.getByText("Not configured").count()) === 1);
+    const hintText = await chat.getByTestId("login-hint").innerText();
+    check("the account login hint names the CLI step", hintText.includes("claude") && hintText.includes("/login"), hintText);
+    await page.screenshot({ path: join(outDir, "05-signin-account-light.png") });
+    await signIn.getByRole("radio", { name: "API key" }).click();
+    const keyField = chat.getByLabel("API key", { exact: true });
+    await keyField.waitFor();
+    check("selecting API without a key asks for one and stays on account", (await signIn.getByRole("radio", { name: "Account" }).getAttribute("aria-checked")) === "true");
+    check("the key field is masked and empty", (await keyField.getAttribute("type")) === "password" && (await keyField.inputValue()) === "");
+    await page.screenshot({ path: join(outDir, "05b-signin-no-key-light.png") });
+    const FAKE_KEY = "sk-e2e-fake-key-0000abcd";
+    await keyField.fill(FAKE_KEY);
+    await chat.getByRole("button", { name: "Save key" }).click();
+    await chat.getByText(/Key set/).waitFor({ timeout: 5000 });
+    check("the saved key shows set and its last four only", (await chat.getByText(/Key set/).innerText()).includes("abcd") && !(await page.content()).includes(FAKE_KEY));
+    check("the field is emptied after the save", (await keyField.inputValue()) === "");
+    await signIn.getByRole("radio", { name: "API key" }).click();
+    await page.waitForFunction(() => document.querySelector('[role="group"][aria-label="Sign-in method"] [role="radio"][aria-checked="true"]')?.textContent === "API key");
+    check("with a key stored, API mode can be switched on", true);
+    await page.screenshot({ path: join(outDir, "06-signin-api-light.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await pause(400);
+    await page.screenshot({ path: join(outDir, "07-signin-api-dark.png") });
+    await page.emulateMedia({ colorScheme: "light" });
+    await signIn.getByRole("radio", { name: "Account" }).click();
+    await page.waitForFunction(() => document.querySelector('[role="group"][aria-label="Sign-in method"] [role="radio"][aria-checked="true"]')?.textContent === "Account");
+    await signIn.getByRole("radio", { name: "API key" }).click();
+    await chat.getByRole("button", { name: "Delete key" }).click();
+    await chat.getByText(/No key set/).waitFor({ timeout: 5000 });
+    check("deleting the key shows not set", true);
+    await signIn.getByRole("radio", { name: "Account" }).click();
 
     // 5. Reload restores the conversation and the draft is kept per provider.
     await box.fill("a draft for claude");

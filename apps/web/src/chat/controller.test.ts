@@ -455,4 +455,44 @@ describe("ChatController undo", () => {
     await controller.replaceDefinition();
     expect(controller.getSnapshot().problem).toBe("A turn is running.");
   });
+
+  describe("sign-in mode and keys", () => {
+    const keyed = (): Parameters<typeof createFakeApi>[0] => ({
+      providers: {
+        selected: "claude",
+        providers: [{ id: "claude", installed: true, requiresModel: false, model: null, auth: { mode: "account", modes: ["account", "api"], keys: [{ slot: "claude", set: false }], slot: "claude", apiReady: false, login: "unknown", loginHint: "Run `claude`." } }],
+      },
+    });
+
+    it("answers null and shows the new mode when the server accepts the switch, else the readable reason and the old mode", async () => {
+      const { fake, controller } = setup(keyed());
+      await controller.load();
+      expect(await controller.setAuthMode("claude", "api")).toBe("No API key is stored for claude. Add one first, then switch.");
+      expect(controller.getSnapshot().providers?.providers[0]?.auth?.mode).toBe("account");
+      await controller.saveKey("claude", "sk-abcdef1234567890");
+      expect(await controller.setAuthMode("claude", "api")).toBeNull();
+      expect(controller.getSnapshot().providers?.providers[0]?.auth).toMatchObject({ mode: "api", apiReady: true });
+      expect(fake.calls).toContain("setAuthMode claude api");
+    });
+
+    it("reads the provider list again after a key is saved or deleted, so the form shows the new status", async () => {
+      const { fake, controller } = setup(keyed());
+      await controller.load();
+      expect(await controller.saveKey("claude", "sk-abcdef1234567890")).toBeNull();
+      expect(controller.getSnapshot().providers?.providers[0]?.auth?.keys).toEqual([{ slot: "claude", set: true, last4: "7890" }]);
+      expect(await controller.deleteKey("claude")).toBeNull();
+      expect(controller.getSnapshot().providers?.providers[0]?.auth?.keys).toEqual([{ slot: "claude", set: false }]);
+      expect(fake.calls.filter((call) => call === "listProviders").length).toBeGreaterThanOrEqual(3);
+    });
+
+    it("answers the server's reason when a key cannot be saved or deleted, and keeps the old status", async () => {
+      const { fake, controller } = setup(keyed());
+      await controller.load();
+      fake.failNext(apiError("invalid_key", "A key can use only printable ASCII characters, without spaces.", 400));
+      expect(await controller.saveKey("claude", "bad key")).toBe("A key can use only printable ASCII characters, without spaces.");
+      fake.failNext(apiError("credential_store_unusable", "The Caztor key file can be reached by other users.", 409));
+      expect(await controller.deleteKey("claude")).toBe("The Caztor key file can be reached by other users.");
+      expect(controller.getSnapshot().providers?.providers[0]?.auth?.keys).toEqual([{ slot: "claude", set: false }]);
+    });
+  });
 });

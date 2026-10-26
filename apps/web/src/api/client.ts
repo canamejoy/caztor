@@ -1,5 +1,5 @@
 import { createSseParser } from "./sse-parser.ts";
-import type { ApiClient, ChatHistory, FileContent, FileEntry, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
+import type { ApiClient, ChatHistory, FileContent, FileEntry, KeyStatus, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
 
 export const TOKEN_HEADER = "X-Caztor-Token";
 
@@ -203,6 +203,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     trustProjectConfig: (provider, fingerprint) =>
       request<ProvidersListing>("POST", `/api/providers/${encodeURIComponent(provider)}/project-config/trust`, json({ fingerprint })),
     setProviderModel: (provider, model) => request<ProvidersListing>("PUT", `/api/providers/${encodeURIComponent(provider)}/model`, json({ model })),
+    setAuthMode: (provider, mode) => request<ProvidersListing>("PUT", `/api/providers/${encodeURIComponent(provider)}/auth-mode`, json({ mode })),
+    saveCredential: (slot, key) => request<KeyStatus>("PUT", `/api/credentials/${encodeURIComponent(slot)}`, json({ key })),
+    deleteCredential: (slot) => request<KeyStatus>("DELETE", `/api/credentials/${encodeURIComponent(slot)}`),
     async resetChat(provider) {
       await request("POST", "/api/chat/sessions/reset", json({ provider }));
     },
