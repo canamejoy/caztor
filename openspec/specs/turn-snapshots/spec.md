@@ -73,7 +73,8 @@ If files changed after the turn ended, the user MUST be offered three choices: c
 
 ### Requirement: Snapshot scope and retention
 
-Snapshots MUST exclude internal state, `.git/`, `node_modules/`, provisioned agent directories and large binary build artifacts, MUST be stored under `.caztor/`, and SHOULD retain the last 20 turns.
+Snapshots MUST exclude internal state, `.git/`, `node_modules/`, provisioned agent directories, provisioned writing guides under `.caztor/guides/`, and large binary build artifacts, MUST be stored under `.caztor/`, and SHOULD retain the last 20 turns.
+(Previously: provisioned writing guides were not named in the exclusions)
 
 #### Scenario: Retention
 
@@ -87,6 +88,12 @@ Snapshots MUST exclude internal state, `.git/`, `node_modules/`, provisioned age
 - WHEN a snapshot is taken
 - THEN neither is included
 
+#### Scenario: Guides excluded
+
+- GIVEN provisioned guides exist under `.caztor/guides/`
+- WHEN a snapshot is taken
+- THEN no guide file is included
+- AND a guide rewritten by provisioning never appears in a changed-files list or an undo
 ### Requirement: Undo order
 
 Undo MUST apply to the most recent turn that has not been undone; after it is undone, the previous retained turn MUST become undoable. Older turns MUST show undo as unavailable until then.
