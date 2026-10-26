@@ -3,6 +3,7 @@ import type { AgentEvent, AgentRunnerPort, ProviderStatus, TurnRequest } from "@
 import { AGENT_NAME } from "../../agent-definition.ts";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
+import { isOlder, versionOf } from "../version.ts";
 import { resolveBinary } from "../resolve-binary.ts";
 import { createClaudeMapper } from "./mapper.ts";
 import type { ClaudeInit } from "./mapper.ts";
@@ -72,19 +73,6 @@ export interface ClaudeRunnerOptions {
 
 const BASE_ARGS = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "acceptEdits"];
 const PROJECT_CONFIG_FILES = [".mcp.json", ".claude/settings.json", ".claude/settings.local.json"];
-
-function versionOf(text: string): [number, number, number] | null {
-  const found = /(\d+)\.(\d+)\.(\d+)/.exec(text.split("\n")[0] ?? "");
-  return found === null ? null : [Number(found[1]), Number(found[2]), Number(found[3])];
-}
-
-function isOlder(version: [number, number, number], than: string): boolean {
-  const target = versionOf(than)!;
-  for (let index = 0; index < 3; index += 1) {
-    if (version[index]! !== target[index]!) return version[index]! < target[index]!;
-  }
-  return false;
-}
 
 /**
  * The Claude Code adapter: starts `claude -p` without a shell, with the prompt on stdin and only an allowlisted
