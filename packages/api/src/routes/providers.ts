@@ -27,6 +27,8 @@ function authOf(provider: ProviderId, state: ProjectState, book: KeyBook) {
     mode: authModeOf(state.authModes, provider),
     modes: ["account", "api"],
     keys: book.problem === undefined ? providerSlots(provider).map((name) => book.stored.get(name) ?? { slot: name, set: false }) : [],
+    slot: slot.ok ? slot.value : null,
+    ...(slot.ok ? {} : { slotProblem: slot.error.message }),
     apiReady: ready,
     ...(book.problem === undefined ? {} : { storeProblem: book.problem }),
     login: "unknown",

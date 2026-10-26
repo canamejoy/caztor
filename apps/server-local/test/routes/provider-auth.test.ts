@@ -28,6 +28,9 @@ interface Auth {
   mode: string;
   modes: string[];
   keys: Array<{ slot: string; set: boolean; last4?: string }>;
+  /** The slot the active key goes in: the provider's own, or for opencode the one of the model's vendor. */
+  slot: string | null;
+  slotProblem?: string;
   apiReady: boolean;
   login: string;
   loginHint: string;
@@ -47,6 +50,7 @@ describe("GET /api/providers carries the sign-in state of each provider", () => 
       mode: "account",
       modes: ["account", "api"],
       keys: [{ slot: "claude", set: false }],
+      slot: "claude",
       apiReady: false,
       login: "unknown",
       loginHint: "Sign in with your Claude account: run `claude`, then `/login`.",
@@ -55,6 +59,21 @@ describe("GET /api/providers carries the sign-in state of each provider", () => 
     expect(authOf(list, "opencode").loginHint).toBe("Sign in with opencode: run `opencode providers login`.");
     expect(authOf(list, "opencode").keys.map((key) => key.slot)).toContain("opencode:openai");
     expect(authOf(list, "opencode").keys.every((key) => !key.set)).toBe(true);
+  });
+
+  it("names the opencode slot from the model's vendor, and says why there is none otherwise", async () => {
+    const h = setup();
+    const before = authOf(await listing(await h.call("GET", "/api/providers")), "opencode");
+    expect(before.slot).toBeNull();
+    expect(before.slotProblem).toContain("provider/model");
+    await h.call("PUT", "/api/providers/opencode/model", { body: { model: "openai/gpt-5.5" } });
+    const openai = authOf(await listing(await h.call("GET", "/api/providers")), "opencode");
+    expect(openai.slot).toBe("opencode:openai");
+    expect(openai.slotProblem).toBeUndefined();
+    await h.call("PUT", "/api/providers/opencode/model", { body: { model: "nowhere/m" } });
+    const nowhere = authOf(await listing(await h.call("GET", "/api/providers")), "opencode");
+    expect(nowhere.slot).toBeNull();
+    expect(nowhere.slotProblem).toContain("nowhere");
   });
 
   it("shows which keys are set with the last four characters, never a key", async () => {
