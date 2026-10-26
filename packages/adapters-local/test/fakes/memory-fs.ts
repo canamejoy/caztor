@@ -6,6 +6,8 @@ type Node =
   | { kind: "symlink"; target: string; mtimeMs: number; ctimeMs: number; mode: number }
   | { kind: "special"; mtimeMs: number; ctimeMs: number; mode: number };
 
+/** The owner of every object in the fake. */
+export const MEMORY_FS_UID = 1000;
 const FILE_MODE = 0o644;
 const DIR_MODE = 0o755;
 const LINK_MODE = 0o777;
@@ -46,6 +48,7 @@ function describe(node: Node, size: number): FsStats & FsDirent {
     mtimeMs: node.mtimeMs,
     ctimeMs: node.ctimeMs,
     mode: node.mode,
+    uid: MEMORY_FS_UID,
     isFile: () => node.kind === "file",
     isDirectory: () => node.kind === "dir",
     isSymbolicLink: () => node.kind === "symlink",
@@ -191,16 +194,20 @@ export class MemoryFileSystem implements FileSystem {
     this.nodes.set(target, { kind: "file", bytes: data.slice(), ...this.stamps(), mode });
   }
 
-  async mkdir(path: string, opts?: { recursive?: boolean }): Promise<void> {
+  async mkdir(path: string, opts?: { recursive?: boolean; mode?: number }): Promise<void> {
+    const mode = opts?.mode !== undefined ? opts.mode & 0o7777 : DIR_MODE;
     if (opts?.recursive) {
+      const before = new Set(this.nodes.keys());
       this.mkdirSync(path);
+      // Like mkdir(2) with a mode: the folders this call created get it.
+      for (const [key, node] of this.nodes) if (!before.has(key)) node.mode = mode;
       return;
     }
     const target = this.canonical(path, true);
     const existing = this.nodes.get(target);
     if (existing !== undefined) throw fsError("EEXIST", path);
     this.requireParentDir(target);
-    this.nodes.set(target, { kind: "dir", ...this.stamps(), mode: DIR_MODE });
+    this.nodes.set(target, { kind: "dir", ...this.stamps(), mode });
   }
 
   async readdir(path: string): Promise<FsDirent[]> {

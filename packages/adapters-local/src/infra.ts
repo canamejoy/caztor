@@ -43,6 +43,8 @@ export interface FsStats {
   ctimeMs: number;
   /** Permission bits only (for example `0o755`), without the file type. */
   mode: number;
+  /** Owner of the object. */
+  uid: number;
   /** Identifies the object itself (device and inode): a folder removed and created again gets a different one. */
   id: string;
   isFile(): boolean;
@@ -70,7 +72,8 @@ export interface FileSystem {
    * is created by this call (the process umask may clear some); an existing file keeps its bits.
    */
   writeFile(path: string, data: Uint8Array, opts?: { exclusive?: boolean; mode?: number }): Promise<void>;
-  mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
+  /** `mode` gives the permission bits of the folder this call creates (the process umask may clear some). */
+  mkdir(path: string, opts?: { recursive?: boolean; mode?: number }): Promise<void>;
   readdir(path: string): Promise<FsDirent[]>;
   stat(path: string): Promise<FsStats>;
   /** Like `stat` but does not follow a final symbolic link. */

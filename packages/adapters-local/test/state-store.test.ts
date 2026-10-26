@@ -47,6 +47,49 @@ describe.each(implementations)("state store: %s", (_name, create) => {
     expect((await store.load()).projectCliConfigTrusted).toEqual({ opencode: hash("cc") });
   });
 
+  it("has no stored auth mode by default, so every provider is read as account", async () => {
+    const { store } = await setup();
+    expect(defaultProjectState().authModes).toEqual({});
+    expect((await store.load()).authModes).toEqual({});
+  });
+
+  it("keeps the auth modes of known providers and drops unknown providers and unknown modes", async () => {
+    const { store, writeRaw } = await setup();
+    await writeRaw(JSON.stringify({ authModes: { claude: "api", opencode: "account", codex: "oauth", nobody: "api", antigravity: 3 } }));
+    expect((await store.load()).authModes).toEqual({ claude: "api", opencode: "account" });
+  });
+
+  it("reads a state file written before auth modes existed as having none", async () => {
+    const { store, writeRaw } = await setup();
+    await writeRaw(JSON.stringify({ selectedProvider: "claude", models: { claude: "sonnet" } }));
+    const state = await store.load();
+    expect(state.selectedProvider).toBe("claude");
+    expect(state.authModes).toEqual({});
+  });
+
+  it("round-trips a mode through update", async () => {
+    const { store } = await setup();
+    await store.update({ authModes: { opencode: "api" } });
+    expect((await store.load()).authModes).toEqual({ opencode: "api" });
+  });
+
+  it("keeps the sign-in method of a stored session and reads a session without one as having none", async () => {
+    const { store, writeRaw } = await setup();
+    await writeRaw(
+      JSON.stringify({
+        sessions: {
+          claude: { sessionId: "s1", agentHash: hash("aa"), isolation: "I1", authMode: "api" },
+          codex: { sessionId: "s2", agentHash: hash("bb"), isolation: "I1" },
+          opencode: { sessionId: "s3", agentHash: hash("cc"), isolation: "I1", authMode: "oauth" },
+        },
+      }),
+    );
+    const { sessions } = await store.load();
+    expect(sessions.claude).toEqual({ sessionId: "s1", agentHash: hash("aa"), isolation: "I1", authMode: "api" });
+    expect(sessions.codex).toEqual({ sessionId: "s2", agentHash: hash("bb"), isolation: "I1" });
+    expect(sessions.opencode).toEqual({ sessionId: "s3", agentHash: hash("cc"), isolation: "I1" });
+  });
+
   it.each([
     ["truncated JSON", '{"selectedProvider": "cla'],
     ["empty file", ""],

@@ -92,6 +92,7 @@ function withPermissionBits(stats: Stats): FsStats {
     mtimeMs: stats.mtimeMs,
     ctimeMs: stats.ctimeMs,
     mode: stats.mode & 0o7777,
+    uid: stats.uid,
     id: `${stats.dev}:${stats.ino}`,
     isFile: () => stats.isFile(),
     isDirectory: () => stats.isDirectory(),
@@ -120,7 +121,7 @@ export const nodeFileSystem: FileSystem = {
     });
   },
   async mkdir(path, opts) {
-    await fsp.mkdir(path, opts?.recursive ? { recursive: true } : {});
+    await fsp.mkdir(path, { ...(opts?.recursive ? { recursive: true } : {}), ...(opts?.mode !== undefined ? { mode: opts.mode } : {}) });
   },
   async readdir(path): Promise<FsDirent[]> {
     return fsp.readdir(path, { withFileTypes: true });

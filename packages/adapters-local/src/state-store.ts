@@ -1,4 +1,4 @@
-import { isAgentTarget, isGuideTarget, PROVIDER_IDS, parseRelPath } from "@caztor/core";
+import { isAgentTarget, isGuideTarget, parseAuthMode, PROVIDER_IDS, parseRelPath } from "@caztor/core";
 import type { ContentHash, ProjectState, ProviderId, SessionRecord, StatePort } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 
@@ -11,6 +11,7 @@ export interface StateStoreOptions {
 export function defaultProjectState(): ProjectState {
   return {
     selectedProvider: null,
+    authModes: {},
     models: {},
     sessions: {},
     mainFile: null,
@@ -43,7 +44,8 @@ function parseSession(value: unknown): SessionRecord | null {
   if (!isRecord(value)) return null;
   const { sessionId, agentHash, isolation } = value;
   if (typeof sessionId !== "string" || !isHash(agentHash) || typeof isolation !== "string") return null;
-  return { sessionId, agentHash, isolation };
+  const authMode = parseAuthMode(value["authMode"]);
+  return { sessionId, agentHash, isolation, ...(authMode === null ? {} : { authMode }) };
 }
 
 /** Keeps every field that has the right shape and falls back to the default for the rest. */
@@ -51,9 +53,16 @@ function sanitize(raw: unknown): ProjectState {
   const defaults = defaultProjectState();
   if (!isRecord(raw)) return defaults;
 
+  const authModes: ProjectState["authModes"] = {};
   const models: ProjectState["models"] = {};
   const sessions: ProjectState["sessions"] = {};
   const provisioned: ProjectState["provisioned"] = {};
+  if (isRecord(raw["authModes"])) {
+    for (const [provider, mode] of Object.entries(raw["authModes"])) {
+      const parsed = parseAuthMode(mode);
+      if (isProvider(provider) && parsed !== null) authModes[provider] = parsed;
+    }
+  }
   if (isRecord(raw["models"])) {
     for (const [provider, model] of Object.entries(raw["models"])) {
       if (isProvider(provider) && typeof model === "string") models[provider] = model;
@@ -84,6 +93,7 @@ function sanitize(raw: unknown): ProjectState {
   const mainFile = raw["mainFile"];
   return {
     selectedProvider: typeof provider === "string" && isProvider(provider) ? provider : null,
+    authModes,
     models,
     sessions,
     mainFile: typeof mainFile === "string" && parseRelPath(mainFile).ok ? (mainFile as ProjectState["mainFile"]) : null,

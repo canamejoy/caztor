@@ -31,3 +31,5 @@ export { createCodexRunner, CODEX_ISOLATION_TIER } from "./providers/codex/runne
 export type { CodexRunnerOptions } from "./providers/codex/runner.ts";
 export { buildSandboxedSpec, createSandbox, parseLddPaths, sandboxStartFailure } from "./sandbox.ts";
 export type { Sandbox, SandboxOptions, SandboxProbe, SandboxProfile } from "./sandbox.ts";
+export { createCredentialStore, credentialConfigHome, credentialPaths } from "./credential-store.ts";
+export type { CredentialStoreOptions } from "./credential-store.ts";
