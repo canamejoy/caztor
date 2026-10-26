@@ -23,6 +23,8 @@ export interface ChatTurn {
   files: ChangedFile[] | null;
   snapshotPartial: boolean;
   unprotected: RelPath[];
+  /** Names Caztor cannot read: not in `files`, and undo does not cover them. */
+  notCovered: RelPath[];
   usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
 }
 
@@ -77,6 +79,7 @@ const newTurn = (key: string, turnId: string | null, prompt: string | null): Cha
   files: null,
   snapshotPartial: false,
   unprotected: [],
+  notCovered: [],
 });
 
 const withTimeline = (state: ChatState, timeline: TimelineEntry[], extra: Partial<ChatState> = {}): ChatState => ({
@@ -118,7 +121,7 @@ function applyToTurn(turn: ChatTurn, event: TurnEvent): ChatTurn {
     case "done":
       return { ...turn, status: event.reason, items: closeTools(turn.items), ...(event.usage === undefined ? {} : { usage: event.usage }) };
     case "files_changed":
-      return { ...turn, files: event.files };
+      return { ...turn, files: event.files, notCovered: event.notCovered ?? [] };
     case "session":
       return turn;
   }

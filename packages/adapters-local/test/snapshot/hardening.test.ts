@@ -272,6 +272,31 @@ describe("a file name that is not UTF-8 on the real disk", () => {
   });
 });
 
+describe("a file the agent creates with a name that is not UTF-8", () => {
+  it("is reported as not covered by undo, and undo leaves it where it is", async () => {
+    const [, create] = implementations[1]!;
+    const t = await setupSnapshots(create);
+    await t.put("a.tex", "alpha");
+    await t.raw.capture("t1");
+    await t.put("a.tex", "alpha by agent");
+    writeFileSync(Buffer.concat([Buffer.from(`${t.project}/made`), Buffer.from([0xfe]), Buffer.from(".tex")]), "by agent");
+
+    const changes = await t.raw.diff("t1", none);
+    expect(changes).toMatchObject({ ok: true, value: [{ path: "a.tex" }] });
+    expect(await t.raw.notCovered()).toEqual({ ok: true, value: ["made�.tex"] });
+    expect((await t.raw.restore("t1", "strict")).status).toBe("restored");
+    expect(await t.text("a.tex")).toBe("alpha");
+    expect(await t.raw.notCovered()).toEqual({ ok: true, value: ["made�.tex"] });
+  });
+
+  it("reports nothing when every name is readable", async () => {
+    const [, create] = implementations[1]!;
+    const t = await setupSnapshots(create);
+    await t.put("a.tex", "alpha");
+    expect(await t.raw.notCovered()).toEqual({ ok: true, value: [] });
+  });
+});
+
 describe("a real disk keeps the change time when the modification time is set back", () => {
   it("shows that the signature of size and modification time alone cannot see the change", async () => {
     const [, create] = implementations[1]!;

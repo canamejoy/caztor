@@ -291,6 +291,16 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     return [];
   }
 
+  /** Names Caztor cannot read; they are not in the changed-files list and undo does not cover them. */
+  async function unreadableNames(): Promise<RelPath[]> {
+    try {
+      const found = await snapshots.notCovered();
+      return found.ok ? found.value : [];
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * The recorder keeps running until the comparison is done, so a save that lands between the agent's last event and the
    * list of changes still counts as the user's. If one landed during the comparison, it is made again with the final record.
@@ -361,7 +371,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         recording = false;
         return userWrites.end();
       });
-      emit(turn, { type: "files_changed", turnId: turn.id, files });
+      const notCovered = await unreadableNames();
+      emit(turn, { type: "files_changed", turnId: turn.id, files, ...(notCovered.length > 0 ? { notCovered } : {}) });
     } finally {
       if (recording) await userWrites.end();
     }

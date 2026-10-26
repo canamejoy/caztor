@@ -199,6 +199,26 @@ describe("a runner that does not stop when asked", () => {
   });
 });
 
+describe("names undo cannot cover", () => {
+  it("puts the names Caztor cannot read in the turn result, next to the changed files", async () => {
+    const t = setup();
+    t.snapshots.agentChanges = [changed("main.tex")];
+    t.snapshots.unreadable = ["made\uFFFD.tex" as never];
+    const { events: seen } = await t.turn();
+    const files = seen.find((event) => event.type === "files_changed");
+    expect(files?.type === "files_changed" && files.notCovered).toEqual(["made\uFFFD.tex"]);
+  });
+
+  it("leaves the field out when every name is readable, and when the check itself fails", async () => {
+    const t = setup();
+    const { events: plain } = await t.turn();
+    expect(plain.find((event) => event.type === "files_changed")).not.toHaveProperty("notCovered");
+    t.snapshots.unreadableFailure = "cannot walk";
+    const { events: failed } = await t.turn();
+    expect(failed.find((event) => event.type === "files_changed")).not.toHaveProperty("notCovered");
+  });
+});
+
 describe("a save by the user right after the agent finished", () => {
   it("is still attributed to the user when it lands while the project is rescanned", async () => {
     const t = setup();

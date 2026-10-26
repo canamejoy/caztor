@@ -90,7 +90,7 @@ const settledBefore = (stats: FsStats, createdAt: number): boolean => Math.max(s
  * Turn snapshots without git: content-addressed copies under `.caztor/snapshots`. A capture before the turn, a diff
  * after it, and (once restore exists) an undo that works as a last-in-first-out stack over the retained turns.
  */
-export function createSnapshotStore(options: SnapshotStoreOptions): Pick<SnapshotPort, "capture" | "diff" | "undoable" | "prune" | "restore"> {
+export function createSnapshotStore(options: SnapshotStoreOptions): Pick<SnapshotPort, "capture" | "diff" | "undoable" | "prune" | "restore" | "notCovered"> {
   const { fs, clock } = options;
   const limits = { ...DEFAULT_SNAPSHOT_LIMITS, ...options.limits };
   const lockKey = `snapshots:${options.root}`;
@@ -488,6 +488,16 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
             ok: true as const,
             value: changes.map(({ path, change, beforeHash, afterHash, undoable, mixed }): ChangedFile => ({ path, change, beforeHash, afterHash, undoable, mixed })),
           };
+        } catch (error) {
+          return failure(error);
+        }
+      });
+    },
+
+    notCovered() {
+      return exclusive(async () => {
+        try {
+          return { ok: true as const, value: (await walk()).unreadable };
         } catch (error) {
           return failure(error);
         }

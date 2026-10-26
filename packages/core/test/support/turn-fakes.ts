@@ -147,6 +147,9 @@ export interface FakeSnapshots extends SnapshotPort {
   duringDiff: (() => void) | null;
   restoreResult: RestoreResult;
   top: string | null;
+  /** The names `notCovered` reports. */
+  unreadable: RelPath[];
+  unreadableFailure: string | null;
 }
 
 export function fakeSnapshots(log: CallLog): FakeSnapshots {
@@ -162,6 +165,12 @@ export function fakeSnapshots(log: CallLog): FakeSnapshots {
     duringDiff: null,
     restoreResult: { status: "restored", files: [], skipped: [] },
     top: null,
+    unreadable: [],
+    unreadableFailure: null,
+    async notCovered() {
+      if (port.unreadableFailure !== null) return { ok: false, error: { message: port.unreadableFailure } };
+      return { ok: true, value: port.unreadable };
+    },
     async capture(turnId) {
       log.push("capture");
       port.captured.push(turnId);

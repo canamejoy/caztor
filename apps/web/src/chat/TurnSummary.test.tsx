@@ -5,7 +5,7 @@ import type { ChangedFile, ChatTurn } from "@caztor/core";
 import { TurnSummary } from "./TurnSummary.tsx";
 
 const file = (path: string, patch: Partial<ChangedFile> = {}): ChangedFile => ({ path: path as ChangedFile["path"], change: "modified", beforeHash: null, afterHash: null, undoable: true, mixed: false, ...patch });
-const turn = (patch: Partial<ChatTurn> = {}): ChatTurn => ({ key: "k", turnId: "t1", prompt: "p", status: "completed", items: [], files: [file("a.tex")], snapshotPartial: false, unprotected: [], ...patch });
+const turn = (patch: Partial<ChatTurn> = {}): ChatTurn => ({ key: "k", turnId: "t1", prompt: "p", status: "completed", items: [], files: [file("a.tex")], snapshotPartial: false, unprotected: [], notCovered: [], ...patch });
 
 function setup(patch: Partial<ChatTurn> = {}, props: Partial<Parameters<typeof TurnSummary>[0]> = {}) {
   const onUndo = vi.fn();
@@ -62,6 +62,12 @@ describe("TurnSummary", () => {
     expect(screen.getByText(/also edited by you/i)).toBeInTheDocument();
     expect(screen.getByText(/not covered by undo/i)).toBeInTheDocument();
     expect(screen.getByText(/not protected by undo/i)).toHaveTextContent("big.pdf");
+  });
+
+  it("reports files with names Caztor cannot read as not covered by undo", () => {
+    setup({ notCovered: ["made\uFFFD.tex" as never] });
+    expect(screen.getByText(/names Caztor cannot read/i)).toHaveTextContent("made\uFFFD.tex");
+    expect(screen.getByText(/not covered by undo/i, { selector: ".turn-summary__warning" })).toBeInTheDocument();
   });
 
   it("shows Undone instead of the action once the turn was undone", () => {

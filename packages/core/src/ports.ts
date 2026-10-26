@@ -176,6 +176,8 @@ export interface SnapshotPort {
   capture(turnId: string): Promise<Result<{ partial: boolean; unprotected: RelPath[] }, { message: string }>>;
   /** `userWrites`: what the user saved through the file API while the turn ran (see `UserWrite`). */
   diff(turnId: string, userWrites: ReadonlyMap<RelPath, UserWrite>): Promise<Result<ChangedFile[], { message: string }>>;
+  /** Names in the project that Caztor cannot read (not valid UTF-8), so undo does not cover them. */
+  notCovered(): Promise<Result<RelPath[], { message: string }>>;
   /** Top of the LIFO stack. Fails with a readable message when the snapshot folder cannot be used. */
   undoable(): Promise<Result<string | null, { message: string }>>;
   restore(turnId: string, mode: "strict" | "skip_conflicts" | "force"): Promise<RestoreResult>;
@@ -211,4 +213,10 @@ export type TurnEvent =
   | AgentEvent
   | { type: "turn_started"; turnId: string; provider: ProviderId; snapshotPartial: boolean; unprotected: RelPath[] }
   /** An empty list means "No files changed". */
-  | { type: "files_changed"; turnId: string; files: ChangedFile[] };
+  | {
+      type: "files_changed";
+      turnId: string;
+      files: ChangedFile[];
+      /** Names Caztor cannot read, so they are not in `files` and undo does not cover them. Absent when there are none. */
+      notCovered?: RelPath[];
+    };

@@ -48,6 +48,7 @@ export function TurnSummary({ turn, canUndo, undone, onUndo, onOpenFile }: TurnS
           ))}
         </ul>
       )}
+      {turn.notCovered.length === 0 ? null : <p className="turn-summary__warning">Not covered by undo (names Caztor cannot read): {turn.notCovered.join(", ")}</p>}
       {turn.unprotected.length === 0 ? null : <p className="turn-summary__warning">Not protected by undo: {turn.unprotected.join(", ")}</p>}
     </div>
   );
