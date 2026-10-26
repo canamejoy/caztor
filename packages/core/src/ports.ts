@@ -7,6 +7,36 @@ export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 export const PROVIDER_IDS = ["claude", "opencode", "codex"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
+/** How a provider's CLI is signed in: with the user's own account login, or with an API key stored by Caztor. */
+export const AUTH_MODES = ["account", "api"] as const;
+export type AuthMode = (typeof AUTH_MODES)[number];
+
+/** Names where a key is stored: `claude`, `codex`, or `opencode:<vendor>`. */
+export type CredentialSlot = string;
+/** What the browser may know about a key: whether it is set and, for a long enough key, its last four characters. */
+export interface CredentialStatus {
+  slot: CredentialSlot;
+  set: boolean;
+  last4?: string;
+}
+/** Why the credential store refused. The messages never contain a key. */
+export type CredentialError = {
+  code: "unsafe_permissions" | "unsafe_owner" | "linked" | "corrupt" | "invalid" | "io";
+  message: string;
+};
+/** What a runner needs: the key of one slot, read on demand and held only for the turn. Null when nothing is stored. */
+export interface CredentialReaderPort {
+  read(slot: CredentialSlot): Promise<Result<string | null, CredentialError>>;
+}
+/** The write-only store. No method returns more than a `CredentialStatus`, except `read`, which only runners receive. */
+export interface CredentialStorePort extends CredentialReaderPort {
+  status(slot: CredentialSlot): Promise<Result<CredentialStatus, CredentialError>>;
+  /** Every slot that has a key. */
+  list(): Promise<Result<CredentialStatus[], CredentialError>>;
+  set(slot: CredentialSlot, key: string): Promise<Result<CredentialStatus, CredentialError>>;
+  clear(slot: CredentialSlot): Promise<Result<CredentialStatus, CredentialError>>;
+}
+
 export interface FileEntry {
   path: RelPath;
   kind: "file" | "dir";
@@ -129,6 +159,8 @@ export interface TurnRequest {
   sessionId: string | null;
   model: string | null;
   agent: AgentDefinition;
+  /** How the CLI signs in for this turn. Missing means `account`. */
+  authMode?: AuthMode;
 }
 /** Project files that make a provider CLI run programs; shown to the user, who may trust them. */
 export interface ProjectConfigFinding {
@@ -215,9 +247,13 @@ export interface SessionRecord {
   sessionId: string;
   agentHash: ContentHash;
   isolation: string;
+  /** The sign-in method the conversation started under. Missing means `account`. */
+  authMode?: AuthMode;
 }
 export interface ProjectState {
   selectedProvider: ProviderId | null;
+  /** Per provider, how the CLI signs in. Missing means `account`. */
+  authModes: Partial<Record<ProviderId, AuthMode>>;
   models: Partial<Record<ProviderId, string>>;
   sessions: Partial<Record<ProviderId, SessionRecord>>;
   mainFile: RelPath | null;

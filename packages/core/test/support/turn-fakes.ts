@@ -34,6 +34,7 @@ export const agentDefinition = (hash = "agent1"): AgentDefinition => ({
 export function emptyState(): ProjectState {
   return {
     selectedProvider: null,
+    authModes: {},
     models: {},
     sessions: {},
     mainFile: null,
