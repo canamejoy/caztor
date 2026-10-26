@@ -1,11 +1,14 @@
 import { GUIDES_DIR, isGuideTarget } from "./agent-targets.ts";
+import { authModeOf, credentialSlot } from "./auth.ts";
 import { compactEvents, type ChatHistoryPort } from "./chat-history.ts";
 import { createReplayBuffer, validateAgentEvent, type ReplayBuffer } from "./turn-events.ts";
 import { buildPrompt } from "./prompt.ts";
 import type {
   AgentDefinition,
   AgentRunnerPort,
+  AuthMode,
   ChangedFile,
+  CredentialStorePort,
   ProviderId,
   ProvisionerPort,
   ProvisionOutcome,
@@ -29,7 +32,11 @@ export type StartRefusal =
   | { code: "invalid_prompt"; message: string }
   | { code: "unknown_provider"; message: string }
   | { code: "not_installed"; message: string }
-  | { code: "model_required"; message: string };
+  | { code: "model_required"; message: string }
+  /** The provider is in api mode and no usable key is stored for it. */
+  | { code: "api_key_missing"; message: string }
+  /** The provider has no api mode, or Caztor has no key route for the model's vendor. */
+  | { code: "mode_unsupported"; message: string };
 
 export interface UserWriteRecording {
   /** Starts recording what the user saves through the file API. */
@@ -52,6 +59,8 @@ export interface TurnServiceDeps {
   /** Makes the project store look at the disk now, so the editor learns what the agent changed. */
   rescan(): Promise<void>;
   history?: ChatHistoryPort;
+  /** Tells whether an API key is stored; without it a turn in api mode is refused. The key itself never reaches the service. */
+  credentials?: Pick<CredentialStorePort, "status">;
   newId?: () => string;
   now?: () => number;
   keepTurns?: number;
@@ -109,6 +118,8 @@ interface Turn {
   id: string;
   provider: ProviderId;
   prompt: string;
+  /** The sign-in method this turn runs under, fixed when it started. */
+  authMode: AuthMode;
   startedAt: number;
   buffer: ReplayBuffer;
   /** Set once an invalid event from the runner was reported, so the user hears about it only once. */
@@ -209,13 +220,18 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       emit(turn, { type: "notice", level: "info", message: "New conversation started because the isolation level changed." });
       return null;
     }
+    // A conversation saved before sign-in modes existed was an account conversation.
+    if ((record.authMode ?? "account") !== turn.authMode) {
+      emit(turn, { type: "notice", level: "info", message: "New conversation started because the sign-in method changed." });
+      return null;
+    }
     return record.sessionId;
   }
 
   async function rememberSession(turn: Turn, runner: AgentRunnerPort, agent: AgentDefinition, sessionId: string): Promise<void> {
     const current = await state.load();
     await state.update({
-      sessions: { ...current.sessions, [turn.provider]: { sessionId, agentHash: agent.hash, isolation: runner.isolation } },
+      sessions: { ...current.sessions, [turn.provider]: { sessionId, agentHash: agent.hash, isolation: runner.isolation, authMode: turn.authMode } },
     });
   }
 
@@ -232,7 +248,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     const armGrace = () => void (cancelGrace = startTimer(cutOff, STOP_GRACE_MS));
     if (signal.aborted) armGrace();
     else signal.addEventListener("abort", armGrace, { once: true });
-    const iterator = runner.runTurn({ prompt, sessionId, model, agent }, signal)[Symbol.asyncIterator]();
+    const iterator = runner.runTurn({ prompt, sessionId, model, agent, authMode: turn.authMode }, signal)[Symbol.asyncIterator]();
     try {
       for (;;) {
         const next = await Promise.race([iterator.next(), cutOffSignal]);
@@ -318,6 +334,24 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     return sameWrites(used, final) ? files : compare(turn, final);
   }
 
+  /** Why a turn in api mode cannot start (no key route, no key, a store that refuses), or null when it can. */
+  async function apiRefusal(provider: ProviderId, model: string | null): Promise<StartRefusal | null> {
+    const slot = credentialSlot(provider, model);
+    if (!slot.ok) {
+      return { code: slot.error.code === "vendor_required" ? "model_required" : "mode_unsupported", message: slot.error.message };
+    }
+    const label = slot.value.startsWith("opencode:") ? `opencode (${slot.value.slice("opencode:".length)})` : provider;
+    const missing: StartRefusal = { code: "api_key_missing", message: `No API key is stored for ${label}. Add one in the chat settings, or switch to account sign-in.` };
+    if (deps.credentials === undefined) return missing;
+    try {
+      const found = await deps.credentials.status(slot.value);
+      if (!found.ok) return { code: "api_key_missing", message: found.error.message };
+      return found.value.set ? null : missing;
+    } catch {
+      return { code: "api_key_missing", message: `The stored API key for ${label} could not be checked.` };
+    }
+  }
+
   async function execute(turn: Turn, runner: AgentRunnerPort, model: string | null): Promise<void> {
     const signal = turn.controller.signal;
     const provisioned = await provisioner.ensure(turn.provider);
@@ -395,6 +429,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       starting = true;
       let runner: AgentRunnerPort;
       let model: string | null;
+      let authMode: AuthMode = "account";
       try {
         if (prompt.trim() === "") return { ok: false, error: { code: "invalid_prompt", message: "Write a message first." } };
         if (prompt.length > MAX_PROMPT_CHARS) {
@@ -412,9 +447,15 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         if (!status.installed) {
           return { ok: false, error: { code: "not_installed", message: status.unavailableReason ?? `${provider} is not installed.` } };
         }
-        model = (await state.load()).models[provider] ?? null;
+        const saved = await state.load();
+        model = saved.models[provider] ?? null;
         if (status.requiresModel && model === null) {
           return { ok: false, error: { code: "model_required", message: `Choose a model for ${provider} before sending a message.` } };
+        }
+        authMode = authModeOf(saved.authModes, provider);
+        if (authMode === "api") {
+          const refusal = await apiRefusal(provider, model);
+          if (refusal !== null) return { ok: false, error: refusal };
         }
       } finally {
         starting = false;
@@ -424,6 +465,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         id: newId(),
         provider,
         prompt,
+        authMode,
         startedAt: now(),
         buffer: createReplayBuffer(),
         invalidReported: false,

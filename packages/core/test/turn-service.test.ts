@@ -309,7 +309,7 @@ describe("the order of a turn", () => {
     const t = setup({ state: { models: { claude: "sonnet" } } });
     t.provisioner.agent = agentDefinition("agent7");
     await t.turn("Shorten the abstract");
-    expect(t.runner.requests).toEqual([{ prompt: "Shorten the abstract", sessionId: null, model: "sonnet", agent: agentDefinition("agent7") }]);
+    expect(t.runner.requests).toEqual([{ prompt: "Shorten the abstract", sessionId: null, model: "sonnet", agent: agentDefinition("agent7"), authMode: "account" }]);
   });
 
   it("tells the chat which files the snapshot could not protect", async () => {
@@ -451,7 +451,7 @@ describe("session continuity", () => {
     const t = setup();
     t.runner.script = sessionTurn("s1");
     await t.turn("first");
-    expect(t.state.current.sessions.claude).toEqual({ sessionId: "s1", agentHash: hashOf("agent1"), isolation: "tier-1" });
+    expect(t.state.current.sessions.claude).toEqual({ sessionId: "s1", agentHash: hashOf("agent1"), isolation: "tier-1", authMode: "account" });
     await t.turn("second");
     expect(t.runner.requests.map((request) => request.sessionId)).toEqual([null, "s1"]);
   });
@@ -465,7 +465,7 @@ describe("session continuity", () => {
     const { events: seen } = await t.turn("second");
     expect(t.runner.requests[1]!.sessionId).toBeNull();
     expect(seen[0]).toEqual({ type: "notice", level: "info", message: "New conversation started because the agent definition changed." });
-    expect(t.state.current.sessions.claude).toEqual({ sessionId: "s2", agentHash: hashOf("agent2"), isolation: "tier-1" });
+    expect(t.state.current.sessions.claude).toEqual({ sessionId: "s2", agentHash: hashOf("agent2"), isolation: "tier-1", authMode: "account" });
   });
 
   it("resets exactly once when the definition changes, and the next turn goes on with the new conversation", async () => {

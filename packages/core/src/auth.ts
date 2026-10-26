@@ -46,3 +46,16 @@ export function parseApiKey(value: unknown): Result<string, { message: string }>
 /** Shorter keys show nothing: four characters of a short key would be too large a part of it. */
 const LAST4_MIN_KEY_LENGTH = 12;
 export const lastFour = (key: string): string | undefined => (key.length >= LAST4_MIN_KEY_LENGTH ? key.slice(-4) : undefined);
+
+const LOGIN_HINTS: Readonly<Record<ProviderId, string>> = {
+  claude: "Sign in with your Claude account: run `claude`, then `/login`.",
+  opencode: "Sign in with opencode: run `opencode providers login`.",
+  codex: "Sign in with Codex: run `codex login`.",
+};
+
+/** What the user does in a terminal to sign in to the provider's CLI. */
+export const loginHintOf = (provider: ProviderId): string => LOGIN_HINTS[provider];
+
+/** Every credential slot a provider can use. */
+export const providerSlots = (provider: ProviderId): CredentialSlot[] =>
+  provider === "opencode" ? OPENCODE_API_VENDORS.map((vendor) => `opencode:${vendor}`) : [provider];

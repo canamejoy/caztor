@@ -5,6 +5,8 @@ import {
   credentialSlot,
   DEFAULT_AUTH_MODE,
   lastFour,
+  loginHintOf,
+  providerSlots,
   OPENCODE_API_VENDORS,
   parseApiKey,
   parseAuthMode,
@@ -95,5 +97,21 @@ describe("lastFour", () => {
   it("shows nothing for a shorter key", () => {
     expect(lastFour("sk-abcdef12")).toBeUndefined();
     expect(lastFour("short")).toBeUndefined();
+  });
+});
+
+describe("loginHintOf", () => {
+  it("names the exact CLI step for each provider", () => {
+    expect(loginHintOf("claude")).toBe("Sign in with your Claude account: run `claude`, then `/login`.");
+    expect(loginHintOf("opencode")).toBe("Sign in with opencode: run `opencode providers login`.");
+    expect(loginHintOf("codex")).toBe("Sign in with Codex: run `codex login`.");
+  });
+});
+
+describe("providerSlots", () => {
+  it("lists the slots that belong to a provider", () => {
+    expect(providerSlots("claude")).toEqual(["claude"]);
+    expect(providerSlots("codex")).toEqual(["codex"]);
+    expect(providerSlots("opencode")).toEqual(OPENCODE_API_VENDORS.map((vendor) => `opencode:${vendor}`));
   });
 });
