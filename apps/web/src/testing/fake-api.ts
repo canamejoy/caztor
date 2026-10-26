@@ -350,6 +350,15 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       listing.selected = provider;
       return structuredClone(listing);
     },
+    async trustProjectConfig(provider, fingerprint) {
+      await begin(`trustProjectConfig ${provider} ${fingerprint}`);
+      listing.providers = listing.providers.map((candidate) =>
+        candidate.id === provider && candidate.projectConfig !== undefined && candidate.projectConfig.fingerprint === fingerprint
+          ? { ...candidate, projectConfig: { ...candidate.projectConfig, confirmed: true } }
+          : candidate,
+      );
+      return structuredClone(listing);
+    },
     async setProviderModel(provider, model) {
       await begin(`setProviderModel ${provider} ${model ?? "null"}`);
       listing.providers = listing.providers.map((candidate) => (candidate.id === provider ? { ...candidate, model } : candidate));

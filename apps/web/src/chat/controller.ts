@@ -2,7 +2,7 @@ import { chatReducer, INITIAL_CHAT_STATE, type ChatAction, type ChatState } from
 import { ApiError } from "../api/client.ts";
 import type { ApiClient, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode } from "../api/types.ts";
 
-type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "resetChat" | "undoTurn" | "replaceDefinition">;
+type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "trustProjectConfig" | "resetChat" | "undoTurn" | "replaceDefinition">;
 
 export interface ChatControllerOptions {
   api: ChatApi;
@@ -166,6 +166,16 @@ export class ChatController {
       return null;
     } catch (error) {
       return messageOf(error, "The model could not be saved.");
+    }
+  }
+
+  /** Trusts the project's CLI configuration the user was shown. Answers null, or the readable reason it was refused. */
+  async trustProjectConfig(provider: ProviderId, fingerprint: string): Promise<string | null> {
+    try {
+      this.patch({ providers: this.shown(await this.api.trustProjectConfig(provider, fingerprint)) });
+      return null;
+    } catch (error) {
+      return messageOf(error, "The project's CLI configuration could not be trusted.");
     }
   }
 

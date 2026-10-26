@@ -63,6 +63,8 @@ export interface ProviderInfo {
   note?: string;
   /** The model chosen for this project, if any. */
   model: string | null;
+  /** The project's own CLI configuration that would run programs, when it has some. `fingerprint` identifies what was listed. */
+  projectConfig?: { files: string[]; confirmed: boolean; fingerprint: string };
 }
 
 export interface ProvidersListing {
@@ -142,6 +144,8 @@ export interface ApiClient {
   /** Detects the provider CLIs again (a CLI may have been installed meanwhile). */
   recheckProviders(): Promise<ProvidersListing>;
   selectProvider(provider: ProviderId): Promise<ProvidersListing>;
+  /** Trusts the project's CLI configuration that was listed (identified by its fingerprint). Refused when the files changed since. */
+  trustProjectConfig(provider: ProviderId, fingerprint: string): Promise<ProvidersListing>;
   /** Sets the model of a provider; null clears it. A value the server rejects fails with its readable message. */
   setProviderModel(provider: ProviderId, model: string | null): Promise<ProvidersListing>;
   /** Starts a new conversation with the provider. Refused with `busy` while a turn runs. */

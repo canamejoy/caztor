@@ -325,3 +325,72 @@ describe("ChatPanel results", () => {
     expect(screen.getByText(/Undo is unavailable: The snapshot folder is a link\./)).toBeInTheDocument();
   });
 });
+
+describe("ChatPanel project CLI configuration", () => {
+  const FINGERPRINT = `sha256:${"a".repeat(64)}`;
+  const withConfig = (confirmed: boolean): Parameters<typeof createFakeApi>[0] => ({
+    providers: {
+      selected: "opencode",
+      providers: [
+        { id: "claude", installed: true, requiresModel: false, model: null },
+        {
+          id: "opencode",
+          installed: true,
+          requiresModel: true,
+          model: "openai/gpt-5.5",
+          projectConfig: { files: ["opencode.json", ".opencode/plugins/"], confirmed, fingerprint: FINGERPRINT },
+        },
+        { id: "codex", installed: false, unavailableReason: "no", requiresModel: false, model: null },
+      ],
+    },
+  });
+
+  it("lists the files and keeps the message box closed until the user decides", async () => {
+    await setup(withConfig(false));
+    expect(screen.getByText(/this project can run programs/i)).toBeInTheDocument();
+    expect(box()).toBeDisabled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Review project configuration" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("opencode.json")).toBeInTheDocument();
+    expect(within(dialog).getByText(".opencode/plugins/")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(/lets the project run programs on this computer/i);
+  });
+
+  it("does not trust by default: the first button is Cancel and focus starts there", async () => {
+    const { fake } = await setup(withConfig(false));
+    await userEvent.click(screen.getByRole("button", { name: "Review project configuration" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getAllByRole("button")[0]).toHaveTextContent("Cancel");
+    expect(within(dialog).getAllByRole("button")[0]).toHaveFocus();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fake.calls.filter((call) => call.startsWith("trustProjectConfig"))).toEqual([]);
+    expect(box()).toBeDisabled();
+  });
+
+  it("sends the fingerprint it showed when the user trusts, then opens the message box", async () => {
+    const { fake } = await setup(withConfig(false));
+    await userEvent.click(screen.getByRole("button", { name: "Review project configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Trust this project's CLI configuration" }));
+    await waitFor(() => expect(fake.calls).toContain(`trustProjectConfig opencode ${FINGERPRINT}`));
+    await waitFor(() => expect(box()).toBeEnabled());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/this project can run programs/i)).toBeNull();
+  });
+
+  it("shows nothing when the files were already trusted, or when the project has none", async () => {
+    await setup(withConfig(true));
+    expect(screen.queryByText(/this project can run programs/i)).toBeNull();
+    expect(box()).toBeEnabled();
+  });
+
+  it("says why the trust could not be saved and keeps the message box closed", async () => {
+    const { fake } = await setup(withConfig(false));
+    fake.failNext(apiError("project_config_changed", "The project's CLI configuration changed since it was shown. Review it again.", 409));
+    await userEvent.click(screen.getByRole("button", { name: "Review project configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Trust this project's CLI configuration" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed since it was shown/i);
+    expect(box()).toBeDisabled();
+  });
+});

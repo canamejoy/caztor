@@ -200,6 +200,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     chatHistory: (provider) => request<ChatHistory>("GET", `/api/chat/history?${query({ provider })}`),
     recheckProviders: () => request<ProvidersListing>("POST", "/api/providers/recheck", json({})),
     selectProvider: (provider) => request<ProvidersListing>("PUT", "/api/providers/selected", json({ provider })),
+    trustProjectConfig: (provider, fingerprint) =>
+      request<ProvidersListing>("POST", `/api/providers/${encodeURIComponent(provider)}/project-config/trust`, json({ fingerprint })),
     setProviderModel: (provider, model) => request<ProvidersListing>("PUT", `/api/providers/${encodeURIComponent(provider)}/model`, json({ model })),
     async resetChat(provider) {
       await request("POST", "/api/chat/sessions/reset", json({ provider }));
