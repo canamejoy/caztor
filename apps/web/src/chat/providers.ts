@@ -1,5 +1,6 @@
 import type { ProviderId } from "@caztor/core";
 import claudeLogo from "../assets/providers/claude.svg?no-inline";
+import codexLogo from "../assets/providers/codex.svg?no-inline";
 import opencodeLogoDark from "../assets/providers/opencode-logo-dark.svg?no-inline";
 import opencodeLogoLight from "../assets/providers/opencode-logo-light.svg?no-inline";
 
@@ -11,7 +12,8 @@ export interface ProviderMeta {
   command: string;
   /**
    * The vendor's official logo, shipped unmodified (see NOTICE.md). `dark` is the variant for dark color schemes.
-   * Null when no official asset could be obtained: the name is shown as text instead.
+   * Null when no official asset could be obtained: the name is shown as text instead. Codex has no logo of its own: it
+   * shows the OpenAI mark.
    */
   logo: { light: string; dark?: string } | null;
 }
@@ -19,7 +21,7 @@ export interface ProviderMeta {
 export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
   opencode: { id: "opencode", name: "opencode", command: "opencode", logo: { light: opencodeLogoLight, dark: opencodeLogoDark } },
   claude: { id: "claude", name: "Claude Code", command: "claude", logo: { light: claudeLogo } },
-  codex: { id: "codex", name: "Codex", command: "codex", logo: null },
+  codex: { id: "codex", name: "Codex", command: "codex", logo: { light: codexLogo } },
 };
 
 /** The order the providers are listed in the selector. */

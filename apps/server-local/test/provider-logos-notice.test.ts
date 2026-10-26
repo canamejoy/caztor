@@ -24,6 +24,15 @@ describe("NOTICE.md", () => {
     expect(notice).toMatch(/retrieved on \d{4}-\d{2}-\d{2}/i);
   });
 
+  it("ships the Codex logo, and says it is the OpenAI company mark used to identify Codex", () => {
+    expect(files).toContain("codex.svg");
+    const row = notice.split("\n").find((line) => line.startsWith("|") && line.includes("`codex.svg`"))!;
+    expect(row).toContain("https://developers.openai.com/");
+    expect(row).toMatch(/OpenAI company mark/);
+    expect(row).toMatch(/identify Codex/);
+    expect(notice).not.toMatch(/None found/);
+  });
+
   it("ships the logos unmodified: plain vector files that cannot run code or load anything", () => {
     for (const file of files) {
       const text = readFileSync(join(assets, file), "utf8");

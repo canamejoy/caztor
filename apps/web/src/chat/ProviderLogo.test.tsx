@@ -19,11 +19,21 @@ describe("ProviderLogo", () => {
     expect(container).toHaveTextContent(PROVIDER_META.claude.name);
   });
 
-  it("shows the name as text for a provider whose official logo could not be obtained", () => {
-    expect(PROVIDER_META.codex.logo).toBeNull();
+  it("shows the OpenAI mark, from this origin, as the logo of Codex, with one file for both color schemes", () => {
+    expect(PROVIDER_META.codex.logo).not.toBeNull();
     const { container } = render(<ProviderLogo provider="codex" />);
+    const image = screen.getByRole("img", { name: PROVIDER_META.codex.name });
+    expect(image.getAttribute("src")).toMatch(/codex.*\.svg(\?no-inline)?$/);
+    expect(image.getAttribute("src")).not.toMatch(/^(https?:)?\/\//);
+    expect(container.querySelector("source")).toBeNull();
+    expect(container.textContent).toBe("");
+  });
+
+  it("shows the name Codex as text when its logo fails to load", () => {
+    const { container } = render(<ProviderLogo provider="codex" />);
+    fireEvent.error(screen.getByRole("img"));
     expect(screen.queryByRole("img")).toBeNull();
-    expect(container).toHaveTextContent(PROVIDER_META.codex.name);
+    expect(container).toHaveTextContent("Codex");
   });
 
   it("offers the dark variant of a logo that has one to dark color schemes, with the light one as the image", () => {
