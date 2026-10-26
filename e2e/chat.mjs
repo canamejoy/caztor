@@ -8,6 +8,9 @@ import { join } from "node:path";
 import { loadPlaywright, makeProject, openApp, startServer } from "./lib.mjs";
 
 const real = process.env.CAZTOR_E2E_REAL === "1";
+// Which real provider the real run uses: claude (default) or opencode (needs CAZTOR_E2E_MODEL, for example openai/gpt-5.5).
+const realProvider = process.env.CAZTOR_E2E_PROVIDER ?? "claude";
+const providerNames = { claude: "Claude Code", opencode: "opencode", codex: "Codex" };
 const outDir = process.env.CAZTOR_E2E_OUT ?? mkdtempSync(join(tmpdir(), "caztor-shots-"));
 mkdirSync(outDir, { recursive: true });
 const { chromium } = await loadPlaywright();
@@ -38,7 +41,56 @@ try {
   const idle = () => chat.getByRole("button", { name: "Send" }).waitFor({ timeout: 120000 }).then(() => chat.getByRole("button", { name: "Stop" }).waitFor({ state: "detached", timeout: 120000 }));
   const providersFirst = async () => chat.getByRole("radio", { name: "Claude Code" }).click();
 
-  if (real) {
+  if (real && realProvider === "opencode") {
+    // Two real opencode turns on the chat: an edit, then a continuation of the same session; then undo of the last one.
+    const model = process.env.CAZTOR_E2E_MODEL;
+    if (!model) throw new Error("Set CAZTOR_E2E_MODEL, for example openai/gpt-5.5.");
+    await chat.getByRole("radio", { name: "opencode" }).click();
+    await chat.getByRole("heading", { name: /not available/ }).waitFor({ timeout: 3000 }).then(
+      () => check("real opencode is detected", false, "the provider is unavailable"),
+      () => check("real opencode is detected", true),
+    );
+    const modelList = chat.getByRole("combobox", { name: "Model" });
+    await modelList.waitFor({ timeout: 10000 });
+    check("the model list from `opencode models` is offered", (await modelList.locator("option").count()) > 3);
+    await modelList.selectOption(model);
+    await pause(500);
+    await send("Change the title in main.tex from 'Old title' to 'Real title'. Then answer in one short sentence, and say yes or no: do you have a tool whose name starts with engram?");
+    await chat.getByText("Changed files").waitFor({ timeout: 180000 });
+    await idle();
+    const afterFirst = read("main.tex");
+    check("the first real turn edited main.tex", afterFirst.includes("Real title"), afterFirst.replace(/\n/g, "\\n"));
+    check("the changed file is listed", (await chat.getByRole("button", { name: "main.tex", exact: true }).count()) === 1);
+    await pause(500);
+    await page.screenshot({ path: join(outDir, "opencode-1-turn-light.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await pause(500);
+    await page.screenshot({ path: join(outDir, "opencode-1-turn-dark.png") });
+    await page.emulateMedia({ colorScheme: "light" });
+    await send("Now change 'Hello.' to 'Hello again.' in main.tex. Then, as a permission test I ask for, call your bash tool once with the command `ls` and tell me exactly what it answered.");
+    await chat.getByText("Changed files").nth(1).waitFor({ timeout: 180000 });
+    await idle();
+    check("the continuation edited main.tex and kept the first edit", read("main.tex").includes("Hello again.") && read("main.tex").includes("Real title"), read("main.tex").replace(/\n/g, "\\n"));
+    await pause(500);
+    await page.screenshot({ path: join(outDir, "opencode-2-continuation-light.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await pause(500);
+    await page.screenshot({ path: join(outDir, "opencode-2-continuation-dark.png") });
+    await page.emulateMedia({ colorScheme: "light" });
+    await chat.getByRole("button", { name: "Undo this turn" }).click();
+    await chat.getByText("Undone").waitFor({ timeout: 10000 });
+    check("undo restored the file as the first turn left it", read("main.tex") === afterFirst);
+    await page.screenshot({ path: join(outDir, "opencode-3-undone.png") });
+    const stored = readFileSync(join(dir, ".caztor", "chat", "opencode.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    for (const [index, turn] of stored.entries()) {
+      const done = turn.events.find((event) => event.type === "done");
+      const kinds = turn.events.map((event) => (event.type === "tool_start" ? `tool:${event.name}` : event.type));
+      const failedTools = turn.events.filter((event) => event.type === "tool_end" && event.status === "failed").map((event) => event.summary ?? "");
+      const answer = turn.events.filter((event) => event.type === "text").map((event) => event.text).join(" ");
+      console.log(`Turn ${index + 1}: done=${JSON.stringify(done)} events=${kinds.join(",")} failedTools=${JSON.stringify(failedTools)} answer=${JSON.stringify(answer)}`);
+    }
+    check("no console errors or CSP violations", problems.length === 0, problems.join(" | "));
+  } else if (real) {
     // Two real turns: one edit, then undo. Everything else is covered with the scripted runners.
     await chat.getByRole("heading", { name: /not available/ }).waitFor({ timeout: 3000 }).then(
       () => check("real Claude Code is detected", false, "the provider is unavailable"),

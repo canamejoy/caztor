@@ -1,9 +1,9 @@
 // The server for e2e/chat.mjs. By default the providers are scripted fakes that spend no tokens and really edit the
-// project files; with CAZTOR_E2E_REAL=1 it is the normal server with the real Claude Code runner.
-import { mkdirSync, writeFileSync } from "node:fs";
+// project files; with CAZTOR_E2E_REAL=1 it is the normal server with the real provider runners.
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nodeFileSystem } from "@caztor/adapters-local";
+import { createNodeSpawner, nodeFileSystem } from "@caztor/adapters-local";
 import type { AgentEvent, AgentRunnerPort, ProviderId, TurnRequest } from "@caztor/core";
 import { nodeListen } from "../apps/server-local/src/node-listen.ts";
 import { startServer } from "../apps/server-local/src/server.ts";
@@ -64,12 +64,24 @@ function scripted(provider: ProviderId, granular: boolean): AgentRunnerPort {
 }
 
 const real = process.env["CAZTOR_E2E_REAL"] === "1";
+// With CAZTOR_E2E_ARGV_LOG=<file> every spawn is recorded (argv, environment variable names, working folder, prompt length).
+const argvLog = process.env["CAZTOR_E2E_ARGV_LOG"];
+const nodeSpawner = createNodeSpawner();
+const recording = {
+  spawn(spec: Parameters<typeof nodeSpawner.spawn>[0]) {
+    if (argvLog !== undefined) {
+      appendFileSync(argvLog, `${JSON.stringify({ file: spec.file.split("/").at(-1), args: spec.args, envNames: Object.keys(spec.env), cwd: spec.cwd, stdinChars: spec.stdin?.length ?? 0 })}\n`);
+    }
+    return nodeSpawner.spawn(spec);
+  },
+};
 const server = await startServer({
   projectDir,
   webRoot: fileURLToPath(new URL("../apps/web/dist", import.meta.url)),
   env: process.env,
   fs: nodeFileSystem,
   listen: nodeListen,
+  spawner: recording,
   ...(real ? {} : { runners: { claude: scripted("claude", true), opencode: scripted("opencode", false) } }),
 });
 console.log(`Caztor is running at ${server.url} for ${server.root}`);
