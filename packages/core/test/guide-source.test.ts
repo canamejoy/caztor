@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUIDES_DIR, isGuideName } from "../src/agent-targets.ts";
+import { GUIDES_DIR, isGuideName, isGuideTarget } from "../src/agent-targets.ts";
 import { guideSetProblem, withFallback } from "../src/guide-source.ts";
 import type { GuideDocument, GuideSourcePort, Result } from "../src/ports.ts";
 
@@ -31,6 +31,16 @@ describe("guide names", () => {
   it("refuses anything that could leave the folder or is not a guide", () => {
     for (const name of ["../INDEX.md", "a/INDEX.md", "index.md", "1-intro.md", "01-Intro.md", "01-intro.txt", "01--x.md", "01-x-.md", ".md", "", "INDEX.md ", "LICENSE.txt", "state.json", "01-intro.md/", "..", "01-intro.md\u0000"]) {
       expect(isGuideName(name), JSON.stringify(name)).toBe(false);
+    }
+  });
+});
+
+describe("guide targets", () => {
+  it("are the guide names inside the guides folder, and nothing else", () => {
+    expect(isGuideTarget(".caztor/guides/INDEX.md")).toBe(true);
+    expect(isGuideTarget(".caztor/guides/05-related-work.md")).toBe(true);
+    for (const path of [".caztor/guides/notes.md", ".caztor/guides/a/INDEX.md", ".caztor/guides/../INDEX.md", ".caztor/INDEX.md", "guides/INDEX.md", ".caztor/guides", ".caztor/guides/"]) {
+      expect(isGuideTarget(path), path).toBe(false);
     }
   });
 });

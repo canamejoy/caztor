@@ -1,4 +1,4 @@
-import { isAgentTarget, PROVIDER_IDS, parseRelPath } from "@caztor/core";
+import { isAgentTarget, isGuideTarget, PROVIDER_IDS, parseRelPath } from "@caztor/core";
 import type { ContentHash, ProjectState, ProviderId, SessionRecord, StatePort } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 
@@ -73,8 +73,8 @@ function sanitize(raw: unknown): ProjectState {
   }
   if (isRecord(raw["provisioned"])) {
     for (const [path, entry] of Object.entries(raw["provisioned"])) {
-      // The native definitions live in reserved folders, which `parseRelPath` refuses, so their paths are allowed by name.
-      if ((isAgentTarget(path) || parseRelPath(path).ok) && isRecord(entry) && isHash(entry["hash"]) && typeof entry["createdByCaztor"] === "boolean") {
+      // The native definitions and the writing guides live in reserved folders, which `parseRelPath` refuses, so their paths are allowed by name.
+      if ((isAgentTarget(path) || isGuideTarget(path) || parseRelPath(path).ok) && isRecord(entry) && isHash(entry["hash"]) && typeof entry["createdByCaztor"] === "boolean") {
         provisioned[path] = { hash: entry["hash"], createdByCaztor: entry["createdByCaztor"] };
       }
     }

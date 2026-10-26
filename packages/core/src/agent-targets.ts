@@ -23,3 +23,6 @@ const NUMBERED_GUIDE = /^\d\d-[a-z]+(?:-[a-z]+)*\.md$/;
 
 /** The only file names the guides may have: the index, the license copy and numbered guides. */
 export const isGuideName = (name: string): boolean => name === "INDEX.md" || name === "LICENSE-papersmith-ai.txt" || NUMBERED_GUIDE.test(name);
+
+/** True for the path of a provisioned guide: a valid guide name directly inside the guides folder. */
+export const isGuideTarget = (path: string): boolean => path.startsWith(`${GUIDES_DIR}/`) && isGuideName(path.slice(GUIDES_DIR.length + 1));

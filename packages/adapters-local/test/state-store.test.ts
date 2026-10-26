@@ -225,6 +225,31 @@ describe.each(implementations)("state store: %s", (_name, create) => {
     expect(Object.keys(state.provisioned).sort()).toEqual([".claude/agents/caztor.md", ".opencode/agents/caztor.md", "AGENTS.md"]);
   });
 
+  it("keeps the records of provisioned writing guides, which lie in the reserved state folder, and no other path in it", async () => {
+    const { store, writeRaw } = await setup();
+    const entry = { hash: hash("aa"), createdByCaztor: true };
+    await writeRaw(
+      JSON.stringify({
+        provisioned: {
+          ".caztor/guides/INDEX.md": entry,
+          ".caztor/guides/08-abstract.md": entry,
+          ".caztor/guides/LICENSE-papersmith-ai.txt": entry,
+          ".caztor/guides/notes.md": entry,
+          ".caztor/guides/../state.json": entry,
+          ".caztor/guides/sub/INDEX.md": entry,
+          ".caztor/snapshots/x": entry,
+          ".caztor/state.json": entry,
+        },
+      }),
+    );
+    const state = await store.load();
+    expect(Object.keys(state.provisioned).sort()).toEqual([
+      ".caztor/guides/08-abstract.md",
+      ".caztor/guides/INDEX.md",
+      ".caztor/guides/LICENSE-papersmith-ai.txt",
+    ]);
+  });
+
   it("writes a record of a native definition and reads it back", async () => {
     const { store } = await setup();
     const record = { hash: hash("bb"), createdByCaztor: false };

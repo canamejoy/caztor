@@ -1,4 +1,4 @@
-import { hashBytes, type ContentHash, type ProviderId } from "@caztor/core";
+import { hashBytes, type ContentHash, type GuideDocument, type GuideSourcePort, type ProviderId } from "@caztor/core";
 import { createAgentsMdVisibility } from "../../src/agents-md.ts";
 import { createProvisioner } from "../../src/provisioner.ts";
 import { createProjectStore } from "../../src/project-store.ts";
@@ -18,7 +18,7 @@ export const OPENCODE_V1 =
 export const CODEX_V1 = "# Test agent\n\nCodex instructions, first version.\n";
 export const CODEX_V2 = "# Test agent\n\nCodex instructions, second version.\n";
 
-export async function setupProvisioner(create: () => Sandbox, options: { hooks?: Hooks } = {}) {
+export async function setupProvisioner(create: () => Sandbox, options: { hooks?: Hooks; guides?: GuideSourcePort } = {}) {
   const box = create();
   const project = `${box.root}/project`;
   const agentsDir = `${box.root}/shipped-agents`;
@@ -34,7 +34,14 @@ export async function setupProvisioner(create: () => Sandbox, options: { hooks?:
 
   const state = createStateStore({ fs, root: project });
   const store = createProjectStore({ fs, root: project, agentsMdCreatedByCaztor: createAgentsMdVisibility({ fs, root: project, state }) });
-  const provisioner = createProvisioner({ fs, root: project, state, store, agentsDir });
+  const provisioner = createProvisioner({
+    fs,
+    root: project,
+    state,
+    store,
+    agentsDir,
+    ...(options.guides === undefined ? {} : { guides: options.guides }),
+  });
 
   const read = async (path: string) => decode(await box.fs.readFile(`${project}/${path}`));
   const exists = (path: string) =>
@@ -49,4 +56,50 @@ export async function setupProvisioner(create: () => Sandbox, options: { hooks?:
   };
   const names = async (dir = "") => (await box.fs.readdir(`${project}/${dir}`.replace(/\/$/, ""))).map((entry) => entry.name).sort();
   return { ...box, project, agentsDir, state, store, provisioner, publish, read, exists, put, names };
+}
+
+export const GUIDE_NAMES = [
+  "01-materials-and-methods.md",
+  "02-experimental-setup.md",
+  "03-results-and-discussion.md",
+  "04-limitations.md",
+  "05-related-work.md",
+  "06-introduction.md",
+  "07-conclusions.md",
+  "08-abstract.md",
+  "09-title-and-keywords.md",
+  "10-back-matter.md",
+  "INDEX.md",
+  "LICENSE-papersmith-ai.txt",
+] as const;
+
+export const GUIDES_TARGET_DIR = ".caztor/guides";
+
+export interface FakeGuides extends GuideSourcePort {
+  documents: GuideDocument[];
+  failure: string | null;
+  loads: number;
+  set(name: string, text: string): void;
+  drop(name: string): void;
+}
+
+/** A guide source that serves the twelve names with text derived from the name, and can be changed or made to fail. */
+export function fakeGuides(version = "v1"): FakeGuides {
+  const port: FakeGuides = {
+    documents: GUIDE_NAMES.map((name) => ({ name, bytes: encode(`${name} ${version}\n`) })),
+    failure: null,
+    loads: 0,
+    set(name, text) {
+      port.documents = [...port.documents.filter((d) => d.name !== name), { name, bytes: encode(text) }];
+    },
+    drop(name) {
+      port.documents = port.documents.filter((d) => d.name !== name);
+    },
+    async load() {
+      port.loads += 1;
+      if (port.failure !== null) return { ok: false, error: { message: port.failure } };
+      return { ok: true, value: port.documents };
+    },
+  };
+  return port;
 }

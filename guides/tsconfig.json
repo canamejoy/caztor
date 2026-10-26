@@ -6,5 +6,6 @@
     "tsBuildInfoFile": "dist-test/.tsbuildinfo",
     "types": ["node"]
   },
-  "include": ["*.test.ts", "../scripts/*.ts", "../packages/adapters-local/src/guides/*.ts"]
+  "include": ["*.test.ts", "../scripts/*.ts"],
+  "references": [{ "path": "../packages/adapters-local" }]
 }

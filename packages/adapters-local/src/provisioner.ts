@@ -1,6 +1,6 @@
-import { AGENT_BLOCK_BEGIN, AGENT_BLOCK_END, AGENT_TARGETS, hashBytes } from "@caztor/core";
+import { AGENT_BLOCK_BEGIN, AGENT_BLOCK_END, AGENT_TARGETS, GUIDES_DIR, guideSetProblem, hashBytes } from "@caztor/core";
 import type { RelPath, Result } from "@caztor/core";
-import type { AgentDefinition, ContentHash, ProjectState, ProvisionerPort, ProvisionOutcome, ProviderId, StatePort } from "@caztor/core";
+import type { AgentDefinition, ContentHash, GuideSourcePort, ProjectState, ProvisionerPort, ProvisionOutcome, ProviderId, StatePort } from "@caztor/core";
 import { parseAgentFile } from "./agent-definition.ts";
 import { blockBodyHash, findBlock } from "./agents-md.ts";
 import { basename, codeOf, dirname, joinPath } from "./containment.ts";
@@ -18,6 +18,8 @@ export interface ProvisionerOptions {
   store: ProjectStore;
   /** Absolute path of the folder with the shipped definitions; see `defaultAgentsDir`. */
   agentsDir: string;
+  /** Where the writing guides come from. Without it no guide is provisioned. */
+  guides?: GuideSourcePort;
 }
 
 export interface RemovalOutcome {
@@ -42,6 +44,15 @@ class ProvisionError extends Error {}
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** What a guarded write is for, so a refusal names the right thing. */
+interface WriteKind {
+  folder: string;
+  /** Completes "..., so <what> not written". */
+  what: string;
+}
+const AGENT_KIND: WriteKind = { folder: "agent", what: "the agent definition was" };
+const GUIDES_KIND: WriteKind = { folder: "guides", what: "the writing guides were" };
+
 type Present = { kind: "absent" } | { kind: "other" } | { kind: "file"; bytes: Uint8Array; hash: ContentHash; mode: number };
 
 /**
@@ -63,22 +74,26 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     }
   }
 
-  /** Makes sure each folder above `target` exists as a real folder and returns the folder's absolute path. */
-  async function guardedFolder(target: string): Promise<string> {
+  /**
+   * Makes sure each folder above `target` exists as a real folder and returns the folder's absolute path. With
+   * `create: false` a missing folder gives null instead of being made.
+   */
+  async function guardedFolder(target: string, kind: WriteKind = AGENT_KIND, create = true): Promise<string | null> {
     let current = await fs.realpath(options.root);
     for (const segment of target.split("/").slice(0, -1)) {
       current = joinPath(current, segment);
       try {
         const stats = await fs.lstat(current);
-        if (stats.isSymbolicLink()) throw new ProvisionError(`${segment} is a link, so the agent definition was not written`);
-        if (!stats.isDirectory()) throw new ProvisionError(`${segment} is not a folder, so the agent definition was not written`);
+        if (stats.isSymbolicLink()) throw new ProvisionError(`${segment} is a link, so ${kind.what} not written`);
+        if (!stats.isDirectory()) throw new ProvisionError(`${segment} is not a folder, so ${kind.what} not written`);
       } catch (error) {
         if (error instanceof ProvisionError) throw error;
         if (codeOf(error) !== "ENOENT") throw error;
+        if (!create) return null;
         await fs.mkdir(current);
       }
     }
-    if ((await fs.realpath(current)) !== current) throw new ProvisionError("The agent folder resolves outside the project, so nothing was written");
+    if ((await fs.realpath(current)) !== current) throw new ProvisionError(`The ${kind.folder} folder resolves outside the project, so nothing was written`);
     return current;
   }
 
@@ -95,12 +110,12 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
   }
 
   /** Atomic replace through a temporary name; `mode` is the permission bits of the result. */
-  async function writeFileGuarded(full: string, bytes: Uint8Array, mode: number, mustBeAbsent = false): Promise<void> {
+  async function writeFileGuarded(full: string, bytes: Uint8Array, mode: number, mustBeAbsent = false, kind: WriteKind = AGENT_KIND): Promise<void> {
     const folder = dirname(full);
     const temp = joinPath(folder, `${TEMP_PREFIX}${crypto.randomUUID()}`);
     try {
       await fs.writeFile(temp, bytes, { exclusive: true, mode: 0o600 });
-      if ((await fs.realpath(folder)) !== folder) throw new ProvisionError("The agent folder changed while writing, so nothing was written");
+      if ((await fs.realpath(folder)) !== folder) throw new ProvisionError(`The ${kind.folder} folder changed while writing, so nothing was written`);
       await fs.chmod(temp, mode);
       if (mustBeAbsent && (await inspect(full)).kind !== "absent") throw new ProvisionError(`${basename(full)} appeared while it was being created, so nothing was written`);
       await fs.rename(temp, full);
@@ -120,38 +135,52 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     return parseAgentFile(provider, new TextDecoder().decode(present), hash) ?? { ...fallback, hash };
   }
 
+  /**
+   * Brings one file in line with the shipped bytes under the rules every provisioned file follows: absent means
+   * create, equal means unchanged, a known older version means update, anything else is the user's and is left
+   * alone unless `replace` is set. A link or a folder at the path is never written through.
+   */
+  async function syncFile(
+    target: string,
+    canonical: { bytes: Uint8Array; hash: ContentHash },
+    replace: boolean,
+    kind: WriteKind,
+  ): Promise<{ status: ProvisionOutcome["status"]; present: Present }> {
+    const folder = (await guardedFolder(target, kind)) as string;
+    const full = joinPath(folder, basename(target));
+    const present = await inspect(full);
+    const known = (await state.load()).provisioned[target];
+
+    if (present.kind === "other") return { status: "skipped_user_modified", present };
+    if (present.kind === "absent") {
+      await writeFileGuarded(full, canonical.bytes, NEW_FILE_MODE, true, kind);
+      await record(target, { hash: canonical.hash, createdByCaztor: true });
+      return { status: "created", present };
+    }
+    if (present.hash === canonical.hash) {
+      if (known?.hash !== present.hash) await record(target, { hash: present.hash, createdByCaztor: known?.createdByCaztor ?? true });
+      return { status: "unchanged", present };
+    }
+    if (known?.hash === present.hash || replace) {
+      await writeFileGuarded(full, canonical.bytes, present.mode, false, kind);
+      await record(target, { hash: canonical.hash, createdByCaztor: known?.createdByCaztor ?? false });
+      return { status: "updated", present };
+    }
+    return { status: "skipped_user_modified", present };
+  }
+
   async function ensureNative(provider: "claude" | "opencode", replace: boolean) {
     const target = AGENT_TARGETS[provider];
     const canonical = await shipped(provider);
     const fallback = parseAgentFile(provider, canonical.text, canonical.hash);
     if (fallback === null) throw new ProvisionError(`The shipped agent definition for ${provider} is not valid`);
 
-    const folder = await guardedFolder(target);
-    const full = joinPath(folder, basename(target));
-    const present = await inspect(full);
-    const known = (await state.load()).provisioned[target];
-
-    const done = (status: ProvisionOutcome["status"], agent: AgentDefinition) => ({ outcomes: [{ target, status }], agent });
-    if (present.kind === "other") return done("skipped_user_modified", fallback);
-    if (present.kind === "absent") {
-      await writeFileGuarded(full, canonical.bytes, NEW_FILE_MODE, true);
-      await record(target, { hash: canonical.hash, createdByCaztor: true });
-      return done("created", fallback);
-    }
-
-    const current = describe(provider, present.bytes, present.hash, fallback);
-    if (present.hash === canonical.hash) {
-      if (known?.hash !== present.hash) await record(target, { hash: present.hash, createdByCaztor: known?.createdByCaztor ?? true });
-      return done("unchanged", current);
-    }
-    if (known?.hash === present.hash || replace) {
-      await writeFileGuarded(full, canonical.bytes, present.mode);
-      await record(target, { hash: canonical.hash, createdByCaztor: known?.createdByCaztor ?? false });
-      return done("updated", fallback);
-    }
-    return done("skipped_user_modified", current);
+    const { status, present } = await syncFile(target, canonical, replace, AGENT_KIND);
+    // The definition that is actually in the project: the user's own when it was kept, ours otherwise.
+    const kept = present.kind === "file" && (status === "unchanged" || status === "skipped_user_modified");
+    const agent = kept ? describe(provider, present.bytes, present.hash, fallback) : fallback;
+    return { outcomes: [{ target, status }], agent };
   }
-
 
   const encodeText = (text: string) => new TextEncoder().encode(text);
 
@@ -181,7 +210,7 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     if (fallback === null) throw new ProvisionError("The shipped agent definition for codex is not valid");
     const region = `${AGENT_BLOCK_BEGIN}\n${body}${AGENT_BLOCK_END}`;
 
-    const full = joinPath(await guardedFolder(target), target);
+    const full = joinPath((await guardedFolder(target)) as string, target);
     const present = await inspect(full);
     const known = (await state.load()).provisioned[target];
     const done = (status: ProvisionOutcome["status"], agent: AgentDefinition) => ({ outcomes: [{ target, status }], agent });
@@ -288,12 +317,78 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     return { target, status: "removed" };
   }
 
+  const guidePrefix = `${GUIDES_DIR}/`;
+  const unavailable = (detail: string): ProvisionOutcome => ({ target: GUIDES_DIR, status: "unavailable", detail });
+
+  /** Tracked guides that the source no longer ships go away when the user has not changed them. */
+  async function removeStale(current: ReadonlySet<string>): Promise<void> {
+    const tracked = (await state.load()).provisioned;
+    for (const target of Object.keys(tracked)) {
+      if (!target.startsWith(guidePrefix) || current.has(target)) continue;
+      await removeTracked(target);
+    }
+  }
+
+  /** Deletes one tracked guide whose content still matches its record, and forgets the record either way. */
+  async function removeTracked(target: string): Promise<RemovalOutcome> {
+    const known = (await state.load()).provisioned[target];
+    const folder = await guardedFolder(target, GUIDES_KIND, false);
+    const present = folder === null ? ({ kind: "absent" } as const) : await inspect(joinPath(folder, basename(target)));
+    let status: RemovalOutcome["status"] = "unchanged";
+    if (present.kind === "file") {
+      if (known !== undefined && present.hash === known.hash) {
+        await fs.rm(joinPath(folder as string, basename(target)));
+        status = "removed";
+      } else status = "skipped_user_modified";
+    }
+    await forget(target);
+    return { target, status };
+  }
+
+  /**
+   * Writes the guide set after the definition. A problem with the guides is reported as `unavailable` and never
+   * fails the turn: the guides are advice, and a turn without them is still a turn.
+   */
+  async function ensureGuides(replace: boolean): Promise<ProvisionOutcome[]> {
+    const source = options.guides;
+    if (source === undefined) return [];
+    const outcomes: ProvisionOutcome[] = [];
+    try {
+      const loaded = await source.load();
+      if (!loaded.ok) return [unavailable(loaded.error.message)];
+      const problem = guideSetProblem(loaded.value);
+      if (problem !== null) return [unavailable(problem)];
+      const documents = [...loaded.value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const document of documents) {
+        const target = `${guidePrefix}${document.name}`;
+        const { status } = await syncFile(target, { bytes: document.bytes, hash: await hashBytes(document.bytes) }, replace, GUIDES_KIND);
+        outcomes.push({ target, status });
+      }
+      await removeStale(new Set(documents.map((document) => `${guidePrefix}${document.name}`)));
+    } catch (error) {
+      outcomes.push(unavailable(errorText(error)));
+    }
+    return outcomes;
+  }
+
+  /** Once no provider's definition stays tracked, the shared guides go too (those the user changed stay). */
+  async function removeGuides(): Promise<RemovalOutcome[]> {
+    const tracked = (await state.load()).provisioned;
+    if (Object.values(AGENT_TARGETS).some((target) => tracked[target] !== undefined)) return [];
+    const outcomes: RemovalOutcome[] = [];
+    for (const target of Object.keys(tracked).filter((key) => key.startsWith(guidePrefix))) outcomes.push(await removeTracked(target));
+    const folder = await guardedFolder(`${GUIDES_DIR}/x`, GUIDES_KIND, false);
+    if (folder !== null && (await fs.readdir(folder)).length === 0) await fs.rm(folder, { recursive: true });
+    return outcomes;
+  }
+
   return {
     ensure(provider, opts) {
       return provisionLock([lockKey], async () => {
         try {
-          const value = provider === "codex" ? await ensureAgentsMd(opts?.replace ?? false) : await ensureNative(provider, opts?.replace ?? false);
-          return { ok: true as const, value };
+          const replace = opts?.replace ?? false;
+          const value = provider === "codex" ? await ensureAgentsMd(replace) : await ensureNative(provider, replace);
+          return { ok: true as const, value: { ...value, outcomes: [...value.outcomes, ...(await ensureGuides(replace))] } };
         } catch (error) {
           return { ok: false as const, error: { message: errorText(error) } };
         }
@@ -303,7 +398,7 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
       return provisionLock([lockKey], async () => {
         try {
           const outcome = provider === "codex" ? await removeAgentsMd() : await removeNative(provider);
-          return { ok: true as const, value: { outcomes: [outcome] } };
+          return { ok: true as const, value: { outcomes: [outcome, ...(await removeGuides())] } };
         } catch (error) {
           return { ok: false as const, error: { message: errorText(error) } };
         }
