@@ -1,0 +1,220 @@
+import type { AgentEvent, AgentRunnerPort, ProviderStatus, TurnRequest } from "@caztor/core";
+import { parseModel } from "@caztor/core";
+import { AGENT_NAME, parseOpencodePermissions } from "../../agent-definition.ts";
+import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
+import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
+import { resolveBinary } from "../resolve-binary.ts";
+import { isOlder, versionOf } from "../version.ts";
+import { createOpencodeMapper, type OpencodeMapOutcome } from "./mapper.ts";
+
+export { STOP_ESCALATION_MS };
+
+export type OpencodeIsolationTier = "I1" | "I2";
+/**
+ * The tier is a constant chosen after verifying the flags against the installed CLI, not probed at runtime.
+ * I1: the configuration folder is empty (no user agents, plugins, MCP servers, instruction files or custom providers),
+ * plugins are off, and the other global sources are switched off. The login lives elsewhere and stays usable.
+ */
+export const OPENCODE_ISOLATION_TIER: OpencodeIsolationTier = "I1";
+
+/** The CLI version the flags and the stream were checked against; an older one gets a warning. */
+export const OPENCODE_TESTED_VERSION = "1.19.0";
+
+/**
+ * The tools the agent may use: reading, searching and editing files, and the planning list, which touches nothing.
+ * `invalid` is what the CLI reports when the model names a tool that does not exist; it does nothing.
+ */
+export const OPENCODE_ALLOWED_TOOLS: readonly string[] = ["read", "edit", "write", "apply_patch", "multiedit", "patch", "glob", "grep", "list", "todowrite", "todoread", "invalid"];
+/** Tools opencode has itself. When the agent definition denies one and the model tries it, the call fails; that is not a breach. */
+const BUILTIN_TOOLS: readonly string[] = ["bash", "webfetch", "websearch", "codesearch", "task", "skill", "question", "lsp", "batch", "external_directory"];
+/** What the agent definition must deny. A key the file does not mention is allowed by opencode. */
+const REQUIRED_DENIES: readonly string[] = ["bash", "webfetch", "external_directory"];
+
+const MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/;
+const MODEL_LINE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:\/-]*$/;
+const SESSION_ID = /^ses_[A-Za-z0-9]{6,100}$/;
+
+/** Variables the CLI inherits: where to find itself and its login, the locale, the network and certificates. */
+export const OPENCODE_ENV_NAMES: readonly string[] = [
+  "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+  "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+  "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+];
+/**
+ * Variables that carry provider credentials, by name. The design lists whole prefixes, but a prefix also passes the
+ * variables that point the CLI at a configuration (`OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT`), which isolation must
+ * keep out. A provider that needs another variable is signed in through `opencode providers login` instead.
+ */
+export const OPENCODE_CREDENTIAL_NAMES: readonly string[] = [
+  "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY",
+  "GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GROQ_API_KEY", "XAI_API_KEY", "MISTRAL_API_KEY", "DEEPSEEK_API_KEY",
+  "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT",
+];
+
+const pick = (parent: Readonly<Record<string, string | undefined>>, names: readonly string[]): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const name of names) {
+    const value = parent[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+};
+
+/** The environment of a turn: the allowed names of the server's, an empty configuration folder inside the project, and the global sources off. */
+export function buildOpencodeEnv(parent: Readonly<Record<string, string | undefined>>, root: string): Record<string, string> {
+  return {
+    ...pick(parent, [...OPENCODE_ENV_NAMES, ...OPENCODE_CREDENTIAL_NAMES]),
+    XDG_CONFIG_HOME: `${root.replace(/\/+$/, "")}/.caztor/opencode-xdg`,
+    OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
+    OPENCODE_DISABLE_AUTOUPDATE: "1",
+    NO_COLOR: "1",
+  };
+}
+
+export interface OpencodeRunnerOptions {
+  fs: FileSystem;
+  spawner: ProcessSpawner;
+  clock: Clock;
+  /** Absolute path of the project folder; the CLI runs there. */
+  root: string;
+  /** The server's environment; only `buildOpencodeEnv` of it reaches the CLI. */
+  env: Readonly<Record<string, string | undefined>>;
+  /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
+  tap?: (line: string) => void;
+}
+
+const providersOf = (models: string[]): Set<string> => new Set(models.map((model) => model.slice(0, model.indexOf("/"))));
+
+/** A tool the agent must not have used: a finished call outside the allowed set, or a name that is not the CLI's own. */
+function violation(outcome: OpencodeMapOutcome): string | null {
+  const tool = outcome.tool;
+  if (tool === undefined || OPENCODE_ALLOWED_TOOLS.includes(tool.name)) return null;
+  if (tool.status === "error" && BUILTIN_TOOLS.includes(tool.name)) return null;
+  return `opencode used a tool that Caztor does not allow (${tool.name}), so the turn was stopped.`;
+}
+
+/**
+ * The opencode adapter: starts `opencode run --format json` without a shell, with the prompt on stdin, an environment
+ * that points the CLI's configuration at an empty folder, and turns its stream into normalized events. The model is
+ * required: the CLI's default (a free model) cannot be used from outside opencode.
+ */
+export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunnerPort {
+  const { fs, spawner, clock, root } = options;
+  const env = buildOpencodeEnv(options.env, root);
+  let binary: string | null = null;
+  let current: ChildHandle | null = null;
+
+  async function locate(): Promise<string | null> {
+    binary ??= await resolveBinary(fs, "opencode", options.env["PATH"]);
+    return binary;
+  }
+
+  /** A warning when the definition file lets the agent do more than Caztor intends; null when it denies all of it or is not there. */
+  async function definitionWarning(): Promise<AgentEvent | null> {
+    let text: string;
+    try {
+      text = new TextDecoder().decode(await fs.readFile(`${root}/.opencode/agents/${AGENT_NAME}.md`));
+    } catch {
+      return null;
+    }
+    const permissions = parseOpencodePermissions(text);
+    if (permissions === null) {
+      return { type: "notice", level: "warning", message: "The agent definition cannot be read, so Caztor cannot tell what opencode may do. Restore Caztor's definition to turn this off.", action: "replace_definition" };
+    }
+    const open = REQUIRED_DENIES.filter((key) => permissions[key] !== "deny");
+    if (open.length === 0) return null;
+    return { type: "notice", level: "warning", message: `The agent definition no longer denies ${open.join(", ")}, so opencode could use it. Restore Caztor's definition to turn this off.`, action: "replace_definition" };
+  }
+
+  /** The model to pass, or the events that end the turn at once. */
+  function modelOf(req: TurnRequest): { model: string } | { stop: AgentEvent[] } {
+    const raw = req.model?.trim() ?? "";
+    if (raw === "") return { stop: failed("model_required", "Choose a model for opencode before sending a message. Write it as provider/model.") };
+    if (raw.startsWith("-")) {
+      const parsed = parseModel(raw);
+      return { stop: failed("model_unavailable", parsed.ok ? "The model name cannot start with a dash." : parsed.message) };
+    }
+    if (!MODEL_SHAPE.test(raw)) return { stop: failed("model_unavailable", "opencode needs the model as provider/model, for example openai/gpt-5.5.") };
+    return { model: raw };
+  }
+
+  async function* run(req: TurnRequest, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    if (signal.aborted) {
+      yield { type: "done", reason: "cancelled" };
+      return;
+    }
+    const chosen = modelOf(req);
+    if ("stop" in chosen) {
+      yield* chosen.stop;
+      return;
+    }
+    const file = await locate();
+    if (file === null) {
+      yield* failed("not_installed", "opencode was not found on the PATH.");
+      return;
+    }
+    const warning = await definitionWarning();
+    if (warning !== null) yield warning;
+
+    const args = ["run", "--format", "json", "--agent", AGENT_NAME, "--pure", "-m", chosen.model, "--dir", root];
+    if (req.sessionId !== null && SESSION_ID.test(req.sessionId)) args.push("-s", req.sessionId);
+    yield* drive({
+      spawner,
+      clock,
+      spec: { file, args, cwd: root, env, stdin: req.prompt },
+      signal,
+      mapper: createOpencodeMapper({ root }),
+      notStarted: "opencode could not be started. Is it installed?",
+      tap: options.tap,
+      check: violation,
+      dropEventsOnViolation: true,
+      onChild: (child) => void (current = child),
+    });
+  }
+
+  /** The model names `opencode models` prints, or null when it cannot be read. */
+  async function listModels(extra: string[], listEnv: Record<string, string>, file: string): Promise<string[] | null> {
+    const result = await probe({ spawner, clock, file, args: [...extra, "models"], cwd: root, env: listEnv, label: "opencode" });
+    if (!result.ok) return null;
+    return [...new Set(result.output.split("\n").map((line) => line.trim()).filter((line) => MODEL_LINE.test(line)))].sort();
+  }
+
+  return {
+    provider: "opencode",
+    isolation: OPENCODE_ISOLATION_TIER,
+    runTurn: (req, signal) => run(req, signal),
+    forceStop() {
+      current?.killGroup("SIGKILL");
+    },
+    async detect(): Promise<ProviderStatus> {
+      binary = null;
+      const unavailable = (unavailableReason: string): ProviderStatus => ({ provider: "opencode", installed: false, unavailableReason, requiresModel: false });
+      const file = await locate();
+      if (file === null) return unavailable("opencode was not found on the PATH.");
+      const probed = await probe({ spawner, clock, file, args: ["--version"], cwd: root, env, label: "opencode" });
+      if (!probed.ok) return unavailable(probed.reason);
+      const version = versionOf(probed.output);
+      if (version === null) return unavailable(`opencode answered --version with output that was not recognised: "${probed.output.trim().split("\n")[0]?.slice(0, 100) ?? ""}"`);
+
+      // The models the isolated agent can use, and the ones the user's own setup would add (which isolation hides).
+      const base = pick(options.env, [...OPENCODE_ENV_NAMES, ...OPENCODE_CREDENTIAL_NAMES]);
+      const empty = { ...base, XDG_CONFIG_HOME: `${(options.env["TMPDIR"] ?? "/tmp").replace(/\/+$/, "")}/caztor-opencode-empty-config`, OPENCODE_DISABLE_CLAUDE_CODE: "1", NO_COLOR: "1" };
+      const own = { ...base, ...pick(options.env, ["XDG_CONFIG_HOME"]), NO_COLOR: "1" };
+      const [models, ownModels] = await Promise.all([listModels(["--pure"], empty, file), listModels([], own, file)]);
+      const hidden = models === null || ownModels === null ? [] : [...providersOf(ownModels)].filter((provider) => !providersOf(models).has(provider)).sort();
+      return {
+        provider: "opencode",
+        installed: true,
+        version: version.join("."),
+        requiresModel: true,
+        ...(models === null || models.length === 0 ? {} : { models }),
+        ...(isOlder(version, OPENCODE_TESTED_VERSION) ? { versionWarning: `Caztor was tested with opencode ${OPENCODE_TESTED_VERSION} or newer; this version may behave differently.` } : {}),
+        ...(hidden.length === 0
+          ? {}
+          : { note: `Caztor runs the chat agent apart from your own opencode setup, so models from providers you defined there are not available here: ${hidden.join(", ")}.` }),
+      };
+    },
+  };
+}

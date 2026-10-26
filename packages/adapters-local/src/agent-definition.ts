@@ -65,3 +65,14 @@ export function parseAgentFile(provider: ProviderId, text: string, hash: Content
   const allowed = typeof permission === "object" ? Object.entries(permission).filter(([, value]) => value === "allow").map(([key]) => key) : [];
   return { hash, name: AGENT_NAME, description, prompt: body.trim(), tools: allowed };
 }
+
+/**
+ * The `permission` map of an opencode definition file, or null when the text is not a definition. A key the file does
+ * not mention is absent from the map (opencode allows it).
+ */
+export function parseOpencodePermissions(text: string): Record<string, string> | null {
+  const parsed = parseFrontmatter(text);
+  if (parsed === null) return null;
+  const permission = parsed.data["permission"];
+  return typeof permission === "object" ? { ...permission } : {};
+}

@@ -110,6 +110,10 @@ export interface ProviderStatus {
   versionWarning?: string;
   models?: string[];
   requiresModel: boolean;
+  /** False when the CLI offers no way to choose a model; the chat then hides the model setting. Default true. */
+  supportsModel?: boolean;
+  /** Something the user should know about this provider that is not an error, such as what isolation hides. */
+  note?: string;
 }
 export interface AgentDefinition {
   hash: ContentHash;
