@@ -14,6 +14,7 @@ import { resolveBinary } from "../../../src/providers/resolve-binary.ts";
 import { FakeClock } from "../../fakes/fake-clock.ts";
 import { FakeSpawner, type ChildScript } from "../../fakes/fake-spawner.ts";
 import { MemoryFileSystem } from "../../fakes/memory-fs.ts";
+import { fakeReader } from "../../support/credentials.ts";
 
 const fixture = (name: string): string[] => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").split("\n").filter((line) => line !== "");
 const ROOT = "/work/project";
@@ -29,6 +30,8 @@ const ENV = {
   LANG: "en_US.UTF-8",
   TMPDIR: "/tmp",
   ANTHROPIC_API_KEY: "sk-test-key",
+  ANTHROPIC_AUTH_TOKEN: "auth-token",
+  ANTHROPIC_BASE_URL: "https://proxy.example",
   CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
   CLAUDE_CONFIG_DIR: "/home/user/.claude-work",
   CLAUDE_CODE_SESSION_ID: "parent-session",
@@ -144,7 +147,7 @@ describe("the command line", () => {
 });
 
 describe("the environment", () => {
-  it("holds only what the CLI needs to find its credentials and the network, and the provider prefixes", async () => {
+  it("holds only what the CLI needs to find its login and the network; an exported Anthropic key, token or base URL is dropped", async () => {
     const t = await setup();
     await turn(EDIT)(t);
     expect(t.spawner.calls[0]!.env).toEqual({
@@ -152,7 +155,6 @@ describe("the environment", () => {
       HOME: "/home/user",
       LANG: "en_US.UTF-8",
       TMPDIR: "/tmp",
-      ANTHROPIC_API_KEY: "sk-test-key",
       CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
       CLAUDE_CONFIG_DIR: "/home/user/.claude-work",
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
@@ -463,5 +465,95 @@ describe("finding the binary", () => {
     expect(await resolveBinary(fs, "claude", "/a")).toBeNull();
     expect(await resolveBinary(fs, "claude", "")).toBeNull();
     expect(await resolveBinary(fs, "claude", undefined)).toBeNull();
+  });
+});
+
+describe("auth modes", () => {
+  const STORED = "sk-stored-claude-key-0001";
+  const THREE = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"];
+
+  it("in account mode (also when the request names no mode) removes the three Anthropic variables and never reads a stored key", async () => {
+    for (const authMode of [undefined, "account"] as const) {
+      const reader = fakeReader({ claude: STORED });
+      const t = await setup({ credentials: reader });
+      await turn(EDIT, request(authMode === undefined ? {} : { authMode }))(t);
+      const env = t.spawner.calls[0]!.env;
+      for (const name of THREE) expect(Object.keys(env)).not.toContain(name);
+      expect(env["CLAUDE_CODE_OAUTH_TOKEN"]).toBe("oauth-token");
+      expect(env["CLAUDE_CONFIG_DIR"]).toBe("/home/user/.claude-work");
+      expect(JSON.stringify(env)).not.toContain(STORED);
+      expect(reader.reads).toEqual([]);
+    }
+  });
+
+  it("in api mode gives the child the stored key only, without the server's Anthropic variables or the OAuth token", async () => {
+    const reader = fakeReader({ claude: STORED, codex: "sk-stored-codex-key-0002" });
+    const t = await setup({ credentials: reader });
+    const events = await turn(EDIT, request({ authMode: "api" }))(t);
+    const call = t.spawner.calls[0]!;
+    expect(call.env["ANTHROPIC_API_KEY"]).toBe(STORED);
+    expect(Object.keys(call.env)).not.toContain("ANTHROPIC_AUTH_TOKEN");
+    expect(Object.keys(call.env)).not.toContain("ANTHROPIC_BASE_URL");
+    expect(Object.keys(call.env)).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(call.env["CLAUDE_CONFIG_DIR"]).toBe("/home/user/.claude-work");
+    expect(JSON.stringify(call.env)).not.toContain("sk-stored-codex-key-0002");
+    expect(reader.reads).toEqual(["claude"]);
+    expect(types(events).at(-1)).toBe("done");
+  });
+
+  it("keeps the stored key out of the arguments and the prompt", async () => {
+    const t = await setup({ credentials: fakeReader({ claude: STORED }) });
+    await turn(EDIT, request({ authMode: "api" }))(t);
+    const call = t.spawner.calls[0]!;
+    expect(call.args.join(" ")).not.toContain(STORED);
+    expect(call.stdin).toBe("Fix the typo");
+  });
+
+  it("does not start a turn in api mode when no key is stored, and says so", async () => {
+    const t = await setup({ credentials: fakeReader({}) });
+    t.spawner.enqueue(EDIT);
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events).toEqual([
+      { type: "error", code: "auth", message: expect.stringContaining("API key") },
+      { type: "done", reason: "failed" },
+    ]);
+  });
+
+  it("does not start a turn in api mode when the store refuses, and shows the store's message", async () => {
+    const reader = fakeReader({ claude: STORED }, { code: "unsafe_permissions", message: "The Caztor key file can be reached by other users." });
+    const t = await setup({ credentials: reader });
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toEqual({ type: "error", code: "auth", message: "The Caztor key file can be reached by other users." });
+  });
+
+  it("does not start a turn in api mode when the runner has no key reader", async () => {
+    const t = await setup();
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toMatchObject({ type: "error", code: "auth" });
+  });
+
+  it("probes the version with the account environment", async () => {
+    const t = await setup({ credentials: fakeReader({ claude: STORED }) });
+    t.spawner.enqueue({ stdout: ["2.1.296 (Claude Code)\n"], exit: ok });
+    await t.runner.detect();
+    const env = t.spawner.calls[0]!.env;
+    for (const name of THREE) expect(Object.keys(env)).not.toContain(name);
+  });
+});
+
+describe("a stored key echoed by the CLI", () => {
+  it("is masked in the tapped lines and in every event, also from the end of the error output", async () => {
+    const KEY = "sk-echoed-claude-key-77";
+    const tapped: string[] = [];
+    const t = await setup({ credentials: fakeReader({ claude: KEY }), tap: (line) => tapped.push(line) });
+    t.spawner.enqueue({ stdout: [`{"type":"noise","note":"rejected ${KEY}"}\n`], stderr: [`Invalid API key ${KEY}\n`], exit: { code: 1, signal: null } });
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(tapped.join("\n")).toContain("[redacted]");
+    expect(tapped.join("\n")).not.toContain(KEY);
+    expect(JSON.stringify(events)).not.toContain(KEY);
+    expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
   });
 });

@@ -1,3 +1,4 @@
+import { redactSecrets, redactValue } from "@caztor/core";
 import type { AgentEvent } from "@caztor/core";
 import type { ChildHandle, Clock, ProcessSpawner, SpawnSpec } from "../infra.ts";
 import { createLineSplitter } from "./lines.ts";
@@ -8,6 +9,8 @@ export const PROBE_LIMIT_MS = 5000;
 /** A process that is still running this long after its last event is ended. */
 const LINGER_MS = 2000;
 const STDERR_TAIL_CHARS = 4096;
+/** The largest secret that can be stored (see `API_KEY_MAX_LENGTH`): the raw window of error output keeps this much extra, so a key cut at the edge is still seen whole. */
+const SECRET_WINDOW_CHARS = 512;
 
 export const failed = (code: Extract<AgentEvent, { type: "error" }>["code"], message: string): AgentEvent[] => [
   { type: "error", code, message },
@@ -45,6 +48,11 @@ export interface DriveOptions<O extends DrivenOutcome> {
   dropEventsOnViolation?: boolean;
   /** Tells the caller which process is running (for a forced stop), and null when it ended. */
   onChild?: ((child: ChildHandle | null) => void) | undefined;
+  /**
+   * Values that must not leave the adapter (API keys of this turn). They are masked in the tapped lines, in the end of the
+   * error output and in every string of every event, including the ones this function builds itself.
+   */
+  secrets?: readonly string[] | undefined;
 }
 
 /**
@@ -52,8 +60,19 @@ export interface DriveOptions<O extends DrivenOutcome> {
  * escalation (SIGINT, SIGTERM, SIGKILL), ending a process that lingers, the end of the error output and exactly one
  * `done`. What a line means, and which tools are allowed, is the mapper's and the caller's.
  */
-export async function* drive<O extends DrivenOutcome>(options: DriveOptions<O>): AsyncGenerator<AgentEvent> {
+export function drive<O extends DrivenOutcome>(options: DriveOptions<O>): AsyncGenerator<AgentEvent> {
+  const secrets = options.secrets ?? [];
+  if (secrets.length === 0) return driveEvents(options);
+  return scrubbed(driveEvents(options), secrets);
+}
+
+async function* scrubbed(events: AsyncGenerator<AgentEvent>, secrets: readonly string[]): AsyncGenerator<AgentEvent> {
+  for await (const event of events) yield redactValue(event, secrets);
+}
+
+async function* driveEvents<O extends DrivenOutcome>(options: DriveOptions<O>): AsyncGenerator<AgentEvent> {
   const { spawner, clock, signal, mapper } = options;
+  const secrets = options.secrets ?? [];
   let child: ChildHandle;
   try {
     child = spawner.spawn(options.spec);
@@ -91,11 +110,12 @@ export async function* drive<O extends DrivenOutcome>(options: DriveOptions<O>):
   signal.addEventListener("abort", onAbort, { once: true });
   if (signal.aborted) onAbort();
 
-  let stderrTail = "";
+  // The raw window is masked only when it is read, so a secret split between two chunks is seen whole.
+  let stderrRaw = "";
   const errors = (async () => {
     const decoder = new TextDecoder();
     try {
-      for await (const chunk of child.stderr) stderrTail = (stderrTail + decoder.decode(chunk, { stream: true })).slice(-STDERR_TAIL_CHARS);
+      for await (const chunk of child.stderr) stderrRaw = (stderrRaw + decoder.decode(chunk, { stream: true })).slice(-(STDERR_TAIL_CHARS + SECRET_WINDOW_CHARS));
     } catch {
       // No error output.
     }
@@ -120,7 +140,7 @@ export async function* drive<O extends DrivenOutcome>(options: DriveOptions<O>):
       const lines = splitter.push(chunk);
       if (splitter.dropped() > 0) yield* pass(mapper.oversize());
       for (const text of lines) {
-        options.tap?.(text);
+        options.tap?.(redactSecrets(text, secrets));
         const outcome = mapper.feed(text);
         const problem = options.check?.(outcome) ?? null;
         if (problem === null || options.dropEventsOnViolation !== true) yield* pass(outcome.events);
@@ -158,7 +178,7 @@ export async function* drive<O extends DrivenOutcome>(options: DriveOptions<O>):
       return;
     }
     const exitCode = "result" in outcome ? outcome.result.code : null;
-    yield* pass(mapper.finish({ cancelled: signal.aborted, exitCode, stderrTail }));
+    yield* pass(mapper.finish({ cancelled: signal.aborted, exitCode, stderrTail: redactSecrets(stderrRaw, secrets).slice(-STDERR_TAIL_CHARS) }));
     if (!ended) yield { type: "done", reason: "cancelled" };
     ended = true;
   } finally {

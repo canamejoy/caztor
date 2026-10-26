@@ -6,6 +6,7 @@ import { CODEX_ISOLATION_TIER, createCodexRunner, STOP_ESCALATION_MS, type Codex
 import { FakeClock } from "../../fakes/fake-clock.ts";
 import { FakeSpawner, type ChildScript } from "../../fakes/fake-spawner.ts";
 import { MemoryFileSystem } from "../../fakes/memory-fs.ts";
+import { fakeReader } from "../../support/credentials.ts";
 
 const fixture = (name: string): string[] => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").split("\n").filter((line) => line !== "");
 const ROOT = "/work/project";
@@ -24,6 +25,7 @@ const ENV = {
   CODEX_HOME: "/home/user/.codex-work",
   CODEX_API_KEY: "codex-key",
   OPENAI_API_KEY: "sk-test-key",
+  OPENAI_BASE_URL: "https://proxy.example",
   CODEX_THREAD_ID: "parent-thread",
   CODEX_SANDBOX: "seatbelt",
   GITHUB_TOKEN: "ghp_secret",
@@ -97,7 +99,7 @@ describe("the command line", () => {
 });
 
 describe("the environment", () => {
-  it("holds what the CLI needs to find its login and the network", async () => {
+  it("holds what the CLI needs to find its login and the network; exported keys and base URL are dropped", async () => {
     const t = await setup();
     await turn(EDIT)(t);
     expect(t.spawner.calls[0]!.env).toEqual({
@@ -106,8 +108,6 @@ describe("the environment", () => {
       LANG: "en_US.UTF-8",
       TMPDIR: "/tmp",
       CODEX_HOME: "/home/user/.codex-work",
-      CODEX_API_KEY: "codex-key",
-      OPENAI_API_KEY: "sk-test-key",
       NO_COLOR: "1",
     });
   });
@@ -270,5 +270,68 @@ describe("detection", () => {
     t.clock.advance(5000);
     expect(await pending).toMatchObject({ installed: false, unavailableReason: "Codex did not answer --version within 5 seconds." });
     expect(t.spawner.signals).toEqual(["SIGTERM"]);
+  });
+});
+
+describe("auth modes", () => {
+  const STORED = "codex-stored-key-000111";
+  const dropped = ["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"];
+
+  it("in account mode strips the exported keys and base URL, keeps CODEX_HOME, and never reads a stored key", async () => {
+    for (const authMode of [undefined, "account"] as const) {
+      const reader = fakeReader({ codex: STORED });
+      const t = await setup({ credentials: reader });
+      await turn(EDIT, request(authMode === undefined ? {} : { authMode }))(t);
+      const env = t.spawner.calls[0]!.env;
+      for (const name of dropped) expect(Object.keys(env)).not.toContain(name);
+      expect(env["CODEX_HOME"]).toBe("/home/user/.codex-work");
+      expect(JSON.stringify(env)).not.toContain(STORED);
+      expect(reader.reads).toEqual([]);
+    }
+  });
+
+  it("in api mode passes the stored key as CODEX_API_KEY and none of the server's variables", async () => {
+    const reader = fakeReader({ codex: STORED, claude: "sk-claude-stored-0009" });
+    const t = await setup({ credentials: reader });
+    await turn(EDIT, request({ authMode: "api" }))(t);
+    const call = t.spawner.calls[0]!;
+    expect(call.env["CODEX_API_KEY"]).toBe(STORED);
+    expect(call.env["CODEX_HOME"]).toBe("/home/user/.codex-work");
+    expect(Object.keys(call.env)).not.toContain("OPENAI_API_KEY");
+    expect(Object.keys(call.env)).not.toContain("OPENAI_BASE_URL");
+    expect(JSON.stringify(call.env)).not.toContain("sk-claude-stored-0009");
+    expect(call.args.join(" ")).not.toContain(STORED);
+    expect(reader.reads).toEqual(["codex"]);
+  });
+
+  it("does not start a turn in api mode without a stored key", async () => {
+    const t = await setup({ credentials: fakeReader({}) });
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events).toEqual([
+      { type: "error", code: "auth", message: expect.stringContaining("API key") },
+      { type: "done", reason: "failed" },
+    ]);
+  });
+
+  it("does not start a turn in api mode when the store refuses", async () => {
+    const t = await setup({ credentials: fakeReader({}, { code: "corrupt", message: "The Caztor key file cannot be read." }) });
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toEqual({ type: "error", code: "auth", message: "The Caztor key file cannot be read." });
+  });
+});
+
+describe("a stored key echoed by the CLI", () => {
+  it("is masked in the tapped lines and in every event, also from the end of the error output", async () => {
+    const KEY = "echoed-codex-key-7788";
+    const tapped: string[] = [];
+    const t = await setup({ credentials: fakeReader({ codex: KEY }), tap: (line) => tapped.push(line) });
+    t.spawner.enqueue({ stdout: [`{"type":"noise","note":"rejected ${KEY}"}\n`], stderr: [`Invalid API key ${KEY}\n`], exit: { code: 1, signal: null } });
+    const events = await collect(t.runner.runTurn(request({ authMode: "api" }), new AbortController().signal));
+    expect(tapped.join("\n")).toContain("[redacted]");
+    expect(tapped.join("\n")).not.toContain(KEY);
+    expect(JSON.stringify(events)).not.toContain(KEY);
+    expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
   });
 });

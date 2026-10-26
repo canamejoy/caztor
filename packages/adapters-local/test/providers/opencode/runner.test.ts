@@ -13,6 +13,7 @@ import {
 import { FakeClock } from "../../fakes/fake-clock.ts";
 import { FakeSpawner, type ChildScript } from "../../fakes/fake-spawner.ts";
 import { MemoryFileSystem } from "../../fakes/memory-fs.ts";
+import { fakeReader } from "../../support/credentials.ts";
 
 const fixture = (name: string): string[] => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").split("\n").filter((line) => line !== "");
 const ROOT = "/work/project";
@@ -157,7 +158,6 @@ describe("the environment", () => {
       LANG: "en_US.UTF-8",
       TMPDIR: "/tmp",
       XDG_DATA_HOME: "/home/user/.data",
-      OPENAI_API_KEY: "sk-test-key",
       XDG_CONFIG_HOME: `${ROOT}/.caztor/opencode-xdg`,
       OPENCODE_DISABLE_CLAUDE_CODE: "1",
       OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
@@ -173,15 +173,127 @@ describe("the environment", () => {
     for (const other of ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "SECRET_TOKEN", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"]) expect(names).not.toContain(other);
   });
 
-  it("passes the provider keys it knows by name, and nothing that only starts like them", async () => {
-    const t = await setup({ env: { ...ENV, ANTHROPIC_API_KEY: "a", OPENROUTER_API_KEY: "b", OPENCODE_API_KEY: "c", OPENAI_UNRELATED: "d", ANTHROPIC_FOO: "e" } });
+  it("drops every exported provider key and base URL in account mode, so a login in the CLI is never overridden", async () => {
+    const exported = {
+      ANTHROPIC_API_KEY: "a", ANTHROPIC_BASE_URL: "u", OPENROUTER_API_KEY: "b", OPENCODE_API_KEY: "c", OPENAI_BASE_URL: "d",
+      GEMINI_API_KEY: "e", GROQ_API_KEY: "f", XAI_API_KEY: "g", MISTRAL_API_KEY: "h", DEEPSEEK_API_KEY: "i",
+      GOOGLE_GENERATIVE_AI_API_KEY: "j", OPENCODE_AUTH_CONTENT: "{}", OPENAI_UNRELATED: "k",
+    };
+    const t = await setup({ env: { ...ENV, ...exported } });
     await turn(EDIT)(t);
+    const names = Object.keys(t.spawner.calls[0]!.env);
+    for (const name of [...Object.keys(exported), "OPENAI_API_KEY"]) expect(names).not.toContain(name);
+  });
+});
+
+describe("auth modes", () => {
+  const OPENAI = "sk-openai-stored-0001";
+  const ANTHROPIC = "sk-anthropic-stored-0002";
+  const DATA_API = `${ROOT}/.caztor/opencode-data-api`;
+  const apiRequest = (model = MODEL) => request({ authMode: "api", model });
+  const exportedOthers = { ...ENV, ANTHROPIC_API_KEY: "exported-anthropic", OPENAI_API_KEY: "exported-openai" };
+
+  it("in api mode passes only the model vendor's key, from the store, and none of the server's exported keys", async () => {
+    const reader = fakeReader({ "opencode:openai": OPENAI, "opencode:anthropic": ANTHROPIC, claude: "sk-claude-stored-0003" });
+    const t = await setup({ credentials: reader, env: exportedOthers });
+    await turn(EDIT, apiRequest())(t);
     const env = t.spawner.calls[0]!.env;
-    expect(env["ANTHROPIC_API_KEY"]).toBe("a");
-    expect(env["OPENROUTER_API_KEY"]).toBe("b");
-    expect(env["OPENCODE_API_KEY"]).toBe("c");
-    expect(Object.keys(env)).not.toContain("OPENAI_UNRELATED");
-    expect(Object.keys(env)).not.toContain("ANTHROPIC_FOO");
+    expect(env["OPENAI_API_KEY"]).toBe(OPENAI);
+    expect(Object.keys(env)).not.toContain("ANTHROPIC_API_KEY");
+    expect(JSON.stringify(env)).not.toContain(ANTHROPIC);
+    expect(JSON.stringify(env)).not.toContain("sk-claude-stored-0003");
+    expect(JSON.stringify(env)).not.toContain("exported-");
+    expect(reader.reads).toEqual(["opencode:openai"]);
+  });
+
+  it.each([
+    ["openai/gpt-5.5", "OPENAI_API_KEY"],
+    ["anthropic/claude-sonnet-4-5", "ANTHROPIC_API_KEY"],
+    ["google/gemini-3", "GOOGLE_GENERATIVE_AI_API_KEY"],
+    ["openrouter/meta/llama", "OPENROUTER_API_KEY"],
+    ["groq/llama", "GROQ_API_KEY"],
+    ["xai/grok", "XAI_API_KEY"],
+    ["mistral/large", "MISTRAL_API_KEY"],
+    ["deepseek/chat", "DEEPSEEK_API_KEY"],
+    ["opencode/big-pickle", "OPENCODE_API_KEY"],
+  ])("maps the vendor of %s to %s", async (model, variable) => {
+    const vendor = model.slice(0, model.indexOf("/"));
+    const t = await setup({ credentials: fakeReader({ [`opencode:${vendor}`]: "vendor-key-0123456789" }) });
+    await turn(EDIT, apiRequest(model))(t);
+    const env = t.spawner.calls[0]!.env;
+    expect(env[variable]).toBe("vendor-key-0123456789");
+    const keyVariables = Object.keys(env).filter((name) => /API_KEY$/.test(name));
+    expect(keyVariables).toEqual([variable]);
+  });
+
+  it("gives api mode its own data folder (0700), so a login saved by the CLI cannot win, and keeps the config folder", async () => {
+    const t = await setup({ credentials: fakeReader({ "opencode:openai": OPENAI }) });
+    await turn(EDIT, apiRequest())(t);
+    const env = t.spawner.calls[0]!.env;
+    expect(env["XDG_DATA_HOME"]).toBe(DATA_API);
+    expect(env["XDG_CONFIG_HOME"]).toBe(`${ROOT}/.caztor/opencode-xdg`);
+    expect((await t.fs.lstat(DATA_API)).mode).toBe(0o700);
+  });
+
+  it("keeps the user's data folder in account mode", async () => {
+    const t = await setup({ credentials: fakeReader({ "opencode:openai": OPENAI }) });
+    await turn(EDIT, request({ authMode: "account" }))(t);
+    expect(t.spawner.calls[0]!.env["XDG_DATA_HOME"]).toBe("/home/user/.data");
+  });
+
+  it("refuses api mode when the data folder is a symbolic link, without starting", async () => {
+    const t = await setup({ credentials: fakeReader({ "opencode:openai": OPENAI }) });
+    t.fs.symlink("/work/elsewhere", DATA_API);
+    const events = await collect(t.runner.runTurn(apiRequest(), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed", message: expect.stringContaining("opencode-data-api") });
+  });
+
+  it("refuses a vendor without a variable of its own before reading anything or starting", async () => {
+    const reader = fakeReader({ "opencode:openai": OPENAI });
+    const t = await setup({ credentials: reader });
+    const events = await collect(t.runner.runTurn(apiRequest("nowhere/model"), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(reader.reads).toEqual([]);
+    expect(events).toEqual([
+      { type: "error", code: "model_unavailable", message: expect.stringContaining("nowhere") },
+      { type: "done", reason: "failed" },
+    ]);
+  });
+
+  it.each(["--model/x", "-m/openai", "openai/-x", "openai/gpt 5", "openai"])("does not read a key or start for the hostile model %j", async (model) => {
+    const reader = fakeReader({ "opencode:openai": OPENAI });
+    const t = await setup({ credentials: reader });
+    const events = await collect(t.runner.runTurn(apiRequest(model), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(reader.reads).toEqual([]);
+    expect(events[0]).toMatchObject({ type: "error" });
+    expect(types(events).at(-1)).toBe("done");
+  });
+
+  it("keeps the key out of the arguments and the prompt", async () => {
+    const t = await setup({ credentials: fakeReader({ "opencode:openai": OPENAI }) });
+    await turn(EDIT, apiRequest())(t);
+    const call = t.spawner.calls[0]!;
+    expect(call.args.join(" ")).not.toContain(OPENAI);
+    expect(call.stdin).toBe("Fix the typo");
+  });
+
+  it("does not start a turn in api mode without a stored key for the vendor, naming the vendor", async () => {
+    const t = await setup({ credentials: fakeReader({ "opencode:anthropic": ANTHROPIC }) });
+    const events = await collect(t.runner.runTurn(apiRequest(), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events).toEqual([
+      { type: "error", code: "auth", message: expect.stringContaining("openai") },
+      { type: "done", reason: "failed" },
+    ]);
+  });
+
+  it("does not start a turn in api mode when the store refuses", async () => {
+    const t = await setup({ credentials: fakeReader({}, { code: "linked", message: "The Caztor key folder is a symbolic link." }) });
+    const events = await collect(t.runner.runTurn(apiRequest(), new AbortController().signal));
+    expect(t.spawner.calls).toEqual([]);
+    expect(events[0]).toEqual({ type: "error", code: "auth", message: "The Caztor key folder is a symbolic link." });
   });
 });
 
@@ -656,5 +768,19 @@ describe("the configuration folder inside the project", () => {
     const events = await turn(EDIT)(t);
     expect(t.spawner.calls).toEqual([]);
     expect(events[0]).toMatchObject({ type: "error", code: "isolation_failed", message: expect.stringContaining("symbolic link") });
+  });
+});
+
+describe("a stored key echoed by the CLI", () => {
+  it("is masked in the tapped lines and in every event, also from the end of the error output", async () => {
+    const KEY = "sk-echoed-openai-key-99";
+    const tapped: string[] = [];
+    const t = await setup({ credentials: fakeReader({ "opencode:openai": KEY }), tap: (line) => tapped.push(line) });
+    t.spawner.enqueue({ stdout: [`{"type":"noise","note":"rejected ${KEY}"}\n`], stderr: [`Invalid API key ${KEY}\n`], exit: { code: 1, signal: null } });
+    const events = await collect(t.runner.runTurn(request({ authMode: "api", model: MODEL }), new AbortController().signal));
+    expect(tapped.join("\n")).toContain("[redacted]");
+    expect(tapped.join("\n")).not.toContain(KEY);
+    expect(JSON.stringify(events)).not.toContain(KEY);
+    expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
   });
 });

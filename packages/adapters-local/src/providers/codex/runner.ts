@@ -1,7 +1,8 @@
-import type { AgentEvent, AgentRunnerPort, ProviderStatus, TurnRequest } from "@caztor/core";
+import type { AgentEvent, AgentRunnerPort, AuthMode, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { resolveBinary } from "../resolve-binary.ts";
+import { readStoredKey } from "../stored-key.ts";
 import { versionOf } from "../version.ts";
 import { createCodexMapper } from "./mapper.ts";
 
@@ -24,18 +25,23 @@ export const CODEX_ENV_NAMES: readonly string[] = [
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
 ];
 /**
- * Variables that carry the user's credentials or point the CLI at them. The design lists the whole `CODEX_` prefix, but a
- * server started from inside a Codex session also inherits that session's own variables, which must not reach a new
- * one, so only these are passed.
+ * `CODEX_HOME` points the CLI at the user's own login folder. The design lists the whole `CODEX_` prefix, but a server
+ * started from inside a Codex session also inherits that session's own variables, which must not reach a new one, so
+ * only this one is passed.
  */
-export const CODEX_CREDENTIAL_NAMES: readonly string[] = ["CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"];
+export const CODEX_HOME_NAME = "CODEX_HOME";
 
-export function buildCodexEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
+/**
+ * The environment of a turn. Account mode never passes an exported `CODEX_API_KEY`, `OPENAI_API_KEY` or `OPENAI_BASE_URL`,
+ * so the login is not overridden; api mode passes the stored key as `CODEX_API_KEY` and nothing else of the server's.
+ */
+export function buildCodexEnv(parent: Readonly<Record<string, string | undefined>>, mode: AuthMode = "account", key?: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of [...CODEX_ENV_NAMES, ...CODEX_CREDENTIAL_NAMES]) {
+  for (const name of [...CODEX_ENV_NAMES, CODEX_HOME_NAME]) {
     const value = parent[name];
     if (value !== undefined) env[name] = value;
   }
+  if (mode === "api" && key !== undefined) env["CODEX_API_KEY"] = key;
   env["NO_COLOR"] = "1";
   return env;
 }
@@ -50,6 +56,8 @@ export interface CodexRunnerOptions {
   root: string;
   /** The server's environment; only `buildCodexEnv` of it reaches the CLI. */
   env: Readonly<Record<string, string | undefined>>;
+  /** Where a stored API key is read from, only for a turn in api mode. */
+  credentials?: CredentialReaderPort;
   /** Receives every raw line of the CLI's output; for diagnostics. */
   tap?: (line: string) => void;
 }
@@ -61,7 +69,7 @@ export interface CodexRunnerOptions {
  */
 export function createCodexRunner(options: CodexRunnerOptions): AgentRunnerPort {
   const { fs, spawner, clock, root } = options;
-  const env = buildCodexEnv(options.env);
+  const detectEnv = buildCodexEnv(options.env);
   let binary: string | null = null;
   let current: ChildHandle | null = null;
 
@@ -80,6 +88,19 @@ export function createCodexRunner(options: CodexRunnerOptions): AgentRunnerPort 
       yield* failed("not_installed", NOT_INSTALLED);
       return;
     }
+    let env: Record<string, string>;
+    let secrets: string[] = [];
+    if (req.authMode === "api") {
+      const stored = await readStoredKey(options.credentials, "codex", "Codex");
+      if ("stop" in stored) {
+        yield* stored.stop;
+        return;
+      }
+      env = buildCodexEnv(options.env, "api", stored.key);
+      secrets = [stored.key];
+    } else {
+      env = buildCodexEnv(options.env);
+    }
     const resume = req.sessionId !== null && THREAD_ID.test(req.sessionId) ? ["resume", req.sessionId] : [];
     yield* drive({
       spawner,
@@ -89,6 +110,7 @@ export function createCodexRunner(options: CodexRunnerOptions): AgentRunnerPort 
       mapper: createCodexMapper({ root }),
       notStarted: "Codex could not be started. Is it installed?",
       tap: options.tap,
+      secrets,
       onChild: (child) => void (current = child),
     });
   }
@@ -105,7 +127,7 @@ export function createCodexRunner(options: CodexRunnerOptions): AgentRunnerPort 
       const unavailable = (unavailableReason: string): ProviderStatus => ({ provider: "codex", installed: false, unavailableReason, requiresModel: false, supportsModel: false });
       const file = await locate();
       if (file === null) return unavailable(NOT_INSTALLED);
-      const probed = await probe({ spawner, clock, file, args: ["--version"], cwd: root, env, label: "Codex" });
+      const probed = await probe({ spawner, clock, file, args: ["--version"], cwd: root, env: detectEnv, label: "Codex" });
       if (!probed.ok) return unavailable(probed.reason);
       const version = versionOf(probed.output);
       if (version === null) return unavailable(`Codex answered --version with output that was not recognised: "${probed.output.trim().split("\n")[0]?.slice(0, 100) ?? ""}"`);

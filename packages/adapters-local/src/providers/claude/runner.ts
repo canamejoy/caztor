@@ -1,11 +1,12 @@
 import { parseModel } from "@caztor/core";
-import type { AgentEvent, AgentRunnerPort, ProviderStatus, TurnRequest } from "@caztor/core";
+import type { AgentEvent, AgentRunnerPort, AuthMode, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
 import { AGENT_NAME } from "../../agent-definition.ts";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { isOlder, versionOf } from "../version.ts";
 import { configRefusal, scanClaudeProjectConfig } from "../project-config.ts";
 import { resolveBinary } from "../resolve-binary.ts";
+import { readStoredKey } from "../stored-key.ts";
 import { createClaudeMapper } from "./mapper.ts";
 import type { ClaudeInit } from "./mapper.ts";
 
@@ -33,24 +34,26 @@ export const CLAUDE_ENV_NAMES: readonly string[] = [
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
 ];
 /**
- * Variables that carry the user's credentials or point the CLI at them. The design lists the whole `ANTHROPIC_` and
- * `CLAUDE_` prefixes, but a server started from inside a Claude Code session also inherits that session's own variables
+ * Variables that point the CLI at the user's own login. The design lists the whole `ANTHROPIC_` and `CLAUDE_` prefixes,
+ * but a server started from inside a Claude Code session also inherits that session's own variables
  * (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`, ...), which must not reach a new session. A turn on the subscription login
- * needs none of them (observed: only PATH, HOME and the locale), so only these are passed.
+ * needs none of them (observed: only PATH, HOME and the locale), so only these are passed, and only in account mode.
  */
-export const CLAUDE_CREDENTIAL_NAMES: readonly string[] = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "CLAUDE_CONFIG_DIR",
-];
+export const CLAUDE_ACCOUNT_NAMES: readonly string[] = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"];
 
-export function buildClaudeEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
+/**
+ * The environment of a turn. Account mode passes the user's login and never an Anthropic key, token or base URL, even when
+ * the server was started with one exported, so a subscription is not silently overridden. Api mode passes the stored key
+ * and neither the OAuth token nor the server's Anthropic variables.
+ */
+export function buildClaudeEnv(parent: Readonly<Record<string, string | undefined>>, mode: AuthMode = "account", key?: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(parent)) {
-    if (value !== undefined && (CLAUDE_ENV_NAMES.includes(name) || CLAUDE_CREDENTIAL_NAMES.includes(name))) env[name] = value;
+  const names = mode === "api" ? [...CLAUDE_ENV_NAMES, "CLAUDE_CONFIG_DIR"] : [...CLAUDE_ENV_NAMES, ...CLAUDE_ACCOUNT_NAMES];
+  for (const name of names) {
+    const value = parent[name];
+    if (value !== undefined) env[name] = value;
   }
+  if (mode === "api" && key !== undefined) env["ANTHROPIC_API_KEY"] = key;
   // The user's own memory for this folder from earlier interactive sessions is not part of the isolated agent.
   env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
   env["NO_COLOR"] = "1";
@@ -65,6 +68,8 @@ export interface ClaudeRunnerOptions {
   root: string;
   /** The server's environment; only `buildClaudeEnv` of it reaches the CLI. */
   env: Readonly<Record<string, string | undefined>>;
+  /** Where a stored API key is read from, only for a turn in api mode. */
+  credentials?: CredentialReaderPort;
   tier?: ClaudeIsolationTier;
   /** Whether the user trusted the project's own Claude Code configuration, as it is now (its fingerprint). Without it nothing is trusted. */
   projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
@@ -82,7 +87,7 @@ const BASE_ARGS = ["-p", "--output-format", "stream-json", "--verbose", "--inclu
 export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPort {
   const { fs, spawner, clock, root } = options;
   const tier = options.tier ?? CLAUDE_ISOLATION_TIER;
-  const env = buildClaudeEnv(options.env);
+  const detectEnv = buildClaudeEnv(options.env);
   let binary: string | null = null;
   let current: ChildHandle | null = null;
 
@@ -155,6 +160,19 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
       yield* failed("not_installed", "Claude Code was not found on the PATH.");
       return;
     }
+    let env: Record<string, string>;
+    let secrets: string[] = [];
+    if (req.authMode === "api") {
+      const stored = await readStoredKey(options.credentials, "claude", "Claude");
+      if ("stop" in stored) {
+        yield* stored.stop;
+        return;
+      }
+      env = buildClaudeEnv(options.env, "api", stored.key);
+      secrets = [stored.key];
+    } else {
+      env = buildClaudeEnv(options.env);
+    }
     yield* prepared.notices;
 
     yield* drive({
@@ -165,6 +183,7 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
       mapper: createClaudeMapper({ root }),
       notStarted: "Claude Code could not be started. Is it installed?",
       tap: options.tap,
+      secrets,
       check: (outcome) => (outcome.init === undefined ? null : isolationProblem(outcome.init)),
       onChild: (child) => void (current = child),
     });
@@ -183,7 +202,7 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
       const unavailable = (unavailableReason: string): ProviderStatus => ({ provider: "claude", installed: false, unavailableReason, requiresModel: false });
       const file = await locate();
       if (file === null) return unavailable("Claude Code was not found on the PATH.");
-      const probed = await probe({ spawner, clock, file, args: ["--version"], cwd: root, env, label: "Claude Code" });
+      const probed = await probe({ spawner, clock, file, args: ["--version"], cwd: root, env: detectEnv, label: "Claude Code" });
       if (!probed.ok) return unavailable(probed.reason);
       const version = versionOf(probed.output);
       if (version === null) return unavailable(`Claude Code answered --version with output that was not recognised: "${probed.output.trim().split("\n")[0]?.slice(0, 100) ?? ""}"`);

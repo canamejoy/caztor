@@ -1,10 +1,11 @@
-import type { AgentEvent, AgentRunnerPort, ProviderStatus, TurnRequest } from "@caztor/core";
-import { parseModel } from "@caztor/core";
+import type { AgentEvent, AgentRunnerPort, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
+import { credentialSlot, parseModel, type OPENCODE_API_VENDORS } from "@caztor/core";
 import { AGENT_NAME, parseOpencodePermissions } from "../../agent-definition.ts";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { configRefusal, scanOpencodeProjectConfig } from "../project-config.ts";
 import { resolveBinary } from "../resolve-binary.ts";
+import { readStoredKey } from "../stored-key.ts";
 import { isOlder, versionOf } from "../version.ts";
 import { createOpencodeMapper, type OpencodeMapOutcome } from "./mapper.ts";
 
@@ -43,15 +44,20 @@ export const OPENCODE_ENV_NAMES: readonly string[] = [
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
 ];
 /**
- * Variables that carry provider credentials, by name. The design lists whole prefixes, but a prefix also passes the
- * variables that point the CLI at a configuration (`OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT`), which isolation must
- * keep out. A provider that needs another variable is signed in through `opencode providers login` instead.
+ * The variable each model vendor's key goes in. A vendor not listed has no key route: opencode must be signed in through
+ * `opencode providers login` for it.
  */
-export const OPENCODE_CREDENTIAL_NAMES: readonly string[] = [
-  "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY",
-  "GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GROQ_API_KEY", "XAI_API_KEY", "MISTRAL_API_KEY", "DEEPSEEK_API_KEY",
-  "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT",
-];
+export const OPENCODE_VENDOR_ENV: Readonly<Record<(typeof OPENCODE_API_VENDORS)[number], string>> = {
+  openai: "OPENAI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  google: "GOOGLE_GENERATIVE_AI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+  groq: "GROQ_API_KEY",
+  xai: "XAI_API_KEY",
+  mistral: "MISTRAL_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  opencode: "OPENCODE_API_KEY",
+};
 
 const pick = (parent: Readonly<Record<string, string | undefined>>, names: readonly string[]): Record<string, string> => {
   const env: Record<string, string> = {};
@@ -62,11 +68,21 @@ const pick = (parent: Readonly<Record<string, string | undefined>>, names: reado
   return env;
 };
 
-/** The environment of a turn: the allowed names of the server's, an empty configuration folder inside the project, and the global sources off. */
-export function buildOpencodeEnv(parent: Readonly<Record<string, string | undefined>>, root: string): Record<string, string> {
+/** Where api mode keeps the CLI's data (its own login file), apart from the user's, so a saved login cannot win over the key. */
+export const OPENCODE_API_DATA_DIR = ".caztor/opencode-data-api";
+
+const trimmed = (root: string) => root.replace(/\/+$/, "");
+
+/**
+ * The environment of a turn: the allowed names of the server's, an empty configuration folder inside the project, and the
+ * global sources off. No provider key or base URL of the server's passes in either mode, so an exported key cannot override
+ * the CLI's login. In api mode `api` adds only that vendor's variable and moves the data folder out of the user's.
+ */
+export function buildOpencodeEnv(parent: Readonly<Record<string, string | undefined>>, root: string, api?: { variable: string; key: string }): Record<string, string> {
   return {
-    ...pick(parent, [...OPENCODE_ENV_NAMES, ...OPENCODE_CREDENTIAL_NAMES]),
-    XDG_CONFIG_HOME: `${root.replace(/\/+$/, "")}/.caztor/opencode-xdg`,
+    ...pick(parent, OPENCODE_ENV_NAMES),
+    ...(api === undefined ? {} : { [api.variable]: api.key, XDG_DATA_HOME: `${trimmed(root)}/${OPENCODE_API_DATA_DIR}` }),
+    XDG_CONFIG_HOME: `${trimmed(root)}/.caztor/opencode-xdg`,
     OPENCODE_DISABLE_CLAUDE_CODE: "1",
     OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
     OPENCODE_DISABLE_AUTOUPDATE: "1",
@@ -82,6 +98,8 @@ export interface OpencodeRunnerOptions {
   root: string;
   /** The server's environment; only `buildOpencodeEnv` of it reaches the CLI. */
   env: Readonly<Record<string, string | undefined>>;
+  /** Where a stored API key is read from, only for a turn in api mode. */
+  credentials?: CredentialReaderPort;
   /** Whether the user trusted the project's own opencode configuration, as it is now (its fingerprint). Without it nothing is trusted. */
   projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
   /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
@@ -108,7 +126,7 @@ function violation(outcome: OpencodeMapOutcome): string | null {
  */
 export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunnerPort {
   const { fs, spawner, clock, root } = options;
-  const env = buildOpencodeEnv(options.env, root);
+  const detectEnv = buildOpencodeEnv(options.env, root);
   let binary: string | null = null;
   let current: ChildHandle | null = null;
   let listed: { at: number; models: string[] | null } | null = null;
@@ -119,25 +137,25 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
   }
 
   /**
-   * Makes the configuration folder the CLI is pointed at: created here, readable only by this user. Null when it is
-   * ready, else why it is not (a symbolic link in `.caztor` could send the CLI's files outside the project).
+   * Makes a private folder the CLI is pointed at, below `.caztor`: created here, readable only by this user. Null when it
+   * is ready, else why it is not (a symbolic link in `.caztor` could send the CLI's files outside the project).
    */
-  async function prepareConfigHome(): Promise<string | null> {
+  async function prepareHome(name: string, what: string): Promise<string | null> {
     const base = root.replace(/\/+$/, "");
-    for (const folder of [`${base}/.caztor`, `${base}/.caztor/opencode-xdg`]) {
+    for (const folder of [`${base}/.caztor`, `${base}/.caztor/${name}`]) {
       try {
         if ((await fs.lstat(folder)).isSymbolicLink()) {
           return `${folder.slice(base.length + 1)} is a symbolic link, so the opencode turn was not started. Remove the link and try again.`;
         }
       } catch (error) {
-        if ((error as { code?: string }).code !== "ENOENT") return `The opencode configuration folder could not be checked: ${error instanceof Error ? error.message : String(error)}`;
+        if ((error as { code?: string }).code !== "ENOENT") return `The opencode ${what} folder could not be checked: ${error instanceof Error ? error.message : String(error)}`;
       }
     }
     try {
-      await fs.mkdir(`${base}/.caztor/opencode-xdg`, { recursive: true });
-      await fs.chmod(`${base}/.caztor/opencode-xdg`, 0o700);
+      await fs.mkdir(`${base}/.caztor/${name}`, { recursive: true });
+      await fs.chmod(`${base}/.caztor/${name}`, 0o700);
     } catch (error) {
-      return `The opencode configuration folder could not be prepared: ${error instanceof Error ? error.message : String(error)}`;
+      return `The opencode ${what} folder could not be prepared: ${error instanceof Error ? error.message : String(error)}`;
     }
     return null;
   }
@@ -181,6 +199,18 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
       yield* chosen.stop;
       return;
     }
+    // In api mode the vendor in the model name decides which key is used; a vendor without a variable is refused before anything is read.
+    let slot = "";
+    let vendor = "";
+    if (req.authMode === "api") {
+      const slotted = credentialSlot("opencode", chosen.model);
+      if (!slotted.ok) {
+        yield* failed("model_unavailable", slotted.error.message);
+        return;
+      }
+      slot = slotted.value;
+      vendor = slot.slice("opencode:".length);
+    }
     const file = await locate();
     if (file === null) {
       yield* failed("not_installed", "opencode was not found on the PATH.");
@@ -191,10 +221,29 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
       yield* failed("isolation_failed", configRefusal("opencode", found.files));
       return;
     }
-    const refused = await prepareConfigHome();
+    const refused = await prepareHome("opencode-xdg", "configuration");
     if (refused !== null) {
       yield* failed("isolation_failed", refused);
       return;
+    }
+    let env: Record<string, string>;
+    let secrets: string[] = [];
+    if (req.authMode === "api") {
+      const variable = OPENCODE_VENDOR_ENV[vendor as keyof typeof OPENCODE_VENDOR_ENV];
+      const dataRefused = await prepareHome("opencode-data-api", "data");
+      if (dataRefused !== null) {
+        yield* failed("isolation_failed", dataRefused);
+        return;
+      }
+      const stored = await readStoredKey(options.credentials, slot, `opencode (${vendor})`);
+      if ("stop" in stored) {
+        yield* stored.stop;
+        return;
+      }
+      env = buildOpencodeEnv(options.env, root, { variable, key: stored.key });
+      secrets = [stored.key];
+    } else {
+      env = buildOpencodeEnv(options.env, root);
     }
     const warning = await definitionWarning();
     if (warning !== null) yield warning;
@@ -209,6 +258,7 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
       mapper: createOpencodeMapper({ root }),
       notStarted: "opencode could not be started. Is it installed?",
       tap: options.tap,
+      secrets,
       check: violation,
       dropEventsOnViolation: true,
       onChild: (child) => void (current = child),
@@ -239,7 +289,7 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
       // the CLI runs in a fresh private folder that is also its empty configuration home, and is removed afterwards.
       const scratch = await fs.mkdtemp(`${(options.env["TMPDIR"] ?? "/tmp").replace(/\/+$/, "")}/caztor-opencode-`);
       try {
-        const bare = { ...env, XDG_CONFIG_HOME: scratch };
+        const bare = { ...detectEnv, XDG_CONFIG_HOME: scratch };
         const probed = await probe({ spawner, clock, file, args: ["--version"], cwd: scratch, env: bare, label: "opencode" });
         if (!probed.ok) return unavailable(probed.reason);
         const version = versionOf(probed.output);
