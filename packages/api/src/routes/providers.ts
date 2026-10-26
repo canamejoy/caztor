@@ -1,5 +1,5 @@
-import { parseModel, PROVIDER_IDS } from "@caztor/core";
-import type { ProjectConfigFinding, ProviderId, ProviderStatus } from "@caztor/core";
+import { authModeOf, credentialSlot, loginHintOf, parseAuthMode, parseModel, PROVIDER_IDS, providerSlots } from "@caztor/core";
+import type { CredentialStatus, ProjectConfigFinding, ProjectState, ProviderId, ProviderStatus } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
@@ -12,8 +12,31 @@ function unavailable(provider: ProviderId, reason: string): ProviderStatus {
   return { provider, installed: false, unavailableReason: reason, requiresModel: false };
 }
 
+interface KeyBook {
+  /** Every slot that has a key; empty when the store cannot be used. */
+  stored: Map<string, CredentialStatus>;
+  /** Why the keys cannot be shown, when they cannot. */
+  problem?: string;
+}
+
+/** What the browser needs to know about how a provider signs in. It holds no key, only whether one is set and its last four characters. */
+function authOf(provider: ProviderId, state: ProjectState, book: KeyBook) {
+  const slot = credentialSlot(provider, state.models[provider] ?? null);
+  const ready = slot.ok && book.stored.get(slot.value)?.set === true;
+  return {
+    mode: authModeOf(state.authModes, provider),
+    modes: ["account", "api"],
+    keys: book.problem === undefined ? providerSlots(provider).map((name) => book.stored.get(name) ?? { slot: name, set: false }) : [],
+    apiReady: ready,
+    ...(book.problem === undefined ? {} : { storeProblem: book.problem }),
+    login: "unknown",
+    loginHint: loginHintOf(provider),
+  };
+}
+
 /**
- * `GET /api/providers`, `POST /api/providers/recheck`, `PUT /api/providers/selected` and `PUT /api/providers/:id/model`.
+ * `GET /api/providers`, `POST /api/providers/recheck`, `PUT /api/providers/selected`, `PUT /api/providers/:id/model` and
+ * `PUT /api/providers/:id/auth-mode`.
  * Detection runs once per provider and is cached until a re-check, because it starts the CLI.
  */
 export function providerRoutes(app: Hono, deps: ApiDeps): void {
@@ -48,9 +71,21 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     }
   }
 
+  async function keyBook(): Promise<KeyBook> {
+    if (deps.credentials === undefined) return { stored: new Map(), problem: "This server cannot store API keys." };
+    try {
+      const listed = await deps.credentials.list();
+      if (!listed.ok) return { stored: new Map(), problem: listed.error.message };
+      return { stored: new Map(listed.value.map((status) => [status.slot, status])) };
+    } catch {
+      return { stored: new Map(), problem: "The stored API keys could not be checked." };
+    }
+  }
+
   async function listing(c: Context, refresh = false): Promise<Response> {
     const found = await statuses(refresh);
     const state = await deps.state.load();
+    const book = await keyBook();
     const configs = new Map(await Promise.all(found.map(async (status) => [status.provider, await projectConfigOf(status.provider)] as const)));
     return c.json({
       selected: state.selectedProvider,
@@ -74,6 +109,7 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
               },
             }),
         model: state.models[status.provider] ?? null,
+        auth: authOf(status.provider, state, book),
       })),
     });
   }
@@ -120,6 +156,31 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     const { models } = await deps.state.load();
     const { [id]: _previous, ...others } = models;
     await deps.state.update({ models: parsed.value === null ? others : { ...others, [id]: parsed.value } });
+    return listing(c);
+  });
+
+  app.put("/api/providers/:id/auth-mode", async (c: Context) => {
+    const id = c.req.param("id");
+    if (!isProvider(id)) return errorResponse(c, 404, "unknown_provider", UNKNOWN_PROVIDER);
+    const body = await readJson(c);
+    if (!body.ok) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
+    const mode = parseAuthMode(isRecord(body.value) ? body.value["mode"] : undefined);
+    if (mode === null) return errorResponse(c, 400, "invalid_mode", 'The mode must be "account" or "api".');
+    const state = await deps.state.load();
+    if (mode === "api") {
+      const slot = credentialSlot(id, state.models[id] ?? null);
+      if (!slot.ok) {
+        // Without a vendor the key cannot be told apart yet, so the switch waits for a model; a vendor with no key route never works.
+        return errorResponse(c, slot.error.code === "vendor_required" ? 409 : 400, slot.error.code === "vendor_required" ? "api_key_missing" : "mode_unsupported", slot.error.message);
+      }
+      const label = slot.value.startsWith("opencode:") ? `opencode (${slot.value.slice("opencode:".length)})` : id;
+      const missing = () => errorResponse(c, 409, "api_key_missing", `No API key is stored for ${label}. Add one first, then switch.`);
+      if (deps.credentials === undefined) return missing();
+      const found = await deps.credentials.status(slot.value);
+      if (!found.ok) return errorResponse(c, 409, "api_key_missing", found.error.message);
+      if (!found.value.set) return missing();
+    }
+    await deps.state.update({ authModes: { ...state.authModes, [id]: mode } });
     return listing(c);
   });
 }

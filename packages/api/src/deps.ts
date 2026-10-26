@@ -5,6 +5,7 @@ import type {
   CompileCoordinator,
   CompilerPort,
   ContentHash,
+  CredentialStorePort,
   FileEntry,
   ProviderId,
   RelPath,
@@ -50,6 +51,8 @@ export interface ApiDeps {
     coordinator: CompileCoordinator;
     compiler: Pick<CompilerPort, "available" | "readArtifact">;
   };
+  /** Where API keys are stored. Until it is wired, the credential routes answer 503 and api mode cannot be switched on. */
+  credentials?: CredentialStorePort;
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
   sandbox?: Probe;
   /** The provider agents and the chat. Until they are wired, providers are listed as unavailable and chat requests are refused. */

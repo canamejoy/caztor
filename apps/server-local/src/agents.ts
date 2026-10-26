@@ -12,7 +12,7 @@ import {
   createAgentsMdVisibility,
 } from "@caztor/adapters-local";
 import type { ApiDeps } from "@caztor/api";
-import { createTurnService, withFallback, type AgentRunnerPort, type GuideSourcePort, type ProviderId, type StatePort } from "@caztor/core";
+import { createTurnService, withFallback, type AgentRunnerPort, type CredentialStorePort, type GuideSourcePort, type ProviderId, type StatePort } from "@caztor/core";
 
 export interface AgentServicesOptions {
   fs: FileSystem;
@@ -24,6 +24,8 @@ export interface AgentServicesOptions {
   clock: { now(): number; setTimeout(fn: () => void, ms: number): () => void };
   userWrites: UserWriteLog;
   runners: Partial<Record<ProviderId, AgentRunnerPort>>;
+  /** Tells the turn service whether an API key is stored; without it a turn in api mode is refused. */
+  credentials?: Pick<CredentialStorePort, "status">;
   /** Where the shipped agent definitions are; defaults to the repository's `agents` folder. */
   agentsDir?: string;
   /** A different source for the writing guides, tried first; the built-in guides stay the fallback. */
@@ -54,6 +56,7 @@ export function createAgentServices(options: AgentServicesOptions): NonNullable<
     userWrites,
     rescan: () => store.rescan(),
     history,
+    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
   });
   return { turns, history, runners, undoable: () => snapshots.undoable() };
 }

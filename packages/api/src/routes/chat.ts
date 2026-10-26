@@ -15,6 +15,8 @@ const REFUSAL_STATUS: Record<StartRefusal["code"], 400 | 409> = {
   unknown_provider: 409,
   not_installed: 409,
   model_required: 409,
+  api_key_missing: 409,
+  mode_unsupported: 400,
 };
 
 /** A non-negative whole number from a header or query value, else 0. */

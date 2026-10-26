@@ -12,6 +12,8 @@ import {
   type FileSystem,
   type ProcessSpawner,
   createAgentsMdVisibility,
+  createCredentialStore,
+  credentialConfigHome,
   createClaudeRunner,
   createOpencodeRunner,
   createCodexRunner,
@@ -103,6 +105,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     parentEnv: options.env,
   });
   const coordinator = createCompileCoordinator({ compiler });
+  // API keys live outside every project, in the user's configuration area; without a usable home folder there is no store.
+  const configHome = credentialConfigHome(options.env);
+  const credentials = configHome === null ? undefined : createCredentialStore({ fs: options.fs, configHome, uid: process.getuid?.() ?? null });
   const agents = createAgentServices({
     fs: options.fs,
     root,
@@ -110,6 +115,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     state,
     clock: systemClock,
     userWrites,
+    ...(credentials === undefined ? {} : { credentials }),
     runners: options.runners ?? {
       opencode: createOpencodeRunner({
         fs: options.fs,
@@ -117,15 +123,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         clock: systemClock,
         root,
         env: options.env,
+        ...(credentials === undefined ? {} : { credentials }),
         projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.opencode === fingerprint,
       }),
-      codex: createCodexRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env }),
+      codex: createCodexRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, ...(credentials === undefined ? {} : { credentials }) }),
       claude: createClaudeRunner({
         fs: options.fs,
         spawner,
         clock: systemClock,
         root,
         env: options.env,
+        ...(credentials === undefined ? {} : { credentials }),
         projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.claude === fingerprint,
       }),
     },
@@ -142,6 +150,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       sandbox: () => sandbox.probe(),
       compile: { coordinator, compiler },
       agents,
+      ...(credentials === undefined ? {} : { credentials }),
     },
     { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`) },
   );

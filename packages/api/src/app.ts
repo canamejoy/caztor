@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { ApiDeps } from "./deps.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { compileRoutes } from "./routes/compile.ts";
+import { credentialRoutes } from "./routes/credentials.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { providerRoutes } from "./routes/providers.ts";
@@ -26,6 +27,7 @@ export function createApp(deps: ApiDeps, security: SecurityConfig): Hono {
   eventRoutes(app, deps);
   compileRoutes(app, deps);
   providerRoutes(app, deps);
+  credentialRoutes(app, deps);
   chatRoutes(app, deps);
   return app;
 }
