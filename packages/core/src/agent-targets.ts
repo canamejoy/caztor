@@ -15,3 +15,11 @@ export const AGENT_BLOCK_BEGIN = "<!-- caztor:agent:begin -->";
 export const AGENT_BLOCK_END = "<!-- caztor:agent:end -->";
 
 export const isAgentTarget = (path: string): boolean => (Object.values(AGENT_TARGETS) as string[]).includes(path);
+
+/** Where the writing guides are provisioned, inside the internal state folder. */
+export const GUIDES_DIR = ".caztor/guides";
+
+const NUMBERED_GUIDE = /^\d\d-[a-z]+(?:-[a-z]+)*\.md$/;
+
+/** The only file names the guides may have: the index, the license copy and numbered guides. */
+export const isGuideName = (name: string): boolean => name === "INDEX.md" || name === "LICENSE-papersmith-ai.txt" || NUMBERED_GUIDE.test(name);

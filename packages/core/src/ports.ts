@@ -155,7 +155,18 @@ export interface AgentRunnerPort {
 
 export interface ProvisionOutcome {
   target: string;
-  status: "created" | "updated" | "unchanged" | "skipped_user_modified";
+  /** `unavailable`: the writing guides could not be prepared. The turn goes on without them; `detail` says why. */
+  status: "created" | "updated" | "unchanged" | "skipped_user_modified" | "unavailable";
+  detail?: string;
+}
+/** One file of the writing guides: `INDEX.md`, the license copy, or a numbered guide such as `01-materials-and-methods.md`. */
+export interface GuideDocument {
+  name: string;
+  bytes: Uint8Array;
+}
+/** Where the writing guides come from. Replaceable without changing how they are provisioned. */
+export interface GuideSourcePort {
+  load(): Promise<Result<readonly GuideDocument[], { message: string }>>;
 }
 export interface ProvisionerPort {
   /** Idempotent. Returns the definition actually present in the project. */
