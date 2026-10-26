@@ -16,6 +16,8 @@ export { createSnapshotStore, DEFAULT_SNAPSHOT_LIMITS } from "./snapshot-store.t
 export type { SnapshotLimits, SnapshotStoreOptions } from "./snapshot-store.ts";
 export { AGENT_NAME, parseAgentFile } from "./agent-definition.ts";
 export { defaultAgentsDir } from "./agents-dir.ts";
+export { createBuiltInGuideSource, defaultGuidesDir, defaultLicensePath, LICENSE_GUIDE_NAME } from "./guides/built-in-source.ts";
+export type { BuiltInGuideSourceOptions } from "./guides/built-in-source.ts";
 export { createProvisioner } from "./provisioner.ts";
 export type { Provisioner, ProvisionerOptions, RemovalOutcome } from "./provisioner.ts";
 export { createChatHistory, MAX_HISTORY_BYTES, MAX_HISTORY_TURNS } from "./chat-history.ts";

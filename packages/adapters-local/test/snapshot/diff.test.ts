@@ -1,7 +1,7 @@
 import type { ContentHash, RelPath } from "@caztor/core";
 import { describe, expect, it } from "vitest";
 import { cleanupSandboxes } from "../support/fs-sandbox.ts";
-import { encode, hashOf, implementations, rel, setupSnapshots } from "./support.ts";
+import { decode, encode, hashOf, implementations, rel, setupSnapshots } from "./support.ts";
 
 cleanupSandboxes();
 
@@ -56,6 +56,26 @@ describe.each(implementations)("snapshot diff: %s", (_name, create) => {
     await t.put(".caztor/state.json", "{}");
 
     expect(await t.snapshots.diff("t1", none)).toEqual([]);
+  });
+
+  it("keeps the provisioned writing guides out of the snapshot, the changed files and undo", async () => {
+    const t = await project();
+    await t.put(".caztor/guides/INDEX.md", "index v1");
+    await t.put(".caztor/guides/08-abstract.md", "abstract v1");
+    await t.snapshots.capture("t1");
+    await t.put(".caztor/guides/INDEX.md", "index v2");
+    await t.put(".caztor/guides/10-back-matter.md", "new guide");
+    await t.fs.rm(`${t.project}/.caztor/guides/08-abstract.md`);
+    await t.put("a.tex", "alpha by agent");
+
+    const files = await t.snapshots.diff("t1", none);
+
+    expect(files.map((file) => file.path)).toEqual(["a.tex"]);
+    const restored = await t.snapshots.restore("t1", "strict");
+    expect(restored).toMatchObject({ status: "restored", files: ["a.tex"] });
+    expect(decode(await t.fs.readFile(`${t.project}/.caztor/guides/INDEX.md`))).toBe("index v2");
+    expect(await t.exists(".caztor/guides/10-back-matter.md")).toBe(true);
+    expect(await t.exists(".caztor/guides/08-abstract.md")).toBe(false);
   });
 
   it("returns nothing for a turn that has no snapshot", async () => {

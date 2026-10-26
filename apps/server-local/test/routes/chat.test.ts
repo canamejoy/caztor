@@ -481,7 +481,11 @@ describe("conversation and definition", () => {
 
     const replaced = await h.call("POST", "/api/chat/definition/replace", { body: { provider: "claude" } });
     expect(replaced.status).toBe(200);
-    expect(await replaced.json()).toMatchObject({ outcomes: [{ status: "updated" }] });
+    // The outcomes also list the twelve writing guides, which were not touched.
+    const { outcomes } = (await replaced.json()) as { outcomes: { target: string; status: string }[] };
+    expect(outcomes[0]).toEqual({ target: ".claude/agents/caztor.md", status: "updated" });
+    expect(outcomes.slice(1)).toHaveLength(12);
+    expect(outcomes.slice(1).every((outcome) => outcome.target.startsWith(".caztor/guides/") && outcome.status === "unchanged")).toBe(true);
     expect(readFileSync(target, "utf8")).toBe(shipped);
   });
 

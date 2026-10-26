@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createProjectStore, createStateStore, nodeFileSystem, systemClock, createUserWriteLog, type FileSystem } from "@caztor/adapters-local";
 import { createApp, createEventHub, type ApiDeps } from "@caztor/api";
-import type { ProviderId } from "@caztor/core";
+import type { GuideSourcePort, ProviderId } from "@caztor/core";
 import { afterEach } from "vitest";
 import { createAgentServices } from "../../src/agents.ts";
 import { createFakeRunner, type FakeAgentRunner } from "../support/fake-runner.ts";
@@ -47,7 +47,7 @@ export interface ChatHarness {
 }
 
 /** The real app over a real project folder with the real snapshot store, provisioner, history and turn service; only the agent CLIs are fake. */
-export function chatHarness(options: { claude?: boolean; opencode?: boolean; /** Wraps the file system of the file API's store only, to hold a save at a chosen step. */ wrapStoreFs?: (fs: FileSystem) => FileSystem } = {}): ChatHarness {
+export function chatHarness(options: { claude?: boolean; opencode?: boolean; /** A different guide source, tried before the built-in one. */ guides?: GuideSourcePort; /** Replaces the built-in guide source. */ builtInGuides?: GuideSourcePort; /** Wraps the file system of the file API's store only, to hold a save at a chosen step. */ wrapStoreFs?: (fs: FileSystem) => FileSystem } = {}): ChatHarness {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "caztor-chat-")));
   dirs.push(root);
   const claude = createFakeRunner(root, "claude");
@@ -68,6 +68,8 @@ export function chatHarness(options: { claude?: boolean; opencode?: boolean; /**
     state,
     clock: systemClock,
     userWrites,
+    ...(options.guides === undefined ? {} : { guides: options.guides }),
+    ...(options.builtInGuides === undefined ? {} : { builtInGuides: options.builtInGuides }),
     runners: { ...(options.claude === false ? {} : { claude }), ...(options.opencode === false ? {} : { opencode }) },
   });
   const deps: ApiDeps = { projectName: basename(root), store, state, events: createEventHub(), clock: systemClock, agents };

@@ -1,6 +1,9 @@
 import {
+  createBuiltInGuideSource,
   createChatHistory,
   createProvisioner,
+  defaultGuidesDir,
+  defaultLicensePath,
   createSnapshotStore,
   defaultAgentsDir,
   type FileSystem,
@@ -9,7 +12,7 @@ import {
   createAgentsMdVisibility,
 } from "@caztor/adapters-local";
 import type { ApiDeps } from "@caztor/api";
-import { createTurnService, type AgentRunnerPort, type ProviderId, type StatePort } from "@caztor/core";
+import { createTurnService, withFallback, type AgentRunnerPort, type GuideSourcePort, type ProviderId, type StatePort } from "@caztor/core";
 
 export interface AgentServicesOptions {
   fs: FileSystem;
@@ -23,6 +26,10 @@ export interface AgentServicesOptions {
   runners: Partial<Record<ProviderId, AgentRunnerPort>>;
   /** Where the shipped agent definitions are; defaults to the repository's `agents` folder. */
   agentsDir?: string;
+  /** A different source for the writing guides, tried first; the built-in guides stay the fallback. */
+  guides?: GuideSourcePort;
+  /** Replaces the built-in guides, which come from the repository's `guides` folder. */
+  builtInGuides?: GuideSourcePort;
 }
 
 /** Wires the turn service to the real snapshot store, provisioner and chat history of one project. */
@@ -35,7 +42,9 @@ export function createAgentServices(options: AgentServicesOptions): NonNullable<
     clock,
     skipAgentsMd: createAgentsMdVisibility({ fs, root, state }),
   });
-  const provisioner = createProvisioner({ fs, root, state, store, agentsDir: options.agentsDir ?? defaultAgentsDir() });
+  const builtIn = options.builtInGuides ?? createBuiltInGuideSource({ fs, guidesDir: defaultGuidesDir(), licensePath: defaultLicensePath() });
+  const guides = options.guides === undefined ? builtIn : withFallback(options.guides, builtIn);
+  const provisioner = createProvisioner({ fs, root, state, store, agentsDir: options.agentsDir ?? defaultAgentsDir(), guides });
   const history = createChatHistory({ fs, root });
   const turns = createTurnService({
     runners,
