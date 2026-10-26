@@ -62,6 +62,8 @@ export class ChatController {
   private readonly wait: (ms: number) => Promise<void>;
   private stream: AbortController | null = null;
   private stopWanted = false;
+  /** A provider shown as selected because the project never chose one; it is saved when the user acts. */
+  private unsaved: ProviderId | null = null;
 
   constructor(options: ChatControllerOptions) {
     this.api = options.api;
@@ -107,16 +109,30 @@ export class ChatController {
   async load(): Promise<void> {
     this.patch({ loading: true, loadError: null });
     try {
-      let providers = await this.api.listProviders();
-      // A project that never chose gets the first provider that can run, so the chat is usable at once.
-      const first = providers.selected === null ? FIRST_CHOICE.find((id) => providers.providers.some((p) => p.id === id && p.installed)) : undefined;
-      if (first !== undefined) providers = await this.api.selectProvider(first);
+      const listed = await this.api.listProviders();
+      // A project that never chose is shown the first provider that can run, so the chat is usable at once. The
+      // choice is saved only when the user sends a message or picks a provider.
+      this.unsaved = listed.selected === null ? (FIRST_CHOICE.find((id) => listed.providers.some((p) => p.id === id && p.installed)) ?? null) : null;
+      const providers = this.shown(listed);
       this.patch({ providers });
       await this.loadHistory(providers.selected);
     } catch (error) {
       this.patch({ loadError: messageOf(error, "The chat could not be loaded.") });
     }
     this.patch({ loading: false });
+  }
+
+  /** The listing as the user sees it: the provider that is shown but not saved fills an empty choice. */
+  private shown(listing: ProvidersListing): ProvidersListing {
+    if (listing.selected !== null) this.unsaved = null;
+    return this.unsaved !== null && listing.selected === null ? { ...listing, selected: this.unsaved } : listing;
+  }
+
+  /** Saves the provider that was only shown as selected. */
+  private async save(): Promise<void> {
+    const provider = this.unsaved;
+    if (provider === null) return;
+    this.shown(await this.api.selectProvider(provider));
   }
 
   /** Replaces the visible conversation with the stored one of `provider`, and follows its running turn. */
@@ -131,8 +147,10 @@ export class ChatController {
 
   /** Makes `provider` the active one and shows its conversation. Not while a turn runs. */
   async selectProvider(provider: ProviderId): Promise<void> {
-    if (this.view.chat.running || provider === this.provider) return;
+    if (this.view.chat.running) return;
+    if (provider === this.provider && provider !== this.unsaved) return;
     try {
+      this.unsaved = null;
       const providers = await this.api.selectProvider(provider);
       this.patch({ providers, problem: null });
       await this.loadHistory(providers.selected);
@@ -144,7 +162,7 @@ export class ChatController {
   /** Saves the model of a provider. Answers null, or the readable reason the server refused it. */
   async setModel(provider: ProviderId, model: string | null): Promise<string | null> {
     try {
-      this.patch({ providers: await this.api.setProviderModel(provider, model) });
+      this.patch({ providers: this.shown(await this.api.setProviderModel(provider, model)) });
       return null;
     } catch (error) {
       return messageOf(error, "The model could not be saved.");
@@ -155,7 +173,7 @@ export class ChatController {
   async recheck(): Promise<void> {
     this.patch({ checking: true });
     try {
-      this.patch({ providers: await this.api.recheckProviders() });
+      this.patch({ providers: this.shown(await this.api.recheckProviders()) });
     } catch (error) {
       this.patch({ problem: messageOf(error, "The providers could not be checked.") });
     }
@@ -218,6 +236,11 @@ export class ChatController {
     if (provider === null) return this.patch({ problem: "Choose a provider first." });
     const info = this.view.providers?.providers.find((candidate) => candidate.id === provider);
     if (info === undefined || !info.installed) return this.patch({ problem: info?.unavailableReason ?? `${provider} is not available.` });
+    try {
+      await this.save();
+    } catch (error) {
+      return this.patch({ problem: messageOf(error, "The provider could not be saved.") });
+    }
     this.stopWanted = false;
     this.patch({ problem: null, drafts: { ...this.view.drafts, [provider]: "" } });
     this.dispatch({ type: "prompt_sent", prompt: text });

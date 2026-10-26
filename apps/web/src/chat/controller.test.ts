@@ -51,21 +51,64 @@ describe("ChatController load", () => {
     expect(controller.getSnapshot().providers).not.toBeNull();
   });
 
-  it("chooses the first installed provider when the project has no choice yet, claude first", async () => {
-    const { fake, controller } = setup({
-      providers: {
-        selected: null,
-        providers: [
-          { id: "opencode", installed: true, requiresModel: true, model: null },
-          { id: "claude", installed: true, requiresModel: false, model: null },
-          { id: "codex", installed: false, unavailableReason: "no", requiresModel: false, model: null },
-        ],
-      },
-    });
+  const unchosen = (): Parameters<typeof createFakeApi>[0] => ({
+    providers: {
+      selected: null,
+      providers: [
+        { id: "opencode", installed: true, requiresModel: true, model: null },
+        { id: "claude", installed: true, requiresModel: false, model: null },
+        { id: "codex", installed: false, unavailableReason: "no", requiresModel: false, model: null },
+      ],
+    },
+  });
+
+  it("shows the first installed provider as selected when the project has no choice yet, claude first, without saving it", async () => {
+    const { fake, controller } = setup(unchosen());
     await controller.load();
-    expect(fake.calls).toContain("selectProvider claude");
     expect(controller.getSnapshot().providers?.selected).toBe("claude");
+    expect(fake.calls.some((call) => call.startsWith("selectProvider"))).toBe(false);
     expect(fake.calls).toContain("chatHistory claude");
+  });
+
+  it("keeps the shown choice after the model or a re-check changes the listing, still unsaved", async () => {
+    const { fake, controller } = setup(unchosen());
+    await controller.load();
+    await controller.setModel("claude", "some-model");
+    expect(controller.getSnapshot().providers?.selected).toBe("claude");
+    await controller.recheck();
+    expect(controller.getSnapshot().providers?.selected).toBe("claude");
+    expect(fake.calls.some((call) => call.startsWith("selectProvider"))).toBe(false);
+  });
+
+  it("saves the shown choice when the user sends a message", async () => {
+    const { fake, controller } = setup(unchosen());
+    await controller.load();
+    const sending = controller.send("Hello");
+    await flush();
+    const saved = fake.calls.indexOf("selectProvider claude");
+    expect(saved).toBeGreaterThanOrEqual(0);
+    expect(saved).toBeLessThan(fake.calls.indexOf("streamTurn start claude"));
+    fake.chat.begin("t1");
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await sending;
+    expect(fake.calls.filter((call) => call === "selectProvider claude")).toHaveLength(1);
+  });
+
+  it("saves the shown choice when the user picks it explicitly", async () => {
+    const { fake, controller } = setup(unchosen());
+    await controller.load();
+    await controller.selectProvider("claude");
+    expect(fake.calls.filter((call) => call === "selectProvider claude")).toHaveLength(1);
+  });
+
+  it("saves a different provider the user picks instead of the shown one", async () => {
+    const { fake, controller } = setup(unchosen());
+    await controller.load();
+    await controller.selectProvider("opencode");
+    expect(fake.calls).toContain("selectProvider opencode");
+    expect(fake.calls).not.toContain("selectProvider claude");
+    expect(controller.getSnapshot().providers?.selected).toBe("opencode");
   });
 
   it("leaves the choice empty when no provider is installed", async () => {
