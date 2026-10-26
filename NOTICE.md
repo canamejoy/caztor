@@ -16,3 +16,11 @@ The logos are shipped unmodified, byte for byte as downloaded, in `apps/web/src/
 ### Codex
 
 No logo specific to Codex could be obtained from an official source: the `openai/codex` repository on GitHub has no logo file (only SVG icons of sample skills and a README splash screenshot), developers.openai.com publishes only its own site marks, and openai.com/brand is blocked by a bot challenge, so it could not be read. By the user's decision of 2026-10-26 the OpenAI mark published on developers.openai.com is shipped instead, to identify Codex, byte for byte as downloaded. The same site's header logo (`/OpenAI_Developers.svg`) is the words "OpenAI Developers" in black, which the site inverts in dark mode with a style rule; it was not used, because the mark alone has no text to read as a product name and needs no variant. Nothing was drawn or approximated.
+
+## Writing guides
+
+The advisory writing guides in `guides/` are modified derivatives of the section guides of papersmith-ai (https://github.com/Daprosero/papersmith-ai), taken at commit `1f09516` (the file `sections/*.md` of that commit). papersmith-ai is licensed under the Apache License, Version 2.0; a verbatim copy of the license is in `LICENSES/Apache-2.0.txt` and is also provisioned next to the guides as `LICENSE-papersmith-ai.txt`.
+
+Caztor made these changes: it removed the JSON front matter and the parts that belong to papersmith-ai's own tooling (input tables, dependency references and block identifiers), removed HTML comments, reworded a few sentences that named that tooling, renamed the remaining input sections to "Drafting order", added a modification notice and an advisory note to every guide, appended a "Shared conventions" section written by Caztor, and wrote `guides/INDEX.md`. `guides/SOURCE.json` records, for each guide, the source path, the SHA-256 of the source text, and the headings that were kept and removed. `scripts/distill-guides.ts` regenerates all of it from the source commit. Each guide carries its own notice with the source path and commit.
+
+papersmith-ai is not affiliated with Caztor and does not endorse it.
