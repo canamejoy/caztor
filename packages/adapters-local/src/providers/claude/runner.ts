@@ -261,7 +261,9 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
 
     try {
       reading: for await (const chunk of child.stdout) {
-        for (const text of splitter.push(chunk)) {
+        const lines = splitter.push(chunk);
+        if (splitter.dropped() > 0) yield* pass(mapper.oversize());
+        for (const text of lines) {
           options.tap?.(text);
           const outcome = mapper.feed(text);
           yield* pass(outcome.events);

@@ -282,6 +282,15 @@ describe("when the CLI misbehaves", () => {
     const huge = "x".repeat(1_100_000);
     const events = await turn({ stdout: [huge.slice(0, 600_000), huge.slice(600_000), "\n", `${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "s2" })}\n`], exit: ok })(t);
     expect(events.at(-1)).toEqual({ type: "done", reason: "completed" });
+    expect(events.filter((event) => event.type === "notice")).toHaveLength(1);
+  });
+
+  it("gives one warning for several dropped lines of a turn, from the line reader and from the mapper together", async () => {
+    const t = await setup();
+    const huge = "x".repeat(1_100_000);
+    const events = await turn({ stdout: [huge, "\n", huge, "\n", `${JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "s2" })}\n`], exit: ok })(t);
+    expect(events.filter((event) => event.type === "notice")).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ type: "done", reason: "completed" });
   });
 
   it("says one done, last, however the process ends", async () => {

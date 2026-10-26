@@ -4,11 +4,13 @@ import { MAX_LINE_BYTES } from "./claude/mapper.ts";
  * Cuts a byte stream into lines. A multi-byte character split between two chunks is kept whole, and a line that grows
  * past the size limit without an end is dropped up to its next line break, so memory never grows with a bad stream.
  */
-export function createLineSplitter(limit = MAX_LINE_BYTES): { push(chunk: Uint8Array): string[]; rest(): string } {
+export function createLineSplitter(limit = MAX_LINE_BYTES): { push(chunk: Uint8Array): string[]; rest(): string; /** How many lines were dropped for their size so far. */ dropped(): number } {
   const decoder = new TextDecoder();
   let pending = "";
   let dropping = false;
+  let droppedLines = 0;
   return {
+    dropped: () => droppedLines,
     push(chunk) {
       const lines: string[] = [];
       const parts = decoder.decode(chunk, { stream: true }).split("\n");
@@ -18,6 +20,7 @@ export function createLineSplitter(limit = MAX_LINE_BYTES): { push(chunk: Uint8A
         if (pending.length > limit) {
           pending = "";
           dropping = true;
+          droppedLines += 1;
         }
         if (last) break;
         if (dropping) dropping = false;

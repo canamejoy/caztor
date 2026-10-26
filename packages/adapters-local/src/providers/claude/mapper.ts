@@ -29,6 +29,8 @@ export interface ClaudeMapper {
   /** Reads one line of the CLI's stream. */
   feed(line: string): MapOutcome;
   /** The stream ended: closes the turn if the CLI did not. */
+  /** One warning notice the first time a line is dropped for its size in the turn; nothing after. */
+  oversize(): AgentEvent[];
   finish(how: { cancelled: boolean; stderrTail?: string }): AgentEvent[];
 }
 
@@ -271,10 +273,21 @@ export function createClaudeMapper(options: ClaudeMapperOptions): ClaudeMapper {
     return { sessionId: asString(obj["session_id"]) ?? "", tools, mcpServers };
   }
 
+  /** One warning per turn, however many lines were dropped for their size. */
+  let oversizeReported = false;
+  function oversize(): AgentEvent[] {
+    if (oversizeReported) return [];
+    oversizeReported = true;
+    return [{ type: "notice", level: "warning", message: "Claude Code sent a line that was too long to read, so Caztor skipped it. Some of its output may be missing." }];
+  }
+
   return {
+    /** Called when the line reader dropped a line for its size before it reached `feed`. */
+    oversize,
     feed(rawLine) {
       const none: MapOutcome = { events: [], fatal: false };
-      if (finished || rawLine.length > MAX_LINE_BYTES) return none;
+      if (finished) return none;
+      if (rawLine.length > MAX_LINE_BYTES) return { events: oversize(), fatal: false };
       const text = stripAnsi(rawLine).trim();
       if (text === "") return none;
       let parsed: unknown;

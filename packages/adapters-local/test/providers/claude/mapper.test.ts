@@ -255,6 +255,15 @@ describe("lines that are not events", () => {
     expect(events.at(-1)).toMatchObject({ type: "done", reason: "completed" });
   });
 
+  it("says so once with a warning notice when lines are dropped for their size, however many are dropped", () => {
+    const huge = line({ type: "stream_event", pad: "x".repeat(MAX_LINE_BYTES + 10) });
+    const { events } = run([huge, huge, huge, line({ type: "result", subtype: "success", is_error: false, session_id: SESSION })]);
+    const notices = events.filter((event) => event.type === "notice");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ level: "warning", message: expect.stringMatching(/too long|size limit/i) });
+    expect(events.at(-1)).toMatchObject({ type: "done", reason: "completed" });
+  });
+
   it("ends the turn with malformed_output after twenty unparseable lines in a row", () => {
     const bad = Array.from({ length: MAX_MALFORMED_LINES }, () => "this is not json {");
     const { events, fatal } = run(bad);
