@@ -468,6 +468,34 @@ describe("session continuity", () => {
     expect(t.state.current.sessions.claude).toEqual({ sessionId: "s2", agentHash: hashOf("agent2"), isolation: "tier-1" });
   });
 
+  it("resets exactly once when the definition changes, and the next turn goes on with the new conversation", async () => {
+    const t = setup();
+    t.runner.script = sessionTurn("s1");
+    await t.turn("first");
+    t.provisioner.agent = agentDefinition("agent-with-guide-core");
+    t.runner.script = sessionTurn("s2");
+    const second = await t.turn("second");
+    const third = await t.turn("third");
+    expect(t.runner.requests.map((request) => request.sessionId)).toEqual([null, null, "s2"]);
+    const resets = (seen: typeof second.events) => seen.filter((event) => event.type === "notice" && event.message.includes("agent definition changed"));
+    expect(resets(second.events)).toHaveLength(1);
+    expect(resets(third.events)).toHaveLength(0);
+  });
+
+  it("does not reset the conversation when only the writing guides were updated", async () => {
+    const t = setup();
+    t.runner.script = sessionTurn("s1");
+    await t.turn("first");
+    t.provisioner.outcomes = [
+      { target: ".claude/agents/caztor.md", status: "unchanged" },
+      { target: ".caztor/guides/INDEX.md", status: "updated" },
+      { target: ".caztor/guides/08-abstract.md", status: "created" },
+    ];
+    const { events: seen } = await t.turn("second");
+    expect(t.runner.requests.map((request) => request.sessionId)).toEqual([null, "s1"]);
+    expect(seen.some((event) => event.type === "notice")).toBe(false);
+  });
+
   it("starts a new conversation and says so when the isolation changed", async () => {
     const t = setup();
     t.runner.script = sessionTurn("s1");

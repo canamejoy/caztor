@@ -73,6 +73,15 @@ The assistant's instructions live in the repository's `agents/` folder (`claude.
 
 A file you edited yourself is never overwritten (the chat offers a "Replace" action). Deleting the files, or the marked block, removes Caztor's instructions again. These folders are hidden from the file tree and left out of snapshots. opencode also installs its own plugin package (about 62 MB) into `.caztor/opencode-xdg` and into the project's `.opencode/`; both stay hidden and outside snapshots, and neither is a reason to ask for trust (see below). Caztor creates `.caztor/opencode-xdg` itself, readable only by you, and refuses to start opencode if it or `.caztor` is a symbolic link.
 
+### Writing guides
+
+Next to the definition, every turn makes sure the project holds a set of advisory writing guides in `.caztor/guides/`: ten guides (abstract, introduction, related work, methods, experimental set-up, results and discussion, limitations, conclusions, title and keywords, back matter), an `INDEX.md`, and `LICENSE-papersmith-ai.txt`. They are written before the snapshot, hidden from the file tree, refused by the file API, and left out of snapshots and the changed-files list. The definitions tell the assistant to read `.caztor/guides/INDEX.md` and then only the guide for the section it is working on, and to treat the guides as advice: your request, your document's structure and the venue template win. The same definitions allow the assistant to read `.caztor/build/last-compile.log` and `.caztor/guides/` and nothing else inside `.caztor/`, and never to write there.
+
+- **Source.** The guides in the repository's `guides/` folder are condensed from the section guides of [papersmith-ai](https://github.com/Daprosero/papersmith-ai) at commit `1f09516` (Apache License 2.0). `node scripts/distill-guides.ts <papersmith-checkout>` regenerates them from that commit; `guides/SOURCE.json` records what was kept and removed. The licence text is shipped as `LICENSES/Apache-2.0.txt` and provisioned as `.caztor/guides/LICENSE-papersmith-ai.txt`; the notice is in [`NOTICE.md`](NOTICE.md).
+- **Your edits.** A guide you changed is never overwritten (the chat names the guide and offers "Replace"); a guide you deleted is written again on the next turn; a guide that is a link is never written through. A problem with the guides never stops a turn: the chat says the guides are unavailable and the turn goes on.
+- **Updates.** New guides do not start a new conversation; a change to the agent definition does, once, and the chat says so.
+- **Removal.** The provisioner removes only files whose content still matches what it wrote, and the guides go with the last provisioned definition. Until then a deleted guide is written again on the next turn.
+
 ### A project's own CLI configuration
 
 A project folder can carry configuration that makes the assistant's program start other programs, so opening a project you did not write could run code. Before a turn Caztor looks for it:
@@ -132,6 +141,7 @@ Opt-in checks use real programs. They are skipped unless the variable is set:
 | add `CAZTOR_REAL_OPENCODE=1` | opencode detection. With `CAZTOR_REAL_OPENCODE_TURNS=1` and `CAZTOR_REAL_OPENCODE_MODEL=provider/model` it runs real turns. **Spends tokens.** |
 | add `CAZTOR_REAL_CODEX=1` | Checks every flag Caztor passes against `codex exec --help`. Spends nothing. |
 | `CAZTOR_PLAYWRIGHT=/path/to/playwright/index.mjs node e2e/compile.mjs` | Browser checks (also `e2e/dialog.mjs`, `e2e/chat.mjs`); needs the web app built and a Chromium. See `e2e/README.md`. |
+| `CAZTOR_PAPERSMITH_DIR=/path/to/papersmith-ai npx vitest run guides` | Rebuilds the guides from the pinned papersmith-ai commit and compares them byte for byte with the committed ones. Needs a papersmith-ai checkout. |
 
 `CAZTOR_REAL_REPORT=<file>` appends what each real step showed to a file.
 
@@ -145,6 +155,7 @@ Opt-in checks use real programs. They are skipped unless the variable is set:
 | `apps/server-local` | Starts the server: loopback bind, token, static files | No |
 | `apps/web` | The React app | Yes |
 | `agents/` | Canonical agent definitions | n/a |
+| `guides/`, `LICENSES/`, `scripts/` | Distilled writing guides (generated), the Apache-2.0 text, and the script that regenerates the guides | n/a |
 | `e2e/` | Opt-in browser checks | n/a |
 
 `packages/core` and `packages/api` import no Node built-in; a test enforces it. Everything the app needs from the machine is behind a port, which keeps a future Cloudflare deployment possible: the web app on Pages, `core` and `api` on a Worker, and the local adapters replaced by cloud ones (R2 or Durable Objects for files, a container for Tectonic). **The terminal-backed chat is local-only**: it needs the provider command-line programs on your machine, so a hosted version would need an API-based assistant instead.

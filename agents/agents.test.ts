@@ -8,6 +8,11 @@ type Provider = (typeof PROVIDERS)[number];
 
 /** Codex stops reading project instructions at 32 KiB by default. */
 const CODEX_INSTRUCTION_LIMIT = 32 * 1024;
+/** The user's own AGENTS.md text shares Codex's 32 KiB, so every definition leaves it half of that. */
+const DEFINITION_LIMIT = 16 * 1024;
+/** The compact writing guide core, which every definition carries. */
+const CORE_LIMIT = 3 * 1024;
+const CORE_START = "\n## Section guides\n";
 
 const read = (provider: Provider) => readFileSync(`${folder}${provider}.md`, "utf8");
 
@@ -43,6 +48,18 @@ const SHARED_START = "\n## Role\n";
 const PROVIDER_START = "\n## Provider characteristics\n";
 
 const sharedSection = (text: string) => text.slice(text.indexOf(SHARED_START));
+/** The `## Section guides` section: from its heading to the next second-level heading. */
+const coreSection = (text: string) => {
+  const start = text.indexOf(CORE_START);
+  if (start === -1) return "";
+  const next = text.indexOf("\n## ", start + CORE_START.length);
+  return text.slice(start, next === -1 ? undefined : next);
+};
+
+/** The one rule that governs `.caztor/`: the compile log and the guides may be read, nothing else is touched. */
+const CAZTOR_RULE =
+  "Inside `.caztor/` you may only read `.caztor/build/last-compile.log` and the files in `.caztor/guides/`. Do not change them, and do not read, create, modify or delete anything else inside `.caztor/`.";
+const ALLOWED_CAZTOR_PATHS = new Set([".caztor/", ".caztor/build/last-compile.log", ".caztor/guides/", ".caztor/guides/INDEX.md"]);
 const providerSection = (text: string) => text.slice(text.indexOf(PROVIDER_START), text.indexOf(SHARED_START));
 
 describe("agent definitions", () => {
@@ -142,6 +159,10 @@ describe("agent definitions", () => {
       expect(Buffer.byteLength(text, "utf8")).toBeLessThan(CODEX_INSTRUCTION_LIMIT);
     });
 
+    it("stays below 16 KiB, so the user's own AGENTS.md text keeps half of Codex's budget", () => {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThan(DEFINITION_LIMIT);
+    });
+
     it("uses plain ASCII characters only", () => {
       expect(text).toMatch(/^[\x09\x0a\x20-\x7e]*$/);
     });
@@ -186,6 +207,66 @@ describe("agent definitions", () => {
       expect(shared).toMatch(/only cite keys that exist in the project's `\.bib` files/i);
       expect(shared).toMatch(/ask[^.\n]*(ambiguous|unclear)|(ambiguous|unclear)[^.\n]*ask/i);
       expect(shared).toMatch(/short summary/i);
+    });
+  });
+
+  describe("writing guides core", () => {
+    it.each(PROVIDERS)("%s: has a Section guides section after Academic style, before Working method, pointing at the index", (provider) => {
+      const text = read(provider);
+      const shared = sharedSection(text);
+      const core = coreSection(text);
+      expect(core).not.toBe("");
+      expect(shared.indexOf("\n## Academic style\n")).toBeLessThan(shared.indexOf(CORE_START));
+      expect(shared.indexOf(CORE_START)).toBeLessThan(shared.indexOf("\n## Working method\n"));
+      expect(core).toContain("`.caztor/guides/INDEX.md`");
+    });
+
+    it("is byte-identical in the three files, plain ASCII, and at most 3 KiB", () => {
+      const cores = PROVIDERS.map((provider) => coreSection(read(provider)));
+      expect(cores[0]?.length).toBeGreaterThan(1000);
+      expect(cores[1]).toBe(cores[0]);
+      expect(cores[2]).toBe(cores[0]);
+      const core = cores[0] ?? "";
+      expect(Buffer.byteLength(core, "utf8")).toBeLessThanOrEqual(CORE_LIMIT);
+      expect(core).toMatch(/^[\x09\x0a\x20-\x7e]*$/);
+    });
+
+    it("says the guides are advisory, that the request, the structure and the template win, and what to do for other genres", () => {
+      const core = coreSection(read("claude"));
+      expect(core).toMatch(/advice, not rules/i);
+      expect(core).toMatch(/what the user asked for, the document's own structure and the venue template always win/i);
+      expect(core).toMatch(/theses, reports and reviews/i);
+      expect(core).toMatch(/only the one guide/i);
+    });
+
+    it("gives the function of each of the ten sections and the coherence invariants", () => {
+      const core = coreSection(read("claude"));
+      for (const section of ["Abstract:", "Introduction:", "Related work:", "Methods:", "Experimental set-up:", "Results and discussion:", "Limitations:", "Conclusions:", "Title and keywords:", "Back matter:"]) {
+        expect(core, section).toContain(section);
+      }
+      expect(core).toMatch(/one count, order and name/i);
+      expect(core).toMatch(/every future-work direction answers a stated limitation/i);
+    });
+
+    it("never licenses content the user did not provide, and defers to the citation rules", () => {
+      const core = coreSection(read("claude"));
+      expect(core).toMatch(/never licenses writing content the user did not provide/i);
+      expect(core).toMatch(/citation integrity/i);
+    });
+  });
+
+  describe("access to the internal state folder", () => {
+    it.each(PROVIDERS)("%s: has the exact .caztor/ rule, and the old broad ban is gone", (provider) => {
+      const text = read(provider);
+      expect(text).toContain(CAZTOR_RULE);
+      expect(text).not.toContain("(except reading the compile log named above)");
+    });
+
+    it.each(PROVIDERS)("%s: names no .caztor/ path other than the compile log and the guides", (provider) => {
+      const text = read(provider);
+      const found = new Set(text.match(/\.caztor\/[A-Za-z0-9_./-]*/g)?.map((path) => path.replace(/\.$/, "")));
+      expect(found.size).toBeGreaterThan(2);
+      for (const path of found) expect(ALLOWED_CAZTOR_PATHS.has(path), path).toBe(true);
     });
   });
 
