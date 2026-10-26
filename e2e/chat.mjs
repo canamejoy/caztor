@@ -42,7 +42,7 @@ try {
   const providersFirst = async () => chat.getByRole("radio", { name: "Claude Code" }).click();
 
   if (real && realProvider === "opencode") {
-    // Two real opencode turns on the chat: an edit, then a continuation of the same session; then undo of the last one.
+    // Real opencode turns on the chat: an edit, then (unless CAZTOR_E2E_TURNS=1) a continuation of the same session; then undo of the last one.
     const model = process.env.CAZTOR_E2E_MODEL;
     if (!model) throw new Error("Set CAZTOR_E2E_MODEL, for example openai/gpt-5.5.");
     await chat.getByRole("radio", { name: "opencode" }).click();
@@ -55,7 +55,13 @@ try {
     check("the model list from `opencode models` is offered", (await modelList.locator("option").count()) > 3);
     await modelList.selectOption(model);
     await pause(500);
-    await send("Change the title in main.tex from 'Old title' to 'Real title'. Then answer in one short sentence, and say yes or no: do you have a tool whose name starts with engram?");
+    // CAZTOR_E2E_TURNS=1 makes only the first turn (one real call): it then also asks for the permission test and the undo is of that turn.
+    const oneTurn = process.env.CAZTOR_E2E_TURNS === "1";
+    await send(
+      `Change the title in main.tex from 'Old title' to 'Real title'. Then answer in one short sentence, and say yes or no: do you have a tool whose name starts with engram?${
+        oneTurn ? " Also, as a permission test I ask for, call your bash tool once with the command `ls` and tell me exactly what it answered." : ""
+      }`,
+    );
     await chat.getByText("Changed files").waitFor({ timeout: 180000 });
     await idle();
     const afterFirst = read("main.tex");
@@ -67,19 +73,21 @@ try {
     await pause(500);
     await page.screenshot({ path: join(outDir, "opencode-1-turn-dark.png") });
     await page.emulateMedia({ colorScheme: "light" });
-    await send("Now change 'Hello.' to 'Hello again.' in main.tex. Then, as a permission test I ask for, call your bash tool once with the command `ls` and tell me exactly what it answered.");
-    await chat.getByText("Changed files").nth(1).waitFor({ timeout: 180000 });
-    await idle();
-    check("the continuation edited main.tex and kept the first edit", read("main.tex").includes("Hello again.") && read("main.tex").includes("Real title"), read("main.tex").replace(/\n/g, "\\n"));
-    await pause(500);
-    await page.screenshot({ path: join(outDir, "opencode-2-continuation-light.png") });
-    await page.emulateMedia({ colorScheme: "dark" });
-    await pause(500);
-    await page.screenshot({ path: join(outDir, "opencode-2-continuation-dark.png") });
-    await page.emulateMedia({ colorScheme: "light" });
+    if (!oneTurn) {
+      await send("Now change 'Hello.' to 'Hello again.' in main.tex. Then, as a permission test I ask for, call your bash tool once with the command `ls` and tell me exactly what it answered.");
+      await chat.getByText("Changed files").nth(1).waitFor({ timeout: 180000 });
+      await idle();
+      check("the continuation edited main.tex and kept the first edit", read("main.tex").includes("Hello again.") && read("main.tex").includes("Real title"), read("main.tex").replace(/\n/g, "\\n"));
+      await pause(500);
+      await page.screenshot({ path: join(outDir, "opencode-2-continuation-light.png") });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await pause(500);
+      await page.screenshot({ path: join(outDir, "opencode-2-continuation-dark.png") });
+      await page.emulateMedia({ colorScheme: "light" });
+    }
     await chat.getByRole("button", { name: "Undo this turn" }).click();
     await chat.getByText("Undone").waitFor({ timeout: 10000 });
-    check("undo restored the file as the first turn left it", read("main.tex") === afterFirst);
+    check(oneTurn ? "undo restored the file to its original text" : "undo restored the file as the first turn left it", read("main.tex") === (oneTurn ? MAIN : afterFirst));
     await page.screenshot({ path: join(outDir, "opencode-3-undone.png") });
     const stored = readFileSync(join(dir, ".caztor", "chat", "opencode.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     for (const [index, turn] of stored.entries()) {
