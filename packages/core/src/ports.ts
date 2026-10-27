@@ -4,7 +4,7 @@ export type RelPath = string & { readonly __brand: "RelPath" };
 export type ContentHash = `sha256:${string}`;
 export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
-export const PROVIDER_IDS = ["claude", "opencode", "codex"] as const;
+export const PROVIDER_IDS = ["claude", "opencode", "codex", "antigravity"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 /** How a provider's CLI is signed in: with the user's own account login, or with an API key stored by Caztor. */

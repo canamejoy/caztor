@@ -22,7 +22,9 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
   opencode: { id: "opencode", name: "opencode", command: "opencode", logo: { light: opencodeLogoLight, dark: opencodeLogoDark } },
   claude: { id: "claude", name: "Claude Code", command: "claude", logo: { light: claudeLogo } },
   codex: { id: "codex", name: "Codex", command: "codex", logo: { light: codexLogo } },
+  // No official logo asset is shipped, so the name is shown as text (see NOTICE.md).
+  antigravity: { id: "antigravity", name: "Antigravity", command: "agy", logo: null },
 };
 
 /** The order the providers are listed in the selector. */
-export const PROVIDER_ORDER: readonly ProviderId[] = ["opencode", "claude", "codex"];
+export const PROVIDER_ORDER: readonly ProviderId[] = ["opencode", "claude", "codex", "antigravity"];

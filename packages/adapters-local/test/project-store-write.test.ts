@@ -80,7 +80,7 @@ describe.each(implementations)("project store writes and containment: %s", (_nam
 
     it("rejects uploads and saves into reserved folders without creating anything", async () => {
       const { store, project, fs } = await setup();
-      for (const path of [".git/x", ".caztor/state.json", ".claude/a", ".opencode/a", "node_modules/pkg.js"]) {
+      for (const path of [".git/x", ".caztor/state.json", ".claude/a", ".opencode/a", ".agents/a", "node_modules/pkg.js"]) {
         expect(await store.write(rel(path), encode("x"), null)).toEqual({ ok: false, error: { code: "hidden", path } });
       }
       expect(await fs.readdir(project)).toEqual([]);

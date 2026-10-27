@@ -189,12 +189,12 @@ describe.each(implementations)("project store watching: %s", (_name, create) => 
     it("ignores the temporary files of atomic writes, reserved folders, folders that look like paths out of the project and bad paths", async () => {
       const { changes, start, touch, fs, project } = await setup({}, { "a.tex": "one" });
       await start();
-      for (const reserved of [".caztor", ".git", ".claude", ".opencode", "node_modules"]) {
+      for (const reserved of [".caztor", ".git", ".claude", ".opencode", ".agents", "node_modules"]) {
         await fs.mkdir(`${project}/${reserved}`);
         await fs.writeFile(`${project}/${reserved}/x.txt`, encode("hidden"));
       }
       await fs.writeFile(`${project}/.caztor-tmp-123`, encode("partial"));
-      for (const path of [".caztor/state.json", ".git/index", ".claude/x.txt", ".opencode/x.txt", "node_modules/x.txt", ".caztor-tmp-123", "sub/.caztor-tmp-9", "../outside.txt", "/etc/passwd", "a\0b", ""]) {
+      for (const path of [".caztor/state.json", ".git/index", ".claude/x.txt", ".opencode/x.txt", ".agents/x.txt", "node_modules/x.txt", ".caztor-tmp-123", "sub/.caztor-tmp-9", "../outside.txt", "/etc/passwd", "a\0b", ""]) {
         await touch(path);
       }
       await pause(40);

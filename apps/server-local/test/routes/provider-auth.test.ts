@@ -106,6 +106,33 @@ describe("GET /api/providers carries the sign-in state of each provider", () => 
   });
 });
 
+describe("Antigravity signs in with its account only", () => {
+  it("offers only account mode, no key slots and the agy login hint", async () => {
+    const h = setup();
+    const antigravity = authOf(await listing(await h.call("GET", "/api/providers")), "antigravity");
+    expect(antigravity).toMatchObject({ mode: "account", modes: ["account"], keys: [], slot: null, apiReady: false, loginHint: "Sign in with Antigravity: run `agy` and follow the sign-in prompts." });
+  });
+
+  it("rejects api mode with mode_unsupported and keeps account, even with every other key stored", async () => {
+    const h = setup();
+    await h.credentials.set("claude", KEY);
+    const response = await h.call("PUT", "/api/providers/antigravity/auth-mode", { body: { mode: "api" } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "mode_unsupported", message: expect.stringContaining("account") });
+    expect((await h.deps.state.load()).authModes).toEqual({});
+  });
+
+  it("accepts account mode for it", async () => {
+    const h = setup();
+    expect((await h.call("PUT", "/api/providers/antigravity/auth-mode", { body: { mode: "account" } })).status).toBe(200);
+  });
+
+  it("refuses to store a key for it", async () => {
+    const h = setup();
+    expect((await h.call("PUT", "/api/credentials/antigravity", { body: { key: KEY } })).status).toBe(404);
+  });
+});
+
 describe("PUT /api/providers/:id/auth-mode", () => {
   it("rejects api mode without a stored key, with api_key_missing, and the mode stays account", async () => {
     const h = setup();

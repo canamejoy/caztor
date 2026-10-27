@@ -43,13 +43,13 @@ describe("provider routes are behind the security gate", () => {
 });
 
 describe("GET /api/providers", () => {
-  it("lists all three providers with availability, the reason when unavailable and the saved model", async () => {
+  it("lists all four providers with availability, the reason when unavailable and the saved model", async () => {
     const h = chatHarness();
     h.runners.claude.status = { provider: "claude", installed: true, version: "2.1.296", requiresModel: false, models: ["sonnet", "opus"] };
     await h.deps.state.update({ models: { opencode: "free/model" } });
     const list = (await (await h.call("GET", "/api/providers")).json()) as ProviderList;
     expect(list.selected).toBeNull();
-    expect(list.providers.map((provider) => provider.id)).toEqual(["claude", "opencode", "codex"]);
+    expect(list.providers.map((provider) => provider.id)).toEqual(["claude", "opencode", "codex", "antigravity"]);
     expect(list.providers[0]).toEqual({ id: "claude", installed: true, version: "2.1.296", requiresModel: false, models: ["sonnet", "opus"], model: null, auth: expect.objectContaining({ mode: "account" }) });
     expect(list.providers[1]).toMatchObject({ id: "opencode", installed: true, requiresModel: true, model: "free/model" });
     expect(list.providers[2]).toMatchObject({ id: "codex", installed: false, requiresModel: false, model: null });
@@ -92,7 +92,7 @@ describe("GET /api/providers", () => {
   it("lists every provider as unavailable when no agents are wired", async () => {
     const h = harness();
     const list = (await (await h.call("GET", "/api/providers")).json()) as ProviderList;
-    expect(list.providers.map((provider) => [provider.id, provider.installed])).toEqual([["claude", false], ["opencode", false], ["codex", false]]);
+    expect(list.providers.map((provider) => [provider.id, provider.installed])).toEqual([["claude", false], ["opencode", false], ["codex", false], ["antigravity", false]]);
     expect(list.providers.every((provider) => typeof provider.unavailableReason === "string")).toBe(true);
   });
 

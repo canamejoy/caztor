@@ -105,6 +105,7 @@ describe("loginHintOf", () => {
     expect(loginHintOf("claude")).toBe("Sign in with your Claude account: run `claude`, then `/login`.");
     expect(loginHintOf("opencode")).toBe("Sign in with opencode: run `opencode providers login`.");
     expect(loginHintOf("codex")).toBe("Sign in with Codex: run `codex login`.");
+    expect(loginHintOf("antigravity")).toBe("Sign in with Antigravity: run `agy` and follow the sign-in prompts.");
   });
 });
 
@@ -112,6 +113,7 @@ describe("providerSlots", () => {
   it("lists the slots that belong to a provider", () => {
     expect(providerSlots("claude")).toEqual(["claude"]);
     expect(providerSlots("codex")).toEqual(["codex"]);
+    expect(providerSlots("antigravity")).toEqual([]);
     expect(providerSlots("opencode")).toEqual(OPENCODE_API_VENDORS.map((vendor) => `opencode:${vendor}`));
   });
 });

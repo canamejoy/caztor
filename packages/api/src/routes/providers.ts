@@ -25,7 +25,7 @@ function authOf(provider: ProviderId, state: ProjectState, book: KeyBook) {
   const ready = slot.ok && book.stored.get(slot.value)?.set === true;
   return {
     mode: authModeOf(state.authModes, provider),
-    modes: ["account", "api"],
+    modes: slot.ok || slot.error.code !== "mode_unsupported" ? ["account", "api"] : ["account"],
     keys: book.problem === undefined ? providerSlots(provider).map((name) => book.stored.get(name) ?? { slot: name, set: false }) : [],
     slot: slot.ok ? slot.value : null,
     ...(slot.ok ? {} : { slotProblem: slot.error.message }),

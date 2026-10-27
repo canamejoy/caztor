@@ -61,6 +61,14 @@ export function parseAgentFile(provider: ProviderId, text: string, hash: Content
         .filter((tool) => tool !== ""),
     };
   }
+  if (provider === "antigravity") {
+    const tools = data["tools"];
+    if (data["name"] !== AGENT_NAME || typeof tools !== "string") return null;
+    // The tool list is written on one line between brackets.
+    const bracketed = /^\[(.*)\]$/.exec(tools.trim());
+    if (bracketed === null) return null;
+    return { hash, name: AGENT_NAME, description, prompt: body.trim(), tools: (bracketed[1] ?? "").split(",").map((tool) => tool.trim()).filter((tool) => tool !== "") };
+  }
   const permission = data["permission"];
   const allowed = typeof permission === "object" ? Object.entries(permission).filter(([, value]) => value === "allow").map(([key]) => key) : [];
   return { hash, name: AGENT_NAME, description, prompt: body.trim(), tools: allowed };

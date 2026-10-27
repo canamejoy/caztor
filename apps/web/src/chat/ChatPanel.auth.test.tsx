@@ -7,6 +7,7 @@ import { ChatPanel } from "./ChatPanel.tsx";
 import { ChatController } from "./controller.ts";
 
 const HINTS: Record<string, string> = {
+  antigravity: "Sign in with Antigravity: run `agy` and follow the sign-in prompts.",
   claude: "Sign in with your Claude account: run `claude`, then `/login`.",
   opencode: "Sign in with opencode: run `opencode providers login`.",
   codex: "Sign in with Codex: run `codex login`.",
@@ -224,5 +225,16 @@ describe("login hints", () => {
     const container = cards[0]!.closest(".error-card") as HTMLElement;
     expect(within(container).getByText(/check the api key/i)).toBeInTheDocument();
     expect(within(container).queryByText("/login", { selector: "code" })).toBeNull();
+  });
+});
+
+describe("Antigravity in the header", () => {
+  it("shows its name as text (no logo asset is shipped), account only, and the agy sign-in hint", async () => {
+    await setup([provider("antigravity", { modes: ["account"], keys: [], slot: null })]);
+    const header = screen.getByRole("group", { name: "Assistant" });
+    expect(within(header).getAllByText("Antigravity").length).toBeGreaterThan(0);
+    expect(within(header).queryByRole("img", { name: "Antigravity" })).toBeNull();
+    expect(within(signIn()).getAllByRole("radio")).toHaveLength(1);
+    expect(within(screen.getByTestId("login-hint")).getByText("agy", { selector: "code" })).toBeInTheDocument();
   });
 });

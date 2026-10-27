@@ -76,6 +76,7 @@ describe.each(implementations)("snapshot capture: %s", (_name, create) => {
     await t.put("sub/.git/config", "x");
     await t.put(".claude/agents/caztor.md", "x");
     await t.put(".opencode/agents/caztor.md", "x");
+    await t.put(".agents/agents/caztor.md", "x");
     await t.put(".caztor-tmp-1234", "x");
     t.symlink(`${t.project}/main.tex`, `${t.project}/alias.tex`);
 

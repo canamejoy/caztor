@@ -51,6 +51,7 @@ const LOGIN_HINTS: Readonly<Record<ProviderId, string>> = {
   claude: "Sign in with your Claude account: run `claude`, then `/login`.",
   opencode: "Sign in with opencode: run `opencode providers login`.",
   codex: "Sign in with Codex: run `codex login`.",
+  antigravity: "Sign in with Antigravity: run `agy` and follow the sign-in prompts.",
 };
 
 /** What the user does in a terminal to sign in to the provider's CLI. */
@@ -58,4 +59,4 @@ export const loginHintOf = (provider: ProviderId): string => LOGIN_HINTS[provide
 
 /** Every credential slot a provider can use. */
 export const providerSlots = (provider: ProviderId): CredentialSlot[] =>
-  provider === "opencode" ? OPENCODE_API_VENDORS.map((vendor) => `opencode:${vendor}`) : [provider];
+  provider === "opencode" ? OPENCODE_API_VENDORS.map((vendor) => `opencode:${vendor}`) : provider === "antigravity" ? [] : [provider];

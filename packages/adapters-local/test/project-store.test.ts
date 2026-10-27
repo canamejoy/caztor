@@ -90,7 +90,7 @@ describe.each(implementations)("project store reads and containment: %s", (_name
   });
 
   describe("reserved paths", () => {
-    it.each([".caztor/state.json", ".claude/settings.json", ".opencode/a.json", ".git/config", "node_modules/x/index.js"])(
+    it.each([".caztor/state.json", ".claude/settings.json", ".opencode/a.json", ".agents/agents/caztor.md", ".git/config", "node_modules/x/index.js"])(
       "rejects reading %s as hidden",
       async (path) => {
         const { store, project, fs } = await setup();
@@ -103,7 +103,7 @@ describe.each(implementations)("project store reads and containment: %s", (_name
 
     it("lists user files and folders while hiding every reserved folder", async () => {
       const { store, project, fs } = await setup();
-      for (const dir of [".caztor", ".claude", ".opencode", ".git", "node_modules", "chapters"]) {
+      for (const dir of [".caztor", ".claude", ".opencode", ".agents", ".git", "node_modules", "chapters"]) {
         await fs.mkdir(`${project}/${dir}`);
         await fs.writeFile(`${project}/${dir}/inner.txt`, encode("x"));
       }

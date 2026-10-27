@@ -32,7 +32,7 @@ const RACY_WINDOW_MS = 2000;
 /** Folders left out wherever they appear. */
 const EXCLUDED_ANYWHERE = [".git", "node_modules"];
 /** Folders left out at the top of the project: internal state and the provisioned agent folders. */
-const EXCLUDED_AT_ROOT = [".caztor", ".claude", ".opencode"];
+const EXCLUDED_AT_ROOT = [".caztor", ".claude", ".opencode", ".agents"];
 
 /** A restored file never gets setuid, setgid or sticky from a manifest, whatever it says. */
 const PERMISSION_BITS = 0o777;

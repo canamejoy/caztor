@@ -8,6 +8,7 @@ export const AGENT_TARGETS: Readonly<Record<ProviderId, string>> = {
   claude: ".claude/agents/caztor.md",
   opencode: ".opencode/agents/caztor.md",
   codex: "AGENTS.md",
+  antigravity: ".agents/agents/caztor.md",
 };
 
 /** Body markers of the block Caztor manages inside `AGENTS.md`. */

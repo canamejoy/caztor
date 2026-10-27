@@ -50,7 +50,7 @@ describe("parseRelPath rejects paths escaping the project root as outside_root",
 
 describe("parseRelPath hides reserved roots", () => {
   it("lists the reserved roots", () => {
-    expect([...RESERVED_ROOTS]).toEqual([".caztor", ".claude", ".opencode", ".git", "node_modules"]);
+    expect([...RESERVED_ROOTS]).toEqual([".caztor", ".claude", ".opencode", ".agents", ".git", "node_modules"]);
   });
 
   it.each([
@@ -58,6 +58,8 @@ describe("parseRelPath hides reserved roots", () => {
     ".caztor/state.json",
     ".claude/agents/caztor.md",
     ".opencode/agent/caztor.md",
+    ".agents/agents/caztor.md",
+    ".AGENTS/hooks.json",
     ".git/config",
     "node_modules/x/index.js",
     ".GIT/config",

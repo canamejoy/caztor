@@ -1,7 +1,7 @@
 import type { RelPath, Result, StoreError } from "./ports.ts";
 
 /** Top-level names that are never reachable through the file API. */
-export const RESERVED_ROOTS = [".caztor", ".claude", ".opencode", ".git", "node_modules"] as const;
+export const RESERVED_ROOTS = [".caztor", ".claude", ".opencode", ".agents", ".git", "node_modules"] as const;
 
 const MAX_PATH_LENGTH = 1024;
 // C0 control characters (including NUL) and DEL.
