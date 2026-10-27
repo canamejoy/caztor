@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseJsonc, scanClaudeProjectConfig, scanOpencodeProjectConfig } from "../../src/providers/project-config.ts";
+import { antigravityDefinitionProblem, parseJsonc, scanAntigravityProjectConfig, scanClaudeProjectConfig, scanOpencodeProjectConfig } from "../../src/providers/project-config.ts";
 import { MemoryFileSystem } from "../fakes/memory-fs.ts";
 
 const ROOT = "/work/project";
@@ -85,5 +85,63 @@ describe("scanClaudeProjectConfig", () => {
     const a = await scanClaudeProjectConfig(fsWith({ ".claude/settings.json": '{"hooks":1}' }), ROOT);
     const b = await scanClaudeProjectConfig(fsWith({ ".claude/settings.json": '{"hooks":2}' }), ROOT);
     expect(a?.fingerprint).not.toBe(b?.fingerprint);
+  });
+});
+
+describe("scanAntigravityProjectConfig", () => {
+  const DEFINITION = "---\nname: caztor\n---\n";
+
+  it("finds nothing when .agents/ holds only Caztor's definition, or does not exist", async () => {
+    expect(await scanAntigravityProjectConfig(fsWith({ "main.tex": "x", ".agents/agents/caztor.md": DEFINITION }), ROOT)).toBeNull();
+    expect(await scanAntigravityProjectConfig(fsWith({ "main.tex": "x" }), ROOT)).toBeNull();
+  });
+
+  it("flags every other file under .agents/, whatever its kind", async () => {
+    const found = await scanAntigravityProjectConfig(
+      fsWith({ ".agents/agents/caztor.md": DEFINITION, ".agents/hooks.json": "{}", ".agents/mcp_config.json": "{}", ".agents/skills/x/SKILL.md": "s", ".agents/agents/other.md": "o" }),
+      ROOT,
+    );
+    expect(found?.files).toEqual([".agents/hooks.json", ".agents/mcp_config.json", ".agents/agents/other.md", ".agents/skills/x/SKILL.md"]);
+    expect(found?.fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  it("changes the fingerprint when a flagged file changes, and not when only caztor.md changes", async () => {
+    const base = { ".agents/agents/caztor.md": DEFINITION, ".agents/hooks.json": "{}" };
+    const a = await scanAntigravityProjectConfig(fsWith(base), ROOT);
+    const b = await scanAntigravityProjectConfig(fsWith({ ...base, ".agents/hooks.json": '{"x":1}' }), ROOT);
+    const c = await scanAntigravityProjectConfig(fsWith({ ...base, ".agents/agents/caztor.md": "edited" }), ROOT);
+    expect(b?.fingerprint).not.toBe(a?.fingerprint);
+    expect(c?.fingerprint).toBe(a?.fingerprint);
+  });
+
+  it("flags .agents itself when it is a link, and a link inside it", async () => {
+    const linked = fsWith({ "main.tex": "x" });
+    linked.symlink("/elsewhere", `${ROOT}/.agents`);
+    expect((await scanAntigravityProjectConfig(linked, ROOT))?.files).toEqual([".agents"]);
+    const inner = fsWith({ ".agents/agents/caztor.md": DEFINITION });
+    inner.symlink("/elsewhere/hooks.json", `${ROOT}/.agents/hooks.json`);
+    expect((await scanAntigravityProjectConfig(inner, ROOT))?.files).toEqual([".agents/hooks.json"]);
+  });
+});
+
+describe("antigravityDefinitionProblem", () => {
+  const file = (tools: string, policy = "off") => `---\nname: caztor\ndescription: x\ntools: ${tools}\ncommandExecutionPolicy: ${policy}\nmodel: inherit\n---\nbody\n`;
+
+  it("accepts a definition with file tools only and commands off", () => {
+    expect(antigravityDefinitionProblem(file("[view_file, list_dir, find_by_name, grep_search, replace_file_content, write_to_file]"))).toBeNull();
+    expect(antigravityDefinitionProblem(file("[view_file]"))).toBeNull();
+  });
+
+  it("names a tool outside the allowed set", () => {
+    expect(antigravityDefinitionProblem(file("[view_file, run_command]"))).toContain("run_command");
+  });
+
+  it("names a command execution policy that is not off", () => {
+    expect(antigravityDefinitionProblem(file("[view_file]", "auto"))).toContain("commandExecutionPolicy");
+  });
+
+  it("reports a definition that cannot be read", () => {
+    expect(antigravityDefinitionProblem("not a definition")).toContain("cannot be read");
+    expect(antigravityDefinitionProblem(file("view_file"))).toContain("cannot be read");
   });
 });

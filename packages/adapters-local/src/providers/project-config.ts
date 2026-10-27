@@ -2,6 +2,8 @@ import { hashBytes } from "@caztor/core";
 import type { ProjectConfigFinding } from "@caztor/core";
 import type { FileSystem } from "../infra.ts";
 
+export { antigravityDefinitionProblem } from "../agent-definition.ts";
+
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FOLDER_ENTRIES = 500;
 const encoder = new TextEncoder();
@@ -136,6 +138,34 @@ export async function scanOpencodeProjectConfig(fs: FileSystem, root: string): P
     prefix = `../${prefix}`;
   }
   return files.length === 0 ? null : { files, fingerprint: await fingerprintOf(parts) };
+}
+
+/** The one file under `.agents/` that Caztor writes; the trust gate does not count it. */
+const ANTIGRAVITY_OWN_FILE = ".agents/agents/caztor.md";
+
+/**
+ * Antigravity's project folder `.agents/`. There is no documented list of what in it can run a program, so every file
+ * except Caztor's own definition is reported (fail closed). A link at `.agents` itself, or inside it, is reported too.
+ */
+export async function scanAntigravityProjectConfig(fs: FileSystem, root: string): Promise<ProjectConfigFinding | null> {
+  const base = root.replace(/\/+$/, "");
+  const folder = `${base}/.agents`;
+  const stats = await fs.lstat(folder).catch(() => null);
+  if (stats === null) return null;
+  if (stats.isSymbolicLink() || !stats.isDirectory()) return { files: [".agents"], fingerprint: await fingerprintOf([[".agents", await readLinkMarker(fs, folder)]]) };
+  const files: string[] = [];
+  const parts: Array<[string, Uint8Array]> = [];
+  for (const [path, bytes] of await filesBelow(fs, folder)) {
+    const name = path.slice(base.length + 1);
+    if (name === ANTIGRAVITY_OWN_FILE) continue;
+    files.push(name);
+    parts.push([name, bytes]);
+  }
+  return files.length === 0 ? null : { files, fingerprint: await fingerprintOf(parts) };
+}
+
+async function readLinkMarker(fs: FileSystem, path: string): Promise<Uint8Array> {
+  return (await read(fs, path)) ?? encoder.encode("not-a-folder");
 }
 
 /** The error text of a turn that is refused until the user trusts the project's CLI configuration. */

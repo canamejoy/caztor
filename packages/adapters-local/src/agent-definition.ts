@@ -84,3 +84,24 @@ export function parseOpencodePermissions(text: string): Record<string, string> |
   const permission = parsed.data["permission"];
   return typeof permission === "object" ? { ...permission } : {};
 }
+
+/** The only tools the Antigravity agent may have: reading, searching and editing files. */
+export const ANTIGRAVITY_ALLOWED_TOOLS: readonly string[] = ["view_file", "list_dir", "find_by_name", "grep_search", "replace_file_content", "write_to_file"];
+
+/**
+ * Why a definition file at `.agents/agents/caztor.md` lets the agent do more than Caztor intends: a tool outside the
+ * allowed set, or command execution that is not off. Null when it is safe; a readable reason otherwise.
+ */
+export function antigravityDefinitionProblem(text: string): string | null {
+  const parsed = parseFrontmatter(text);
+  const tools = parsed === null ? undefined : parsed.data["tools"];
+  const bracketed = typeof tools === "string" ? /^\[(.*)\]$/.exec(tools.trim()) : null;
+  if (parsed === null || bracketed === null) return "The agent definition cannot be read, so Caztor cannot tell what Antigravity may do.";
+  const extra = (bracketed[1] ?? "")
+    .split(",")
+    .map((tool) => tool.trim())
+    .filter((tool) => tool !== "" && !ANTIGRAVITY_ALLOWED_TOOLS.includes(tool));
+  if (extra.length > 0) return `The agent definition lists tools other than file reading and editing (${extra.join(", ")}).`;
+  if (parsed.data["commandExecutionPolicy"] !== "off") return "The agent definition no longer sets commandExecutionPolicy to off, so Antigravity could run commands.";
+  return null;
+}
