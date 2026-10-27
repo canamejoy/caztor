@@ -130,7 +130,7 @@ try {
     const loaded = await header.getByRole("img", { name: "Claude Code" }).first().evaluate((image) => image.complete && image.naturalWidth > 0);
     check("the logo file loads from this origin", loaded);
     check("the provider name is not repeated as text", (await header.getByText("Claude Code", { exact: true }).count()) === 0);
-    check("opencode and codex are listed, codex unavailable", (await header.getByRole("radiogroup", { name: "Provider" }).getByRole("radio").count()) === 3);
+    check("opencode, codex and antigravity are listed", (await header.getByRole("radiogroup", { name: "Provider" }).getByRole("radio").count()) === 4);
 
     // 2. Streaming with tool card, changed files and undo (strict).
     await send("please edit the title");
