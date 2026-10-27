@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const folder = fileURLToPath(new URL("./", import.meta.url));
-const PROVIDERS = ["claude", "opencode", "codex"] as const;
+const PROVIDERS = ["claude", "opencode", "codex", "antigravity"] as const;
 type Provider = (typeof PROVIDERS)[number];
 
 /** Codex stops reading project instructions at 32 KiB by default. */
@@ -67,7 +67,7 @@ describe("agent definitions", () => {
     const shipped = readdirSync(folder)
       .filter((name) => name.endsWith(".md"))
       .sort();
-    expect(shipped).toEqual(["claude.md", "codex.md", "opencode.md"]);
+    expect(shipped).toEqual(["antigravity.md", "claude.md", "codex.md", "opencode.md"]);
   });
 
   describe("claude", () => {
@@ -116,6 +116,32 @@ describe("agent definitions", () => {
 
     it("has no marker comment before the frontmatter", () => {
       expect(read("opencode").startsWith("---\n")).toBe(true);
+    });
+  });
+
+  describe("antigravity", () => {
+    const parsed = parseFrontmatter(read("antigravity"));
+    const FILE_TOOLS = ["view_file", "list_dir", "find_by_name", "grep_search", "replace_file_content", "write_to_file"];
+
+    it("starts with frontmatter that has the name, a description, the file tool list and no command execution", () => {
+      expect(parsed).not.toBeNull();
+      const data = parsed?.data ?? {};
+      expect(data["name"]).toBe("caztor");
+      expect(typeof data["description"] === "string" && data["description"].length > 20).toBe(true);
+      expect(String(data["description"])).not.toMatch(/: |:$/);
+      expect(data["commandExecutionPolicy"]).toBe("off");
+      expect(data["model"]).toBe("inherit");
+    });
+
+    it("lists only file reading, searching and editing tools, on one line, in brackets", () => {
+      const tools = String(parsed?.data["tools"] ?? "");
+      expect(tools).toMatch(/^\[[a-z_, ]+\]$/);
+      expect(tools.slice(1, -1).split(", ")).toEqual(FILE_TOOLS);
+    });
+
+    it("has no marker comment before the frontmatter, and states that shell commands are forbidden", () => {
+      expect(read("antigravity").startsWith("---\n")).toBe(true);
+      expect(read("antigravity")).toMatch(/do not run shell commands/i);
     });
   });
 
@@ -187,11 +213,24 @@ describe("agent definitions", () => {
   });
 
   describe("shared academic-writing instructions", () => {
-    it("are identical in the three files", () => {
+    it("are identical in the four files", () => {
       const shared = PROVIDERS.map((provider) => sharedSection(read(provider)));
       expect(shared[0]?.length).toBeGreaterThan(2000);
       expect(shared[1]).toBe(shared[0]);
       expect(shared[2]).toBe(shared[0]);
+      expect(shared[3]).toBe(shared[0]);
+    });
+
+    it("name a divergent definition when its shared section differs by one byte", () => {
+      const reference = sharedSection(read("claude"));
+      const changed = sharedSection(read("antigravity")).replace("Do not run shell commands", "Do not run shell command");
+      expect(changed).not.toBe(reference);
+    });
+
+    it("tell the agent to leave .agents/ alone, together with the other agent folders", () => {
+      const shared = sharedSection(read("claude"));
+      expect(shared).toContain("inside `.git/`, `.claude/`, `.opencode/` or `.agents/`");
+      for (const provider of PROVIDERS) expect(read(provider), provider).toContain("`.agents/`");
     });
 
     it("do not name a provider, apart from the agent folders they tell the agent to leave alone", () => {
@@ -221,11 +260,12 @@ describe("agent definitions", () => {
       expect(core).toContain("`.caztor/guides/INDEX.md`");
     });
 
-    it("is byte-identical in the three files, plain ASCII, and at most 3 KiB", () => {
+    it("is byte-identical in the four files, plain ASCII, and at most 3 KiB", () => {
       const cores = PROVIDERS.map((provider) => coreSection(read(provider)));
       expect(cores[0]?.length).toBeGreaterThan(1000);
       expect(cores[1]).toBe(cores[0]);
       expect(cores[2]).toBe(cores[0]);
+      expect(cores[3]).toBe(cores[0]);
       const core = cores[0] ?? "";
       expect(Buffer.byteLength(core, "utf8")).toBeLessThanOrEqual(CORE_LIMIT);
       expect(core).toMatch(/^[\x09\x0a\x20-\x7e]*$/);
@@ -273,7 +313,7 @@ describe("agent definitions", () => {
   describe("provider characteristics", () => {
     it("describe each provider differently", () => {
       const sections = PROVIDERS.map((provider) => providerSection(read(provider)));
-      expect(new Set(sections).size).toBe(3);
+      expect(new Set(sections).size).toBe(4);
       for (const section of sections) expect(section.length).toBeGreaterThan(600);
     });
 
@@ -281,6 +321,15 @@ describe("agent definitions", () => {
       expect(providerSection(read("claude"))).toContain("`.claude/agents/caztor.md`");
       expect(providerSection(read("opencode"))).toContain("`.opencode/agents/caztor.md`");
       expect(providerSection(read("codex"))).toContain("`AGENTS.md`");
+      expect(providerSection(read("antigravity"))).toContain("`.agents/agents/caztor.md`");
+    });
+
+    it("say that Antigravity may load global configuration, and that only the file tools are allowed", () => {
+      const section = providerSection(read("antigravity"));
+      expect(section).toMatch(/global (settings|configuration)/i);
+      expect(section).toMatch(/only file reading, searching and editing tools|file tools only/i);
+      for (const tool of ["view_file", "list_dir", "find_by_name", "grep_search", "replace_file_content", "write_to_file"]) expect(section).toContain(`\`${tool}\``);
+      expect(section).toMatch(/stops the turn|the turn is stopped/i);
     });
 
     it("say that Claude Code streams token by token and enforces the tool list", () => {
@@ -315,6 +364,7 @@ describe("agent definitions", () => {
       expect(providerSection(read("claude"))).toMatch(/cannot run commands/i);
       expect(providerSection(read("opencode"))).toMatch(/denied/i);
       expect(providerSection(read("codex"))).toMatch(/may edit the user's own text/i);
+      expect(providerSection(read("antigravity"))).toMatch(/cannot run commands|must not run commands/i);
     });
 
     it("make no claim about model quality or benchmarks", () => {
