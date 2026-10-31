@@ -229,11 +229,10 @@ describe("login hints", () => {
 });
 
 describe("Antigravity in the header", () => {
-  it("shows its name as text (no logo asset is shipped), account only, and the agy sign-in hint", async () => {
+  it("shows its official logo, account-only mode, and the agy sign-in hint", async () => {
     await setup([provider("antigravity", { modes: ["account"], keys: [], slot: null })]);
     const header = screen.getByRole("group", { name: "Assistant" });
-    expect(within(header).getAllByText("Antigravity").length).toBeGreaterThan(0);
-    expect(within(header).queryByRole("img", { name: "Antigravity" })).toBeNull();
+    expect(within(header).getAllByRole("img", { name: "Antigravity" })).toHaveLength(2);
     expect(within(signIn()).getAllByRole("radio")).toHaveLength(1);
     expect(within(screen.getByTestId("login-hint")).getByText("agy", { selector: "code" })).toBeInTheDocument();
   });
