@@ -153,15 +153,14 @@ export function createAntigravityRunner(options: AntigravityRunnerOptions): Agen
       return;
     }
 
-    const definition = await fs.readFile(`${root}/.agents/agents/caztor.md`).catch(() => null);
-    const definitionProblem = definition === null ? null : antigravityDefinitionProblem(new TextDecoder().decode(definition));
+    const definitionPath = `${root}/.agents/agents/caztor.md`;
+    const linked = await fs.lstat(definitionPath).then((stats) => stats.isSymbolicLink(), () => false);
+    const definition = linked ? null : await fs.readFile(definitionPath).catch(() => null);
+    const definitionProblem = linked ? "The agent definition is a link to another file." : definition === null ? null : antigravityDefinitionProblem(new TextDecoder().decode(definition));
     if (definitionProblem !== null) {
-      yield {
-        type: "notice",
-        level: "warning",
-        message: definitionProblem,
-        action: "replace_definition",
-      };
+      yield { type: "notice", level: "warning", message: definitionProblem, action: "replace_definition" };
+      yield* failed("isolation_failed", `Caztor did not start Antigravity. ${definitionProblem}`);
+      return;
     }
 
     yield {

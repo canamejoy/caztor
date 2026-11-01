@@ -196,6 +196,52 @@ describe("the Antigravity runner", () => {
     });
   });
 
+  describe("guard fails closed", () => {
+    const step = (update: Record<string, unknown>) => `${JSON.stringify({ event: "step_update", step_update: { conversation_id: "00000000-0000-4000-8000-000000000001", step_index: 1, state: "ACTIVE", ...update } })}\n`;
+    const refused = async (line: string) => {
+      const { runner, spawner } = await setup();
+      spawner.enqueue({ stdout: [line], exit: ok });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      return events.some((event) => event.type === "error" && event.code === "isolation_failed");
+    };
+
+    it("stops a step whose two tool names disagree", async () => {
+      expect(await refused(step({ step_type: "tool", tool_name: "view_file", tool_info: { name: "run_command" } }))).toBe(true);
+    });
+
+    it.each([["TOOL"], ["command"], [undefined]])("stops a tool reported under the step type %s", async (step_type) => {
+      expect(await refused(step({ step_type, tool_name: "run_command" }))).toBe(true);
+    });
+  });
+
+  describe("the definition file", () => {
+    const definition = (front: string) => ({ [`${ROOT}/.agents/agents/caztor.md`]: `---\nname: caztor\ntools: [view_file]\ncommandExecutionPolicy: off\n${front}---\nBody\n` });
+
+    it("refuses a turn when the definition has a key Caztor does not write, offering to replace it", async () => {
+      const { runner, spawner } = await setup({}, definition("mcpServers: x\n"));
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(events.find((event) => event.type === "notice")).toMatchObject({ action: "replace_definition" });
+      expect(events.at(-2)).toMatchObject({ type: "error", code: "isolation_failed" });
+      expect(spawner.calls).toHaveLength(0);
+    });
+
+    it("refuses a turn when the definition is a symbolic link", async () => {
+      const { runner, spawner, fs } = await setup({}, { [`${ROOT}/other.md`]: "x" });
+      await fs.mkdir(`${ROOT}/.agents/agents`, { recursive: true });
+      await fs.symlink(`${ROOT}/other.md`, `${ROOT}/.agents/agents/caztor.md`);
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(events.at(-2)).toMatchObject({ type: "error", code: "isolation_failed" });
+      expect(spawner.calls).toHaveLength(0);
+    });
+
+    it("runs with the definition Caztor writes", async () => {
+      const { runner, spawner } = await setup({}, definition("description: x\nmodel: inherit\n"));
+      spawner.enqueue({ stdout: fixture("edit-turn.jsonl"), exit: ok });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(events.at(-1)).toMatchObject({ type: "done", reason: "completed" });
+    });
+  });
+
   describe("trust gate", () => {
     it("refuses turn when unconfirmed .agents/ configuration is present", async () => {
       const { runner, spawner } = await setup({}, {

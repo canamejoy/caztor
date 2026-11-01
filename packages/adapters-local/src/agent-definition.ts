@@ -90,7 +90,7 @@ export const ANTIGRAVITY_ALLOWED_TOOLS: readonly string[] = ["view_file", "list_
 
 /**
  * Why a definition file at `.agents/agents/caztor.md` lets the agent do more than Caztor intends: a tool outside the
- * allowed set, or command execution that is not off. Null when it is safe; a readable reason otherwise.
+ * allowed set, command execution that is not off, or a setting Caztor does not write. Null when it is safe; a readable reason otherwise.
  */
 export function antigravityDefinitionProblem(text: string): string | null {
   const parsed = parseFrontmatter(text);
@@ -102,6 +102,8 @@ export function antigravityDefinitionProblem(text: string): string | null {
     .map((tool) => tool.trim())
     .filter((tool) => tool !== "" && !ANTIGRAVITY_ALLOWED_TOOLS.includes(tool));
   if (extra.length > 0) return `The agent definition lists tools other than file reading and editing (${extra.join(", ")}).`;
+  const unknown = Object.keys(parsed.data).filter((key) => !["name", "description", "tools", "commandExecutionPolicy", "model"].includes(key));
+  if (unknown.length > 0) return `The agent definition has settings Caztor does not write (${unknown.join(", ")}).`;
   if (parsed.data["commandExecutionPolicy"] !== "off") return "The agent definition no longer sets commandExecutionPolicy to off, so Antigravity could run commands.";
   return null;
 }

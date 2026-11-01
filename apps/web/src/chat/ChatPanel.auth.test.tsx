@@ -273,6 +273,11 @@ describe("the compact sign-in panel", () => {
     expect(details().open).toBe(true);
   });
 
+  it("stays open when the key store has a problem to show", async () => {
+    await setup([provider("claude", { mode: "api", apiReady: true, storeProblem: "The store is unreadable.", keys: [{ slot: "claude", set: true, last4: "7890" }] })]);
+    expect(details().open).toBe(true);
+  });
+
   it("stays open while the provider still needs signing in", async () => {
     await setup([provider("claude", { login: "signed_out" })]);
     expect(details().open).toBe(true);

@@ -24,7 +24,7 @@ export function AuthPanel({ provider, running, onMode, onSaveKey, onDeleteKey }:
   useEffect(() => setUnfolded(false), [provider.id]);
   if (auth === undefined) return null;
   const showKey = auth.mode === "api" || (askingForKey && auth.modes.includes("api"));
-  const configured = !askingForKey && (auth.mode === "api" ? auth.apiReady : auth.login === "signed_in");
+  const configured = !askingForKey && auth.storeProblem === undefined && auth.slotProblem === undefined && (auth.mode === "api" ? auth.apiReady : auth.login === "signed_in");
   return (
     <details
       className="auth-panel"

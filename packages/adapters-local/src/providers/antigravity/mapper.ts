@@ -176,9 +176,13 @@ export function createAntigravityMapper(options: AntigravityMapperOptions): Anti
             turnOutputTokens += asNumber(update["usage"]["output_tokens"]);
           }
 
-          if (stepType === "tool") {
+          const claimsTool = update["tool_name"] !== undefined || update["tool_info"] !== undefined;
+          if (stepType === "tool" || claimsTool) {
             const toolName = asString(update["tool_name"]) ?? "";
-            reportedTool = { name: toolName, state };
+            const infoName = isRecord(update["tool_info"]) ? update["tool_info"]["name"] : undefined;
+            // A step that is unclear about its tool counts as unnamed, which the runner's guard refuses.
+            const clear = stepType === "tool" && (infoName === undefined || infoName === toolName);
+            reportedTool = { name: clear ? toolName : "", state };
             const toolId = `tool_${stepIndex}`;
 
             if (state === "ACTIVE") {
