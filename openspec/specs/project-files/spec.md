@@ -86,7 +86,8 @@ Each file read MUST return a content hash. A save MUST include the hash it was b
 
 ### Requirement: Reserved paths
 
-The tree MUST hide, and file operations MUST reject, `.caztor/`, `.claude/`, `.opencode/`, `.git/` and `node_modules/`. `AGENTS.md` MUST be hidden only when Caztor created it.
+The tree MUST hide, and file operations MUST reject, `.caztor/`, `.claude/`, `.opencode/`, `.agents/`, `.git/` and `node_modules/`. `AGENTS.md` MUST be hidden only when Caztor created it.
+(Previously: `.agents/` was not reserved)
 
 #### Scenario: Internal state hidden
 
@@ -100,3 +101,9 @@ The tree MUST hide, and file operations MUST reject, `.caztor/`, `.claude/`, `.o
 - WHEN the tree is listed
 - THEN it is shown
 - AND an `AGENTS.md` created by Caztor is hidden
+
+#### Scenario: Agents directory reserved
+
+- GIVEN a project with `.agents/agents/caztor.md`
+- WHEN the tree is listed and a read, write or delete targets that path
+- THEN the directory is not shown and every operation is rejected
