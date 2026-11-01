@@ -143,6 +143,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         clock: systemClock,
         root,
         env: options.env,
+        ...(credentials === undefined ? {} : { credentials }),
         projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.antigravity === fingerprint,
       }),
     },

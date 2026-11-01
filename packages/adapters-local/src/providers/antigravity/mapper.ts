@@ -177,7 +177,7 @@ export function createAntigravityMapper(options: AntigravityMapperOptions): Anti
           }
 
           const claimsTool = update["tool_name"] !== undefined || update["tool_info"] !== undefined;
-          if (stepType === "tool" || claimsTool) {
+          if (stepType?.toLowerCase() === "tool" || claimsTool) {
             const toolName = asString(update["tool_name"]) ?? "";
             const infoName = isRecord(update["tool_info"]) ? update["tool_info"]["name"] : undefined;
             // A step that is unclear about its tool counts as unnamed, which the runner's guard refuses.

@@ -1,5 +1,5 @@
-import type { AgentEvent, AgentRunnerPort, ProviderStatus, TurnRequest } from "@caztor/core";
-import { parseModel } from "@caztor/core";
+import type { AgentEvent, AgentRunnerPort, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
+import { parseModel, PROVIDER_IDS, providerSlots } from "@caztor/core";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { configRefusal, scanAntigravityProjectConfig, antigravityDefinitionProblem } from "../project-config.ts";
@@ -59,6 +59,7 @@ export interface AntigravityRunnerOptions {
   clock: Clock;
   root: string;
   env: Readonly<Record<string, string | undefined>>;
+  credentials?: CredentialReaderPort;
   projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
   tap?: (line: string) => void;
 }
@@ -76,6 +77,16 @@ function violation(outcome: AntigravityMapOutcome): string | null {
     return `Antigravity used a tool that Caztor does not allow (${tool.name || "unnamed"}), so the turn was stopped.`;
   }
   return null;
+}
+
+const SECRET_ENV_NAME = /key|token|secret|password|credential/i;
+
+/** The keys `agy` must not show in the chat. It receives none of them, so this only guards against what it finds and prints by itself. */
+async function knownSecrets(options: AntigravityRunnerOptions): Promise<string[]> {
+  const fromEnv = Object.entries(options.env).flatMap(([name, value]) => (value !== undefined && SECRET_ENV_NAME.test(name) ? [value] : []));
+  const slots = PROVIDER_IDS.flatMap((provider) => providerSlots(provider));
+  const stored = await Promise.all(slots.map((slot) => options.credentials?.read(slot).catch(() => null) ?? null));
+  return [...fromEnv, ...stored.flatMap((found) => (found?.ok === true && found.value !== null ? [found.value] : []))];
 }
 
 export function createAntigravityRunner(options: AntigravityRunnerOptions): AgentRunnerPort {
@@ -191,6 +202,7 @@ export function createAntigravityRunner(options: AntigravityRunnerOptions): Agen
       clock,
       spec: { file, args, cwd: root, env, stdin: "" },
       signal,
+      secrets: await knownSecrets(options),
       mapper: createAntigravityMapper({ root }),
       notStarted: "agy could not be started. Is it installed?",
       tap: options.tap,

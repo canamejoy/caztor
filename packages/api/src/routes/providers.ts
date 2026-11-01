@@ -1,5 +1,5 @@
 import { authModeOf, credentialSlot, loginHintOf, parseAuthMode, parseModel, PROVIDER_IDS, providerSlots } from "@caztor/core";
-import type { CredentialStatus, ProjectConfigFinding, ProjectState, ProviderId, ProviderStatus } from "@caztor/core";
+import type { CredentialStatus, ProjectConfigFinding, ProjectState, ProviderId, ProviderLogin, ProviderStatus } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
@@ -20,7 +20,7 @@ interface KeyBook {
 }
 
 /** What the browser needs to know about how a provider signs in. It holds no key, only whether one is set and its last four characters. */
-function authOf(provider: ProviderId, state: ProjectState, book: KeyBook) {
+function authOf(provider: ProviderId, state: ProjectState, book: KeyBook, login: ProviderLogin) {
   const slot = credentialSlot(provider, state.models[provider] ?? null);
   const ready = slot.ok && book.stored.get(slot.value)?.set === true;
   return {
@@ -31,7 +31,7 @@ function authOf(provider: ProviderId, state: ProjectState, book: KeyBook) {
     ...(slot.ok ? {} : { slotProblem: slot.error.message }),
     apiReady: ready,
     ...(book.problem === undefined ? {} : { storeProblem: book.problem }),
-    login: "unknown",
+    login,
     loginHint: loginHintOf(provider),
   };
 }
@@ -111,7 +111,7 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
               },
             }),
         model: state.models[status.provider] ?? null,
-        auth: authOf(status.provider, state, book),
+        auth: authOf(status.provider, state, book, deps.agents?.turns.loginOf(status.provider) ?? "unknown"),
       })),
     });
   }

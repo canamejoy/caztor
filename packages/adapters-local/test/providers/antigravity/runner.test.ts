@@ -218,8 +218,47 @@ describe("the Antigravity runner", () => {
       expect(spawner.signals).toEqual(["SIGTERM"]);
     });
 
+    it("stops a step of type TOOL with no name, and terminates the process", async () => {
+      const { runner, spawner } = await setup();
+      spawner.enqueue({ stdout: [step({ step_type: "TOOL" })], exit: ok });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(events.find((event) => event.type === "error")).toMatchObject({ code: "isolation_failed" });
+      expect(spawner.signals).toEqual(["SIGTERM"]);
+    });
+
     it.each([["TOOL"], ["command"], [undefined]])("stops a tool reported under the step type %s", async (step_type) => {
       expect(await refused(step({ step_type, tool_name: "run_command" }))).toBe(true);
+    });
+  });
+
+  describe("what agy prints", () => {
+    const ENV_KEY = "env-secret-value-1234";
+    const STORED_KEY = "stored-secret-value-5678";
+    const credentials = { read: async (slot: string) => ({ ok: true as const, value: slot === "claude" ? STORED_KEY : null }) };
+    const secretSetup = () => setup({ env: { ...ENV, GEMINI_API_KEY: ENV_KEY }, credentials });
+
+    it("hides keys in the error output of a process that stops early, and keeps the rest", async () => {
+      const { runner, spawner } = await secretSetup();
+      spawner.enqueue({ stdout: [], stderr: [`boom ${ENV_KEY} and ${STORED_KEY}\n`], exit: { code: 1, signal: null } });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      const seen = JSON.stringify(events);
+      expect(seen).not.toContain(ENV_KEY);
+      expect(seen).not.toContain(STORED_KEY);
+      expect(events.find((event) => event.type === "error")).toMatchObject({ code: "provider_error", detail: expect.stringContaining("boom [redacted]") });
+    });
+
+    it("hides keys in an error the result reports", async () => {
+      const { runner, spawner } = await secretSetup();
+      spawner.enqueue({ stdout: [`${JSON.stringify({ event: "result", result: { status: "ERROR", error: `failed with ${ENV_KEY}` } })}\n`], exit: ok });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(JSON.stringify(events)).not.toContain(ENV_KEY);
+    });
+
+    it("still runs the turn when the key store cannot be read", async () => {
+      const { runner, spawner } = await setup({ credentials: { read: async () => ({ ok: false as const, error: { code: "io" as const, message: "no" } }) } });
+      spawner.enqueue({ stdout: fixture("edit-turn.jsonl"), exit: ok });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(events.at(-1)).toMatchObject({ type: "done", reason: "completed" });
     });
   });
 

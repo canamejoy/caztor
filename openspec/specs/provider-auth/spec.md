@@ -133,6 +133,12 @@ A key MUST be passed only to its own provider and, for `opencode`, only the key 
 
 In `account` mode the system MUST rely on the provider CLI's own login. When no CLI login exists, the turn MUST end with a readable error and the chat MUST show a hint naming the login step.
 
+#### Scenario: Login learned from turns
+
+- GIVEN `account` mode
+- WHEN a turn completes, or ends with an authentication error
+- THEN the provider is listed as signed in, or as signed out, until the server stops
+
 #### Scenario: No CLI login
 
 - GIVEN `account` mode and the CLI is not logged in

@@ -91,7 +91,12 @@ export interface TurnSummary {
 
 export type UndoOutcome = RestoreResult | { status: "busy" };
 
+/** What the turns so far show about a provider's CLI login. It is kept in memory, because a login can end at any time. */
+export type ProviderLogin = "signed_in" | "signed_out" | "unknown";
+
 export interface TurnService {
+  /** What the account-mode turns since the server started show about the provider's CLI login. */
+  loginOf(provider: ProviderId): ProviderLogin;
   /** Accepts the turn and runs it in the background; the answer comes before the agent starts. */
   start(req: { provider: ProviderId; prompt: string }): Promise<Result<{ turnId: string }, StartRefusal>>;
   /** Asks the running turn to stop. False when `turnId` is not the running turn. */
@@ -157,6 +162,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   const now = deps.now ?? (() => Date.now());
   const keepTurns = deps.keepTurns ?? KEEP_TURNS;
   const startTimer = deps.setTimeout ?? platformTimer;
+  const logins = new Map<ProviderId, ProviderLogin>();
 
   let starting = false;
   let last: Turn | null = null;
@@ -275,6 +281,10 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
           continue;
         }
         if (event.type === "session") await rememberSession(turn, runner, agent, event.sessionId).catch(() => {});
+        if (turn.authMode === "account") {
+          if (event.type === "error" && event.code === "auth") logins.set(turn.provider, "signed_out");
+          if (event.type === "done" && event.reason === "completed") logins.set(turn.provider, "signed_in");
+        }
         emit(turn, event);
         if (event.type === "done") {
           doneSeen = true;
@@ -424,6 +434,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   }
 
   return {
+    loginOf: (provider) => logins.get(provider) ?? "unknown",
     async start({ provider, prompt }) {
       if (starting || running()) return { ok: false, error: { code: "busy", message: "A turn is already running. Wait for it to finish or stop it." } };
       starting = true;

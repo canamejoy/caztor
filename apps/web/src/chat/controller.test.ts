@@ -169,6 +169,19 @@ describe("ChatController send", () => {
     expect(controller.getSnapshot().chat.undoableTurnId).toBe("t1");
   });
 
+  it("reads the providers again when a turn ends, so the sign-in panel learns the login", async () => {
+    const { fake, controller } = setup();
+    await controller.load();
+    const before = fake.calls.filter((call) => call === "listProviders").length;
+    const sending = controller.send("Edit");
+    await flush();
+    fake.chat.begin("t1");
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await sending;
+    expect(fake.calls.filter((call) => call === "listProviders").length).toBe(before + 1);
+  });
+
   it("does not send an empty message, a second message while busy, or a message without a usable provider", async () => {
     const { fake, controller } = setup();
     await controller.load();

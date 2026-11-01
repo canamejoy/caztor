@@ -49,6 +49,50 @@ const sessionTurn = (id: string) =>
     yield { type: "done", reason: "completed" };
   };
 
+describe("what the turns show about the CLI login", () => {
+  const ending = (...events: unknown[]) =>
+    async function* () {
+      yield* events as never[];
+    };
+  const failedAuth = ending({ type: "error", code: "auth", message: "Sign in" }, { type: "done", reason: "failed" });
+  const completed = ending({ type: "done", reason: "completed" });
+
+  it("knows nothing before a turn", () => {
+    expect(setup().service.loginOf("claude")).toBe("unknown");
+  });
+
+  it("is signed in after a completed account turn, and signed out after an auth error", async () => {
+    const t = setup();
+    t.runner.script = completed;
+    await t.turn();
+    expect(t.service.loginOf("claude")).toBe("signed_in");
+    t.runner.script = failedAuth;
+    await t.turn();
+    expect(t.service.loginOf("claude")).toBe("signed_out");
+  });
+
+  it("learns nothing from a cancelled turn, another failure or a turn in api mode", async () => {
+    const t = setup();
+    t.runner.script = ending({ type: "done", reason: "cancelled" });
+    await t.turn();
+    t.runner.script = ending({ type: "error", code: "provider_error", message: "x" }, { type: "done", reason: "failed" });
+    await t.turn();
+    expect(t.service.loginOf("claude")).toBe("unknown");
+
+    const api = setup({ state: { authModes: { claude: "api" } }, stored: ["claude"] });
+    api.runner.script = completed;
+    await api.turn();
+    expect(api.service.loginOf("claude")).toBe("unknown");
+  });
+
+  it("keeps each provider apart", async () => {
+    const t = setup({ providers: ["claude", "codex"] });
+    t.runner.script = completed;
+    await t.turn();
+    expect(t.service.loginOf("codex")).toBe("unknown");
+  });
+});
+
 describe("a turn in api mode needs a stored key", () => {
   it("refuses with api_key_missing, a readable message and nothing provisioned, captured or spawned", async () => {
     const t = setup({ state: { authModes: { claude: "api" } }, stored: [] });

@@ -98,6 +98,19 @@ describe("the Antigravity adapter in the running server", () => {
     await server.close();
   });
 
+  it("reports the login as unknown until a turn completes, then as signed in", async () => {
+    const { server, call, spawner } = await start();
+    spawner.enqueue({ stdout: ["1.4.12\n"], exit: ok });
+    spawner.enqueue({ stdout: [], exit: ok });
+    const loginOf = async () => ((await (await call("GET", "/api/providers")).json()) as { providers: Array<{ id: string; auth: { login: string } }> }).providers.find((provider) => provider.id === "antigravity")?.auth.login;
+    expect(await loginOf()).toBe("unknown");
+    spawner.enqueue({ stdout: ["1.4.12\n"], exit: ok });
+    spawner.enqueue({ stdout: turnLines, exit: ok });
+    await (await call("POST", "/api/chat/turns", { provider: "antigravity", prompt: "Hi" })).text();
+    expect(await loginOf()).toBe("signed_in");
+    await server.close();
+  });
+
   it("refuses a turn while the project's .agents folder holds other files, until the user trusts them", async () => {
     const { server, call, spawner } = await start({ files: { ".agents/hooks.json": "{}" } });
     spawner.enqueue({ stdout: ["1.4.12\n"], exit: ok });
@@ -118,10 +131,11 @@ describe("the Antigravity adapter in the running server", () => {
 
     expect((await call("POST", "/api/providers/antigravity/project-config/trust", { fingerprint: config?.fingerprint })).status).toBe(200);
     spawner.enqueue({ stdout: ["1.4.12\n"], exit: ok });
-    spawner.enqueue({ stdout: [], exit: ok });
     spawner.enqueue({ stdout: turnLines, exit: ok });
     const turn = await call("POST", "/api/chat/turns", { provider: "antigravity", prompt: "Hi" });
-    expect(await turn.text()).not.toContain("isolation_failed");
+    const text = await turn.text();
+    expect(text).not.toContain("isolation_failed");
+    expect(text).toContain('"completed"');
     expect(spawner.calls.some((spawn) => spawn.args.includes("--agent"))).toBe(true);
     await server.close();
   });

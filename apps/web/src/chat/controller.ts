@@ -338,7 +338,10 @@ export class ChatController {
       }
       await this.resume(stream);
     }
-    if (!stream.signal.aborted) await this.refreshUndoable();
+    if (!stream.signal.aborted) {
+      await this.refreshUndoable();
+      await this.refreshProviders();
+    }
   }
 
   /** Re-opens the stream of the running turn after the events already applied, until it ends or the attempts run out. */
