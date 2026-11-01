@@ -63,6 +63,7 @@ describe("runtime constants", () => {
       "malformed_output",
       "timeout",
       "provider_error",
+      "mode_unsupported",
     ]);
   });
 });

@@ -17,6 +17,7 @@ const HELP: Record<ErrorCode, { title: string; action: string }> = {
   snapshot_failed: { title: "Caztor could not protect your files first", action: "Nothing was changed. Free some disk space or check the project folder, then try again." },
   malformed_output: { title: "The provider answered in a way Caztor cannot read", action: "Try again. If it keeps happening, update the provider's command-line tool." },
   timeout: { title: "The provider took too long", action: "Try again with a smaller request." },
+  mode_unsupported: { title: "This provider cannot use that sign-in", action: "Switch the provider to its account sign-in, then send your message again." },
   provider_error: { title: "The provider reported a problem", action: "Try again. The details below may help you if it keeps happening." },
   connection_lost: { title: "The connection to Caztor was lost", action: "Reload the page to see where the assistant got to." },
 };

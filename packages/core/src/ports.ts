@@ -114,6 +114,7 @@ export const TURN_ERROR_CODES = [
   "malformed_output",
   "timeout",
   "provider_error",
+  "mode_unsupported",
 ] as const;
 export type TurnErrorCode = (typeof TURN_ERROR_CODES)[number];
 export type ToolKind = "read" | "edit" | "write" | "search" | "command" | "other";

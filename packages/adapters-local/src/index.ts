@@ -28,6 +28,7 @@ export { createClaudeRunner, CLAUDE_ISOLATION_TIER, CLAUDE_TESTED_VERSION, ALLOW
 export type { ClaudeIsolationTier, ClaudeRunnerOptions } from "./providers/claude/runner.ts";
 export { createOpencodeRunner, OPENCODE_ISOLATION_TIER, OPENCODE_TESTED_VERSION, OPENCODE_ALLOWED_TOOLS } from "./providers/opencode/runner.ts";
 export type { OpencodeIsolationTier, OpencodeRunnerOptions } from "./providers/opencode/runner.ts";
+export { createAntigravityRunner, ANTIGRAVITY_ISOLATION_TIER, ANTIGRAVITY_PARTIAL_ISOLATION_NOTICE, ANTIGRAVITY_TESTED_VERSION } from "./providers/antigravity/runner.ts";
 export { createCodexRunner, CODEX_ISOLATION_TIER } from "./providers/codex/runner.ts";
 export type { CodexRunnerOptions } from "./providers/codex/runner.ts";
 export { buildSandboxedSpec, createSandbox, parseLddPaths, sandboxStartFailure } from "./sandbox.ts";
