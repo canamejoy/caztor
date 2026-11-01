@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCredentialStore, credentialPaths, nodeFileSystem } from "@caztor/adapters-local";
 import type { CredentialStorePort } from "@caztor/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanupProjects, harness, HOST, ORIGIN, TOKEN } from "./support.ts";
 
 cleanupProjects();
@@ -236,11 +236,22 @@ describe("no route gives a stored key back", () => {
       ["GET", "/api/session"],
       ["GET", "/api/credentials/claude", { headers: { "x-caztor-token": "wrong" } }],
     ];
-    for (const [method, path, init] of probes) {
-      const seen = await everything(await h.call(method, path, init));
-      expect(seen, `${method} ${path}`).not.toContain(KEY);
-      expect(seen, `${method} ${path}`).not.toContain(OTHER);
+    const logged: string[] = [];
+    const record = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(record));
+    const out = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => (logged.push(String(chunk)), true));
+    const err = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => (logged.push(String(chunk)), true));
+    try {
+      for (const [method, path, init] of probes) {
+        const seen = await everything(await h.call(method, path, init));
+        expect(seen, `${method} ${path}`).not.toContain(KEY);
+        expect(seen, `${method} ${path}`).not.toContain(OTHER);
+      }
+    } finally {
+      for (const spy of [...spies, out, err]) spy.mockRestore();
     }
+    expect(logged.join("\n")).not.toContain(KEY);
+    expect(logged.join("\n")).not.toContain(OTHER);
   });
 
   it("offers no GET that returns a value", async () => {

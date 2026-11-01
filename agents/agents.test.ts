@@ -222,9 +222,12 @@ describe("agent definitions", () => {
     });
 
     it("name a divergent definition when its shared section differs by one byte", () => {
-      const reference = sharedSection(read("claude"));
-      const changed = sharedSection(read("antigravity")).replace("Do not run shell commands", "Do not run shell command");
-      expect(changed).not.toBe(reference);
+      const divergent = (sections: Record<Provider, string>) => PROVIDERS.filter((provider) => sections[provider] !== sections.claude);
+      const sections = Object.fromEntries(PROVIDERS.map((provider) => [provider, sharedSection(read(provider))])) as Record<Provider, string>;
+      expect(divergent(sections)).toEqual([]);
+      const changed = sections.antigravity.replace("Do not run shell commands", "Do not run shell command");
+      expect(changed.length).toBe(sections.antigravity.length - 1);
+      expect(divergent({ ...sections, antigravity: changed })).toEqual(["antigravity"]);
     });
 
     it("tell the agent to leave .agents/ alone, together with the other agent folders", () => {

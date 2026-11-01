@@ -17,6 +17,21 @@ async function setup(init: Parameters<typeof createFakeApi>[0] = {}, wait: (ms: 
 const box = () => screen.getByRole("textbox", { name: "Message to the assistant" });
 
 describe("ChatPanel", () => {
+  it("lets the user pick Antigravity when it is installed", async () => {
+    await setup({
+      providers: {
+        selected: "claude",
+        providers: [
+          { id: "claude", installed: true, requiresModel: false, model: null },
+          { id: "antigravity", installed: true, requiresModel: false, model: null },
+        ],
+      },
+    });
+    await userEvent.click(screen.getByRole("radio", { name: "Antigravity" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Antigravity" })).toBeChecked());
+    expect(box()).toBeEnabled();
+  });
+
   it("shows an invitation when there is no conversation yet", async () => {
     await setup();
     expect(screen.getByText(/ask the assistant/i)).toBeInTheDocument();
@@ -367,6 +382,7 @@ describe("ChatPanel project CLI configuration", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(fake.calls.filter((call) => call.startsWith("trustProjectConfig"))).toEqual([]);
     expect(box()).toBeDisabled();
+    expect(screen.getByText(/this project can run programs/i)).toBeInTheDocument();
   });
 
   it("sends the fingerprint it showed when the user trusts, then opens the message box", async () => {

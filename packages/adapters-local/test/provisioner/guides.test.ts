@@ -30,7 +30,7 @@ describe.each(implementations)("provisioning the writing guides: %s", (_name, cr
   });
 
   it("provisions the guides for every provider", async () => {
-    for (const provider of ["claude", "opencode", "codex"] as const) {
+    for (const provider of ["claude", "opencode", "codex", "antigravity"] as const) {
       const t = await setupProvisioner(create, { guides: fakeGuides() });
       await t.provisioner.ensure(provider);
       expect(await t.names(GUIDES_TARGET_DIR), provider).toEqual([...GUIDE_NAMES].sort());

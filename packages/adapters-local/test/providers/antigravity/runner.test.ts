@@ -209,6 +209,15 @@ describe("the Antigravity runner", () => {
       expect(await refused(step({ step_type: "tool", tool_name: "view_file", tool_info: { name: "run_command" } }))).toBe(true);
     });
 
+    it("stops a tool step with no name at all, and terminates the process", async () => {
+      const { runner, spawner } = await setup();
+      spawner.enqueue({ stdout: [step({ step_type: "tool" })], exit: ok });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(events.find((event) => event.type === "error")).toMatchObject({ code: "isolation_failed", message: expect.stringContaining("unnamed") });
+      expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
+      expect(spawner.signals).toEqual(["SIGTERM"]);
+    });
+
     it.each([["TOOL"], ["command"], [undefined]])("stops a tool reported under the step type %s", async (step_type) => {
       expect(await refused(step({ step_type, tool_name: "run_command" }))).toBe(true);
     });

@@ -1,5 +1,5 @@
 import type { CredentialStorePort } from "@caztor/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createCredentialStore, credentialPaths, credentialConfigHome } from "../src/credential-store.ts";
 import type { FileSystem } from "../src/infra.ts";
 import { cleanupSandboxes, implementations } from "./support/fs-sandbox.ts";
@@ -242,8 +242,12 @@ describe.each(implementations)("credential store: %s", (_name, create) => {
       await t.plant(body);
 
       const hostile = createCredentialStore({ fs: failing(t.fs, "rename", `disk said no for ${OTHER_KEY}`), configHome: t.configHome, uid: t.uid });
+      const logged: string[] = [];
+      const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(args.map(String).join(" "))));
       const saved = await hostile.set("claude", OTHER_KEY);
+      for (const spy of spies) spy.mockRestore();
 
+      expect(logged.join("\n")).not.toContain(OTHER_KEY);
       expect(saved).toMatchObject({ ok: false, error: { code: "io" } });
       expect(JSON.stringify(saved)).not.toContain(OTHER_KEY);
       expect(JSON.stringify(saved)).not.toContain(KEY);

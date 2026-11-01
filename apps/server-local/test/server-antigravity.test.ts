@@ -107,4 +107,22 @@ describe("the Antigravity adapter in the running server", () => {
     expect(spawner.calls.some((spawn) => spawn.args.includes("--agent"))).toBe(false);
     await server.close();
   });
+
+  it("asks the user to confirm those files, and runs the turn once they are trusted", async () => {
+    const { server, call, spawner } = await start({ files: { ".agents/hooks.json": "{}" } });
+    spawner.enqueue({ stdout: ["1.4.12\n"], exit: ok });
+    spawner.enqueue({ stdout: [], exit: ok });
+    const listing = (await (await call("GET", "/api/providers")).json()) as { providers: Array<{ id: string; projectConfig?: { files: string[]; confirmed: boolean; fingerprint: string } }> };
+    const config = listing.providers.find((provider) => provider.id === "antigravity")?.projectConfig;
+    expect(config).toMatchObject({ confirmed: false, files: expect.arrayContaining([expect.stringContaining(".agents/hooks.json")]) });
+
+    expect((await call("POST", "/api/providers/antigravity/project-config/trust", { fingerprint: config?.fingerprint })).status).toBe(200);
+    spawner.enqueue({ stdout: ["1.4.12\n"], exit: ok });
+    spawner.enqueue({ stdout: [], exit: ok });
+    spawner.enqueue({ stdout: turnLines, exit: ok });
+    const turn = await call("POST", "/api/chat/turns", { provider: "antigravity", prompt: "Hi" });
+    expect(await turn.text()).not.toContain("isolation_failed");
+    expect(spawner.calls.some((spawn) => spawn.args.includes("--agent"))).toBe(true);
+    await server.close();
+  });
 });

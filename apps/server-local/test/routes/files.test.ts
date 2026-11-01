@@ -67,6 +67,20 @@ describe("GET /api/files/content", () => {
     expect(await response.json()).toMatchObject({ error: code, message: expect.stringContaining(path), path });
   });
 
+  it("hides .agents and refuses to read, write or delete inside it", async () => {
+    const h = harness();
+    const path = ".agents/agents/caztor.md";
+    mkdirSync(join(h.root, ".agents", "agents"), { recursive: true });
+    writeFileSync(join(h.root, path), "managed");
+
+    const listed = await (await h.call("GET", "/api/files")).text();
+    expect(listed).not.toContain(".agents");
+    expect((await h.call("GET", query(path))).status).toBe(403);
+    expect((await h.call("PUT", query(path), { body: { content: "x", baseHash: null } })).status).toBe(403);
+    expect((await h.call("DELETE", query(path).replace("/content", ""))).status).toBe(403);
+    expect(readFileSync(join(h.root, path), "utf8")).toBe("managed");
+  });
+
   it("refuses a symbolic link that points outside the project", async () => {
     const h = harness();
     writeFileSync(join(h.root, "..", `${h.deps.projectName}-secret.txt`), "secret");
