@@ -22,6 +22,14 @@ function echoMapper(): DrivenMapper<DrivenOutcome> {
   };
 }
 
+describe("a last line with no newline", () => {
+  it("goes through the same check as the others", async () => {
+    const { events } = await run({ stdout: ["forbidden"], exit: ok }, { check: () => "not allowed" });
+    expect(events).toContainEqual({ type: "error", code: "isolation_failed", message: "not allowed" });
+    expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
+  });
+});
+
 async function run(script: ChildScript, extra: { secrets?: readonly string[]; check?: (outcome: DrivenOutcome) => string | null } = {}) {
   const spawner = new FakeSpawner();
   spawner.enqueue(script);

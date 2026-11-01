@@ -167,7 +167,17 @@ async function* driveEvents<O extends DrivenOutcome>(options: DriveOptions<O>): 
       }
     }
     const last = splitter.rest();
-    if (!ended && last !== "") yield* pass(mapper.feed(last).events);
+    if (!ended && last !== "") {
+      const outcome = mapper.feed(last);
+      const problem = options.check?.(outcome) ?? null;
+      if (problem === null || options.dropEventsOnViolation !== true) yield* pass(outcome.events);
+      if (problem !== null) {
+        terminate();
+        yield* failed("isolation_failed", problem);
+        ended = true;
+        return;
+      }
+    }
     if (ended) return;
 
     const outcome = await exit;

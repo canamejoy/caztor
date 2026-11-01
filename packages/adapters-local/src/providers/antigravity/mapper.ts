@@ -21,6 +21,8 @@ export const ANTIGRAVITY_LOGIN_HINT = "Sign in with Antigravity: run `agy` and f
 
 const SESSION_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_MESSAGE_CHARS = 500;
+/** The step types that run nothing. Any other type could be a tool, so the runner's guard refuses it. */
+const NON_TOOL_STEPS: ReadonlySet<string> = new Set(["agent_response", "user_input", "system_message", "error_message", "checkpoint"]);
 
 export interface AntigravityToolStep {
   name: string;
@@ -177,7 +179,7 @@ export function createAntigravityMapper(options: AntigravityMapperOptions): Anti
           }
 
           const claimsTool = update["tool_name"] !== undefined || update["tool_info"] !== undefined;
-          if (stepType?.toLowerCase() === "tool" || claimsTool) {
+          if (stepType === null || !NON_TOOL_STEPS.has(stepType) || claimsTool) {
             const toolName = asString(update["tool_name"]) ?? "";
             const infoName = isRecord(update["tool_info"]) ? update["tool_info"]["name"] : undefined;
             // A step that is unclear about its tool counts as unnamed, which the runner's guard refuses.

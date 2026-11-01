@@ -226,6 +226,23 @@ describe("the Antigravity runner", () => {
       expect(spawner.signals).toEqual(["SIGTERM"]);
     });
 
+    it.each([["tool_call"], ["function_call"], ["mcp_tool"], ["something_new"]])("stops a nameless step of the unknown type %s", async (step_type) => {
+      expect(await refused(step({ step_type }))).toBe(true);
+    });
+
+    it.each([["agent_response"], ["user_input"], ["system_message"], ["error_message"]])("does not stop a step of the known type %s", async (step_type) => {
+      expect(await refused(step({ step_type }))).toBe(false);
+    });
+
+    it("stops a disallowed tool on a last line with no newline, and shows no tool card", async () => {
+      const { runner, spawner } = await setup();
+      spawner.enqueue({ stdout: [step({ step_type: "tool", tool_name: "run_command" }).trimEnd()], exit: ok });
+      const events = await collect(runner.runTurn(request(), new AbortController().signal));
+      expect(events.find((event) => event.type === "error")).toMatchObject({ code: "isolation_failed", message: expect.stringContaining("run_command") });
+      expect(events.some((event) => event.type === "tool_start")).toBe(false);
+      expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
+    });
+
     it.each([["TOOL"], ["command"], [undefined]])("stops a tool reported under the step type %s", async (step_type) => {
       expect(await refused(step({ step_type, tool_name: "run_command" }))).toBe(true);
     });
