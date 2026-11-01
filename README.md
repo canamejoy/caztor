@@ -49,8 +49,23 @@ Pick a provider in the chat header. Caztor starts the assistant's own command-li
 | Claude Code (`claude`) | Tested with 2.1.296. The model is optional; the CLI default is used. |
 | opencode (`opencode`) | Tested with 1.19.0. A model is **required**, written `provider/model`, for example `openai/gpt-5.6-terra`. Some models are rejected for ChatGPT-account sign-ins; the chat then says the model is not available and asks you to choose another. |
 | Codex (`codex`) | **Built from documentation and untested**: `codex` was not installed during development, so its command line and output parsing come from published documentation and fixtures that are labelled as such. It runs without a model flag. Run the opt-in check below before relying on it. |
+| Antigravity (`agy`) | Tested with 1.4.12 and Gemini 3.8 Flash. Signs in with your Google account only. The model is optional and the list comes from `agy models`. Runs with [partial isolation](#antigravity-partial-isolation). |
 
 Each provider's availability, version and (for opencode) model list are detected when the page opens; the header has a re-check action.
+
+### Account or API key
+
+Each provider signs in with your subscription (**Account**) or with a key (**API key**), chosen in the chat header. The panel folds away once it has nothing left to ask.
+
+| Subscription | Route |
+|---|---|
+| Claude Pro or Max | Claude Code in account mode |
+| ChatGPT | opencode in account mode, with a model your plan accepts. Accepted models vary: `openai/gpt-5.5` was rejected in October 2026 and `openai/gpt-5.6-terra` worked |
+| Google | Antigravity, account mode only |
+
+Keys are stored in `$XDG_CONFIG_HOME/caztor/credentials.json` (or `~/.config/caztor/credentials.json`), mode 0600 in a 0700 folder, outside the project. The browser can set or delete a key but never read it back; it sees only whether one is set and its last four characters. A key reaches only the provider and vendor it belongs to.
+
+**Upgrade note:** an exported `ANTHROPIC_API_KEY` no longer reaches Claude Code in account mode, and opencode account mode ignores exported vendor keys. To bill an API, choose API key mode and store the key.
 
 ### Isolation from your global CLI configuration
 
@@ -60,6 +75,17 @@ The assistant runs without your personal setup, so a turn is predictable and che
 - For opencode, a separate configuration folder is used (`.caztor/opencode-xdg` in the project), so **custom providers defined in your global opencode config are hidden**. Your sign-in is kept. Caztor does not run opencode with your own configuration to find out which providers that hides.
 - A turn is stopped with an "isolation failed" message if the assistant reports a tool outside the allowed set (read, edit, write, search), for example `Bash` or an MCP tool.
 - Claude Code **still writes its own session transcripts** under `~/.claude/projects`; Caztor cannot prevent that.
+
+### Antigravity: partial isolation
+
+Antigravity cannot be isolated like the other providers, and the chat says so for as long as it is active:
+
+- Your global settings, skills, agents and MCP servers in `~/.gemini/` may load, and no flag turns them off.
+- Every turn stores your prompts, transcripts and conversation state under `~/.gemini/antigravity-cli/`.
+- The agent definition allows six file tools and sets `commandExecutionPolicy: off`, yet `agy` still announces about 60 tools, including `run_command`. In a real test the model declined to run a command, which does not prove the CLI would block one.
+- Caztor stops the turn when a tool outside the six appears, but **that tool may already have started**, so this limits damage and does not prevent it.
+- A file under `.agents/` other than Caztor's definition blocks the chat until you review and trust it.
+- A tool that `agy` denies still ends the turn in success; Caztor shows a warning naming it.
 
 ### Agent definitions
 
@@ -107,6 +133,7 @@ Caztor does not claim to be a sandbox. Open only projects you trust. The first-u
 - **The provider CLI may put account details in the model's context**, for example the signed-in email address.
 - **Codex can run commands** on your computer, inside its own sandbox (`--sandbox workspace-write`). Caztor cannot turn this off. Claude Code and opencode are restricted to file tools.
 - Claude Code writes session transcripts under `~/.claude/projects` (see above).
+- **Antigravity is only partly isolated** and may start a disallowed tool before Caztor stops the turn (see above).
 
 ## Opt-in compile sandbox
 
@@ -128,7 +155,7 @@ The server accepts connections only on `127.0.0.1`. Every `/api` request must ca
 ## Tests
 
 ```sh
-npx vitest run    # about 2,300 tests, no real binary and no network
+npx vitest run    # about 2,900 tests, no real binary and no network
 npx tsc -b        # typecheck
 ```
 
@@ -140,6 +167,7 @@ Opt-in checks use real programs. They are skipped unless the variable is set:
 | add `CAZTOR_REAL_CLAUDE=1` | Two real Claude Code turns. **Spends tokens.** `CAZTOR_REAL_CLAUDE_TURNS=1` runs one. |
 | add `CAZTOR_REAL_OPENCODE=1` | opencode detection. With `CAZTOR_REAL_OPENCODE_TURNS=1` and `CAZTOR_REAL_OPENCODE_MODEL=provider/model` it runs real turns. **Spends tokens.** |
 | add `CAZTOR_REAL_CODEX=1` | Checks every flag Caztor passes against `codex exec --help`. Spends nothing. |
+| add `CAZTOR_REAL_AGY=1` | Antigravity detection, which is free. With `CAZTOR_REAL_AGY_TURNS=1`, one real turn. **Spends quota.** |
 | `CAZTOR_PLAYWRIGHT=/path/to/playwright/index.mjs node e2e/compile.mjs` | Browser checks (also `e2e/dialog.mjs`, `e2e/chat.mjs`); needs the web app built and a Chromium. See `e2e/README.md`. |
 | `CAZTOR_PAPERSMITH_DIR=/path/to/papersmith-ai npx vitest run guides` | Rebuilds the guides from the pinned papersmith-ai commit and compares them byte for byte with the committed ones. Needs a papersmith-ai checkout. |
 

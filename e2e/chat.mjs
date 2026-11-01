@@ -10,7 +10,7 @@ import { loadPlaywright, makeProject, openApp, startServer } from "./lib.mjs";
 const real = process.env.CAZTOR_E2E_REAL === "1";
 // Which real provider the real run uses: claude (default) or opencode (needs CAZTOR_E2E_MODEL, for example openai/gpt-5.5).
 const realProvider = process.env.CAZTOR_E2E_PROVIDER ?? "claude";
-const providerNames = { claude: "Claude Code", opencode: "opencode", codex: "Codex" };
+const providerNames = { claude: "Claude Code", opencode: "opencode", codex: "Codex", antigravity: "Antigravity" };
 const outDir = process.env.CAZTOR_E2E_OUT ?? mkdtempSync(join(tmpdir(), "caztor-shots-"));
 mkdirSync(outDir, { recursive: true });
 const { chromium } = await loadPlaywright();
@@ -299,6 +299,30 @@ try {
     check("the provider name appears as text when the logo cannot load", (await fallbackHeader.getByRole("img", { name: "Claude Code" }).count()) === 0);
     await page.screenshot({ path: join(outDir, "04-logo-fallback.png") });
     await page.unroute("**/assets/claude-*.svg");
+    // 7. Antigravity, on a scripted runner: logo, permanent notice, account only, and how it looks at both window sizes.
+    await page.reload({ waitUntil: "load" });
+    const assistant = page.getByRole("region", { name: "Chat" }).getByRole("group", { name: "Assistant" });
+    await assistant.getByRole("radio", { name: "Antigravity" }).click();
+    const isolation = page.getByRole("note", { name: "Antigravity isolation" });
+    await isolation.waitFor({ timeout: 10000 });
+    check("the Antigravity notice names ~/.gemini and offers no way to dismiss it", (await isolation.innerText()).includes("~/.gemini") && (await isolation.getByRole("button").count()) === 0);
+    check("the Antigravity logo is shown", (await assistant.getByRole("img", { name: "Antigravity" }).count()) >= 1);
+    const summary = page.locator("details.auth-panel summary");
+    await summary.waitFor({ timeout: 10000 });
+    if (!(await page.locator("details.auth-panel").evaluate((node) => node.open))) await summary.click();
+    check("Antigravity offers the account sign-in only", (await page.getByRole("group", { name: "Sign-in method" }).getByRole("radio").count()) === 1);
+    await page.reload({ waitUntil: "load" });
+    await isolation.waitFor({ timeout: 10000 });
+    check("the Antigravity notice is still there after a reload", await isolation.isVisible());
+    for (const [width, height] of [[1440, 900], [1366, 768]]) {
+      await page.setViewportSize({ width, height });
+      for (const scheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await pause(300);
+        await page.screenshot({ path: join(outDir, `05-antigravity-${width}-${scheme}.png`) });
+      }
+    }
+    await page.emulateMedia({ colorScheme: "light" });
     // The refusals this script provokes on purpose (409 undo conflicts, a model that is required) and the logo request it
     // aborts on purpose are logged by the browser as failed resource loads; anything else, a CSP violation above all, is a failure.
     const unexpected = problems.filter((p) => !/status of 409|net::ERR_FAILED/.test(p));

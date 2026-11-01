@@ -20,10 +20,8 @@ export function AuthPanel({ provider, running, onMode, onSaveKey, onDeleteKey }:
   const auth = provider.auth;
   const [askingForKey, setAskingForKey] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
-  useEffect(() => {
-    setAskingForKey(false);
-    setUnfolded(false);
-  }, [provider.id, auth?.mode]);
+  useEffect(() => setAskingForKey(false), [provider.id, auth?.mode]);
+  useEffect(() => setUnfolded(false), [provider.id]);
   if (auth === undefined) return null;
   const showKey = auth.mode === "api" || (askingForKey && auth.modes.includes("api"));
   const configured = !askingForKey && (auth.mode === "api" ? auth.apiReady : auth.login === "signed_in");
@@ -36,7 +34,10 @@ export function AuthPanel({ provider, running, onMode, onSaveKey, onDeleteKey }:
       }}
     >
       <summary className="auth-panel__summary">Sign-in: {auth.mode === "api" ? "API key" : "Account"}</summary>
-      <AuthModeToggle auth={auth} disabled={running} onChange={(mode) => onMode(provider.id, mode)} onNeedKey={() => setAskingForKey(true)} />
+      <AuthModeToggle auth={auth} disabled={running} onChange={(mode) => {
+          setUnfolded(true);
+          return onMode(provider.id, mode);
+        }} onNeedKey={() => setAskingForKey(true)} />
       {showKey ? (
         <KeyForm auth={auth} providerName={PROVIDER_META[provider.id].name} disabled={running} onSave={onSaveKey} onDelete={onDeleteKey} />
       ) : auth.mode === "account" && auth.login !== "signed_in" ? (

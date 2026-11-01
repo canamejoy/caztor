@@ -266,6 +266,13 @@ describe("the compact sign-in panel", () => {
     expect(details().open).toBe(true);
   });
 
+  it("stays open after the user changes the mode, so they can change it back", async () => {
+    await setup([provider("claude", { login: "signed_out", apiReady: true, keys: [{ slot: "claude", set: true, last4: "7890" }] })]);
+    await userEvent.click(radio("API key"));
+    await waitFor(() => expect(radio("API key")).toBeChecked());
+    expect(details().open).toBe(true);
+  });
+
   it("stays open while the provider still needs signing in", async () => {
     await setup([provider("claude", { login: "signed_out" })]);
     expect(details().open).toBe(true);
