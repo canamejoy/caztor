@@ -89,3 +89,9 @@
   font-family: ui-monospace, monospace;
   overflow-wrap: anywhere;
 }
+
+.chat-panel__isolation {
+  margin: var(--space-2) var(--space-3) 0;
+  padding: var(--space-1) var(--space-2);
+  flex: none;
+}

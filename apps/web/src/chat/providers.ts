@@ -31,4 +31,4 @@ export const PROVIDER_ORDER: readonly ProviderId[] = ["opencode", "claude", "cod
 
 /** Shown for as long as Antigravity is the active provider. */
 export const ANTIGRAVITY_ISOLATION_NOTICE =
-  "Partial isolation: your Antigravity settings, skills, agents and MCP servers in ~/.gemini may load, and your prompts and transcripts are stored there. Caztor stops a turn when another tool appears, but that tool may already have started.";
+  "Partial isolation: settings and MCP servers in ~/.gemini may load, and your prompts are stored there. Caztor stops a disallowed tool, but it may already have started.";
