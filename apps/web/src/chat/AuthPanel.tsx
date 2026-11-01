@@ -15,21 +15,33 @@ interface AuthPanelProps {
   onDeleteKey: (slot: string) => Promise<string | null>;
 }
 
-/** How the active provider signs in: the toggle, the login hint in account mode, and the masked key form in API mode. */
+/** How the active provider signs in: the toggle, the login hint in account mode, and the masked key form in API mode. Folded once there is nothing left to do, because the chat header is narrow. */
 export function AuthPanel({ provider, running, onMode, onSaveKey, onDeleteKey }: AuthPanelProps) {
   const auth = provider.auth;
   const [askingForKey, setAskingForKey] = useState(false);
-  useEffect(() => setAskingForKey(false), [provider.id, auth?.mode]);
+  const [unfolded, setUnfolded] = useState(false);
+  useEffect(() => {
+    setAskingForKey(false);
+    setUnfolded(false);
+  }, [provider.id, auth?.mode]);
   if (auth === undefined) return null;
   const showKey = auth.mode === "api" || (askingForKey && auth.modes.includes("api"));
+  const configured = !askingForKey && (auth.mode === "api" ? auth.apiReady : auth.login === "signed_in");
   return (
-    <div className="auth-panel">
+    <details
+      className="auth-panel"
+      open={unfolded || !configured}
+      onToggle={(event) => {
+        if (configured) setUnfolded(event.currentTarget.open);
+      }}
+    >
+      <summary className="auth-panel__summary">Sign-in: {auth.mode === "api" ? "API key" : "Account"}</summary>
       <AuthModeToggle auth={auth} disabled={running} onChange={(mode) => onMode(provider.id, mode)} onNeedKey={() => setAskingForKey(true)} />
       {showKey ? (
         <KeyForm auth={auth} providerName={PROVIDER_META[provider.id].name} disabled={running} onSave={onSaveKey} onDelete={onDeleteKey} />
       ) : auth.mode === "account" && auth.login !== "signed_in" ? (
         <LoginHint hint={auth.loginHint} />
       ) : null}
-    </div>
+    </details>
   );
 }

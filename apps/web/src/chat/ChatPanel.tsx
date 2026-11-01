@@ -5,6 +5,8 @@ import { Composer } from "./Composer.tsx";
 import type { ChatController } from "./controller.ts";
 import { MessageList } from "./MessageList.tsx";
 import { ProviderHeader } from "./ProviderHeader.tsx";
+import { ANTIGRAVITY_ISOLATION_NOTICE } from "./providers.ts";
+import "./NoticeBanner.css";
 import { UndoConflictDialog } from "./UndoConflictDialog.tsx";
 import { ProviderUnavailable } from "./ProviderUnavailable.tsx";
 import "./ChatPanel.css";
@@ -72,6 +74,11 @@ export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
           onNewChat={() => setConfirmingNewChat(true)}
         />
       )}
+      {provider === "antigravity" ? (
+        <p role="note" aria-label="Antigravity isolation" className="notice notice--warning chat-panel__isolation">
+          {ANTIGRAVITY_ISOLATION_NOTICE}
+        </p>
+      ) : null}
       {provider !== null && info !== undefined && !info.installed ? (
         <ProviderUnavailable provider={provider} reason={info.unavailableReason ?? `${provider} is not installed.`} checking={view.checking} onRecheck={() => void controller.recheck()} />
       ) : null}

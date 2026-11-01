@@ -237,3 +237,44 @@ describe("Antigravity in the header", () => {
     expect(within(screen.getByTestId("login-hint")).getByText("agy", { selector: "code" })).toBeInTheDocument();
   });
 });
+
+describe("the partial isolation notice", () => {
+  const notice = () => screen.queryByRole("note", { name: "Antigravity isolation" });
+
+  it("stays visible while Antigravity is active, says what it means, and cannot be dismissed", async () => {
+    await setup([provider("antigravity", { modes: ["account"], keys: [], slot: null })]);
+    expect(notice()).toHaveTextContent("~/.gemini");
+    expect(notice()).toHaveTextContent(/may already have started/i);
+    expect(within(notice()!).queryByRole("button")).toBeNull();
+  });
+
+  it("is absent for the other providers", async () => {
+    await setup([provider("claude")]);
+    expect(notice()).toBeNull();
+  });
+});
+
+describe("the compact sign-in panel", () => {
+  const details = () => signInDetails();
+  const signInDetails = () => document.querySelector("details.auth-panel") as HTMLDetailsElement;
+
+  it("folds away once the provider is signed in, saying how it signs in, and opens on request", async () => {
+    await setup([provider("claude", { login: "signed_in" })]);
+    expect(details().open).toBe(false);
+    expect(within(details()).getByText("Sign-in: Account")).toBeInTheDocument();
+    await userEvent.click(within(details()).getByText("Sign-in: Account"));
+    expect(details().open).toBe(true);
+  });
+
+  it("stays open while the provider still needs signing in", async () => {
+    await setup([provider("claude", { login: "signed_out" })]);
+    expect(details().open).toBe(true);
+    expect(screen.getByTestId("login-hint")).toBeInTheDocument();
+  });
+
+  it("folds away in API mode only when a key is stored", async () => {
+    await setup([provider("claude", { mode: "api", apiReady: true, keys: [{ slot: "claude", set: true, last4: "7890" }] })]);
+    expect(details().open).toBe(false);
+    expect(within(details()).getByText("Sign-in: API key")).toBeInTheDocument();
+  });
+});
