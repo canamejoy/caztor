@@ -182,6 +182,29 @@ describe("ChatController send", () => {
     expect(fake.calls.filter((call) => call === "listProviders").length).toBe(before + 1);
   });
 
+  it("keeps a provider picked while the providers are being read again after a turn", async () => {
+    const providers = [
+      { id: "claude" as const, installed: true, requiresModel: false, model: null },
+      { id: "codex" as const, installed: true, requiresModel: false, model: null },
+    ];
+    const { fake, controller } = setup({ providers: { selected: "claude", providers } });
+    await controller.load();
+    const read = fake.api.listProviders;
+    const old = await read();
+    let answer: (listing: typeof old) => void = () => {};
+    fake.api.listProviders = () => new Promise((resolve) => (answer = resolve));
+    const sending = controller.send("Edit");
+    await flush();
+    fake.chat.begin("t1");
+    fake.chat.emit({ type: "done", reason: "completed" });
+    fake.chat.end();
+    await flush();
+    await controller.selectProvider("codex");
+    answer(old);
+    await sending;
+    expect(controller.getSnapshot().providers?.selected).toBe("codex");
+  });
+
   it("does not send an empty message, a second message while busy, or a message without a usable provider", async () => {
     const { fake, controller } = setup();
     await controller.load();

@@ -254,6 +254,16 @@ describe("the Antigravity runner", () => {
       expect(JSON.stringify(events)).not.toContain(ENV_KEY);
     });
 
+    it("leaves ordinary text alone when a variable only looks like a secret", async () => {
+      const env = { ...ENV, TOKEN_CACHE: "disabled", PROJECT_KEY_DIR: ROOT, MONKEY_TOOL: "view_file", KEY_STATUS: "completed", FEATURE_TOKEN: "completed" };
+      const plain = await setup();
+      plain.spawner.enqueue({ stdout: fixture("edit-turn.jsonl"), exit: ok });
+      const expected = await collect(plain.runner.runTurn(request(), new AbortController().signal));
+      const { runner, spawner } = await setup({ env });
+      spawner.enqueue({ stdout: fixture("edit-turn.jsonl"), exit: ok });
+      expect(await collect(runner.runTurn(request(), new AbortController().signal))).toEqual(expected);
+    });
+
     it("still runs the turn when the key store cannot be read", async () => {
       const { runner, spawner } = await setup({ credentials: { read: async () => ({ ok: false as const, error: { code: "io" as const, message: "no" } }) } });
       spawner.enqueue({ stdout: fixture("edit-turn.jsonl"), exit: ok });

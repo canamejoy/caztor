@@ -56,6 +56,7 @@ const messageOf = (error: unknown, fallback: string): string => (error instanceo
 
 /** Holds the chat state, reads the turn's event stream and carries out send and stop. Read it with `useSyncExternalStore`. */
 export class ChatController {
+  private listingsShown = 0;
   private view: ChatViewState = { chat: INITIAL_CHAT_STATE, providers: null, loading: true, loadError: null, problem: null, checking: false, undoChoice: null, undone: [], reconnecting: false, drafts: {} };
   private readonly listeners = new Set<() => void>();
   private readonly api: ChatApi;
@@ -124,6 +125,7 @@ export class ChatController {
 
   /** The listing as the user sees it: the provider that is shown but not saved fills an empty choice. */
   private shown(listing: ProvidersListing): ProvidersListing {
+    this.listingsShown += 1;
     if (listing.selected !== null) this.unsaved = null;
     return this.unsaved !== null && listing.selected === null ? { ...listing, selected: this.unsaved } : listing;
   }
@@ -152,6 +154,7 @@ export class ChatController {
     try {
       this.unsaved = null;
       const providers = await this.api.selectProvider(provider);
+      this.listingsShown += 1;
       this.patch({ providers, problem: null });
       await this.loadHistory(providers.selected);
     } catch (error) {
@@ -200,7 +203,10 @@ export class ChatController {
 
   private async refreshProviders(): Promise<string | null> {
     try {
-      this.patch({ providers: this.shown(await this.api.listProviders()) });
+      const before = this.listingsShown;
+      const listed = await this.api.listProviders();
+      // A newer answer arrived while this one was on its way, and it may hold a choice the user just made.
+      if (this.listingsShown === before) this.patch({ providers: this.shown(listed) });
       return null;
     } catch (error) {
       return messageOf(error, "The key was saved, but the provider list could not be read again.");

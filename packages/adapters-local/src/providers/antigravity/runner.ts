@@ -79,11 +79,14 @@ function violation(outcome: AntigravityMapOutcome): string | null {
   return null;
 }
 
-const SECRET_ENV_NAME = /key|token|secret|password|credential/i;
+const SECRET_ENV_NAME = /(^|_)(api_?key|key|token|secret|password|credentials?)$/i;
+/** The mask replaces plain text everywhere, so a short value or a path, which ordinary output also holds, must not count as a key. */
+const MIN_ENV_SECRET_LENGTH = 16;
+const looksLikeKey = (value: string) => value.length >= MIN_ENV_SECRET_LENGTH && !value.startsWith("/") && !/\s/.test(value);
 
 /** The keys `agy` must not show in the chat. It receives none of them, so this only guards against what it finds and prints by itself. */
 async function knownSecrets(options: AntigravityRunnerOptions): Promise<string[]> {
-  const fromEnv = Object.entries(options.env).flatMap(([name, value]) => (value !== undefined && SECRET_ENV_NAME.test(name) ? [value] : []));
+  const fromEnv = Object.entries(options.env).flatMap(([name, value]) => (value !== undefined && SECRET_ENV_NAME.test(name) && looksLikeKey(value) ? [value] : []));
   const slots = PROVIDER_IDS.flatMap((provider) => providerSlots(provider));
   const stored = await Promise.all(slots.map((slot) => options.credentials?.read(slot).catch(() => null) ?? null));
   return [...fromEnv, ...stored.flatMap((found) => (found?.ok === true && found.value !== null ? [found.value] : []))];
