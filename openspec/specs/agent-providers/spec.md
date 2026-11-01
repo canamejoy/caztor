@@ -143,3 +143,11 @@ Providers MUST be launched without a shell, with arguments passed as discrete va
 - GIVEN a prompt containing `; rm -rf ~`
 - WHEN the turn starts
 - THEN the text is delivered as data and no shell interprets it
+
+#
+
+#
+
+#
+
+#
