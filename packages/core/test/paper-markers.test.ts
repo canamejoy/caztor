@@ -53,6 +53,20 @@ describe("the end of the document", () => {
     expect(endOfDocumentMisplaced("no end at all\n%% paper-writing block a end\n")).toBe(false);
   });
 
+  it("ignores one inside a block or region, which is the block's own text", () => {
+    const inside = "\\begin{document}\n%% paper-writing block a begin sha256=x\ntext\n\\end{document}\nmore\n%% paper-writing block a end\n";
+    expect(endOfDocumentMisplaced(inside)).toBe(false);
+    expect(moveEndOfDocument(inside)).toBe(inside);
+    const both = `\\end{document}\n${inside}`;
+    expect(moveEndOfDocument(both)).toBe(`${inside}\\end{document}\n`);
+  });
+
+  it("recognises one followed by a comment", () => {
+    const commented = appended.replace("\\end{document}\n", "\\end{document} % the end\n");
+    expect(endOfDocumentMisplaced(commented)).toBe(true);
+    expect(moveEndOfDocument(commented).endsWith("%% paper-writing block a end\n\\end{document}\n")).toBe(true);
+  });
+
   it("moves to the end, keeping every block byte for byte", () => {
     const moved = moveEndOfDocument(appended);
     expect(moved.endsWith("%% paper-writing block a end\n\\end{document}\n")).toBe(true);

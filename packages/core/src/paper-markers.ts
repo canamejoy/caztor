@@ -22,7 +22,18 @@ export function markersKept(before: string, after: string): boolean {
 }
 
 const END_OF_DOCUMENT = "\\end{document}";
-const isEndOfDocument = (line: string) => line.replace(/\r$/, "").trim() === END_OF_DOCUMENT;
+const isEndOfDocument = (line: string) => /^\s*\\end\{document\}\s*(%.*)?$/.test(line.replace(/\r$/, ""));
+
+/** The index of the last `\end{document}` line outside PaperSmith's blocks and regions, whose text is theirs; -1 if none. */
+function lastEndOfDocument(lines: readonly string[]): number {
+  let inside = false;
+  let found = -1;
+  lines.forEach((line, index) => {
+    if (line.startsWith(PAPER_MARKER_PREFIX)) inside = / begin( |$)/.test(line.replace(/\r$/, ""));
+    else if (!inside && isEndOfDocument(line)) found = index;
+  });
+  return found;
+}
 
 /**
  * Whether PaperSmith put a part after `\end{document}`. It adds every new block at the end of the file, where LaTeX
@@ -30,14 +41,14 @@ const isEndOfDocument = (line: string) => line.replace(/\r$/, "").trim() === END
  */
 export function endOfDocumentMisplaced(text: string): boolean {
   const lines = text.split("\n");
-  const end = lines.findLastIndex(isEndOfDocument);
+  const end = lastEndOfDocument(lines);
   return end !== -1 && lines.slice(end + 1).some((line) => line.startsWith(PAPER_MARKER_PREFIX));
 }
 
 /** Moves the last `\end{document}` to the end of the file. Nothing else changes, so every block keeps its bytes. */
 export function moveEndOfDocument(text: string): string {
   const lines = text.split("\n");
-  const end = lines.findLastIndex(isEndOfDocument);
+  const end = lastEndOfDocument(lines);
   if (end === -1) return text;
   const rest = [...lines.slice(0, end), ...lines.slice(end + 1)].join("\n");
   return `${rest.endsWith("\n") || rest === "" ? rest : `${rest}\n`}${END_OF_DOCUMENT}\n`;
