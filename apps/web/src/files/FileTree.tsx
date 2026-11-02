@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type { ApiClient, FileContent } from "../api/types.ts";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { Icon } from "../components/Icon.tsx";
@@ -42,13 +42,13 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed, onDeleted }: Fi
   const uploadInput = useRef<HTMLInputElement>(null);
   const foldedOnce = useRef(false);
 
-  useEffect(() => {
-    if (list.status !== "ready") return;
-    if (foldedOnce.current) return;
+  // Decided while rendering, so a very large tree is never drawn unfolded first.
+  if (list.status === "ready" && !foldedOnce.current) {
     foldedOnce.current = true;
-    if (list.entries.length <= LARGE_PROJECT_ENTRIES) return;
-    setCollapsed(new Set(list.entries.filter((entry) => entry.kind === "dir" && entry.path !== "paper").map((entry) => entry.path as string)));
-  }, [list]);
+    if (list.entries.length > LARGE_PROJECT_ENTRIES) {
+      setCollapsed(new Set(list.entries.filter((entry) => entry.kind === "dir" && entry.path !== "paper").map((entry) => entry.path as string)));
+    }
+  }
 
   if (list.status === "loading") {
     return (
