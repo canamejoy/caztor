@@ -346,6 +346,9 @@ describe("a PaperSmith workspace", () => {
     expect(readFileSync(file, "utf8")).toBe(doc);
     const kept = await call("PUT", "/api/files/content?path=paper/main.tex", { content: doc.replace("Some text.", "New text."), baseHash: read.hash });
     expect(kept.status).toBe(200);
+    writeFileSync(join(paper, "paper", "Upper.TEX"), doc);
+    const upper = (await (await call("GET", "/api/files/content?path=paper/Upper.TEX")).json()) as { hash: string };
+    expect((await call("PUT", "/api/files/content?path=paper/Upper.TEX", { content: "gone", baseHash: upper.hash })).status).toBe(409);
     await server.close();
   });
 });

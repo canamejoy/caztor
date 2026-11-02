@@ -45,7 +45,7 @@ function baseExtensions(path: string, label: string, save: () => void): Extensio
     EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
     editorTheme,
     ...(language === null ? [] : [language]),
-    ...(path.endsWith(".tex") ? [protectPaperMarkers((transaction) => transaction.annotation(External) === true)] : []),
+    ...(path.toLowerCase().endsWith(".tex") ? [protectPaperMarkers((transaction) => transaction.annotation(External) === true)] : []),
   ];
 }
 
