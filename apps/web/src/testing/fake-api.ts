@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, ChatHistory, CompileResult, CompileStatusReport, FileEntry, KeyStatus, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
+import type { ApiClient, ProjectEntry, ChatHistory, CompileResult, CompileStatusReport, FileEntry, KeyStatus, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
 
 export interface FakeApiInit {
   projectName?: string;
@@ -16,6 +16,10 @@ export interface FakeApiInit {
   pdf?: Uint8Array;
   /** The providers the server lists. Default: claude installed and selected, opencode and codex not installed. */
   providers?: ProvidersListing;
+  /** What the project navigator lists. Default: nothing. */
+  projects?: ProjectEntry[];
+  /** Why the server refuses to open a project. */
+  openProjectError?: string;
 }
 
 /** The chat side of the fake, driven by hand: a test decides which events a turn sends and when its stream ends or drops. */
@@ -235,6 +239,12 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
   const exists = (path: string) => apiError("exists", `"${path}" already exists. Choose another name.`, 409, path);
 
   const api: ApiClient = {
+    listProjects: async () => init.projects ?? [],
+    async openProject(path) {
+      calls.push(`openProject ${path}`);
+      if (init.openProjectError !== undefined) throw apiError("turn_running", init.openProjectError, 409);
+      return init.projects ?? [];
+    },
     async getSession(): Promise<Session> {
       await begin("getSession");
       return {

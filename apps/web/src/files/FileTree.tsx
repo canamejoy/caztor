@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type { ApiClient, FileContent } from "../api/types.ts";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { Icon } from "../components/Icon.tsx";
@@ -26,6 +26,9 @@ type Notice = { tone: "info" | "error"; text: string };
 /** Codes for which the server says the file can never be opened as text; the file is then shown as binary. */
 const UNOPENABLE_CODES = new Set(["not_text", "too_large"]);
 
+/** Above this many entries the tree starts folded, because a research workspace can hold thousands of files. */
+const LARGE_PROJECT_ENTRIES = 300;
+
 /** The project's files as a tree: select a text file to open it. */
 export function FileTree({ api, selectedPath, onOpen, onRenamed, onDeleted }: FileTreeProps) {
   const { list, reload } = useFileList(api);
@@ -37,6 +40,15 @@ export function FileTree({ api, selectedPath, onOpen, onRenamed, onDeleted }: Fi
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<TreeNode | null>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
+  const foldedOnce = useRef(false);
+
+  useEffect(() => {
+    if (list.status !== "ready") return;
+    if (foldedOnce.current) return;
+    foldedOnce.current = true;
+    if (list.entries.length <= LARGE_PROJECT_ENTRIES) return;
+    setCollapsed(new Set(list.entries.filter((entry) => entry.kind === "dir" && entry.path !== "paper").map((entry) => entry.path as string)));
+  }, [list]);
 
   if (list.status === "loading") {
     return (

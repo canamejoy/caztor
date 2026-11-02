@@ -17,6 +17,7 @@ import { pdfjsEngine } from "../preview/engine-pdfjs.ts";
 import { createPrefsStore } from "../preview/prefs.ts";
 import { PreviewPane } from "../preview/PreviewPane.tsx";
 import type { StorageLike } from "../layout/storage.ts";
+import { ProjectRail } from "../projects/ProjectRail.tsx";
 import { createThemeStore, type ThemeStore } from "../theme/theme.ts";
 import { ThemeControl } from "../theme/ThemeControl.tsx";
 import "./App.css";
@@ -30,12 +31,14 @@ interface AppProps {
   pdfEngine?: PdfEngine;
   /** The chosen color theme. By default nothing is remembered. */
   themeStore?: ThemeStore;
+  /** Starts the page again on the project the server moved to. Tests replace it. */
+  reloadPage?: () => void;
 }
 
 type Load = { state: "loading" } | { state: "failed"; message: string } | { state: "ready"; session: Session };
 
 /** The application frame: a slim header, the four-pane workspace and the first-use notice. */
-export function App({ api, layoutStore, previewStorage = null, pdfEngine = pdfjsEngine, themeStore }: AppProps) {
+export function App({ api, layoutStore, previewStorage = null, pdfEngine = pdfjsEngine, themeStore, reloadPage = () => window.location.reload() }: AppProps) {
   const [theme] = useState(() => themeStore ?? createThemeStore(null));
   const [load, setLoad] = useState<Load>({ state: "loading" });
 
@@ -76,6 +79,7 @@ export function App({ api, layoutStore, previewStorage = null, pdfEngine = pdfjs
       previewStorage={previewStorage}
       pdfEngine={pdfEngine}
       theme={theme}
+      reloadPage={reloadPage}
       session={load.session}
       onAcknowledged={(settings) => setLoad({ state: "ready", session: { ...load.session, settings } })}
     />
@@ -88,12 +92,13 @@ interface ProjectProps {
   previewStorage: StorageLike | null;
   pdfEngine: PdfEngine;
   theme: ThemeStore;
+  reloadPage: () => void;
   session: Session;
   onAcknowledged: (settings: Session["settings"]) => void;
 }
 
 /** An open project: the header, the panes and the first-use notice. */
-function Project({ api, layoutStore, previewStorage, pdfEngine, theme, session: projectSession, onAcknowledged }: ProjectProps) {
+function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPage, session: projectSession, onAcknowledged }: ProjectProps) {
   const [session] = useState(() => new EditorSession({ api }));
   const editing = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [compiler] = useState(() => new CompileController({ api }));
@@ -102,10 +107,14 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, session: 
   const { settings, change } = useSettings(api, projectSession.settings);
   const prefs = useMemo(() => createPrefsStore(previewStorage, projectSession.project.name), [previewStorage, projectSession.project.name]);
 
+  const reload = useRef(reloadPage);
+  reload.current = reloadPage;
+
   // Changes made outside the editor (an agent, another program) and compile progress arrive as events; a reconnect may have missed some.
   useEffect(
     () =>
       api.subscribeEvents((event) => {
+        if (event.event === "project_changed") reload.current();
         void session.handleEvent(event);
         compiler.handleEvent(event);
       }),
@@ -156,6 +165,23 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, session: 
     }
   }
 
+  const listProjects = useCallback(() => api.listProjects(), [api]);
+
+  /** Saves what is open, then moves the server. Nothing moves unless every edit reached the disk. */
+  async function openProject(path: string): Promise<string | null> {
+    try {
+      await session.flushAll();
+      if ([...session.getSnapshot().buffers.values()].some((buffer) => buffer.status !== "saved")) {
+        return "Some edits could not be saved. Resolve them before opening another project.";
+      }
+      await api.openProject(path);
+      reloadPage();
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : "The project could not be opened.";
+    }
+  }
+
   async function acknowledge(): Promise<void> {
     onAcknowledged(await api.patchSettings({ disclosureAcknowledged: true }));
   }
@@ -167,47 +193,50 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, session: 
         <span className="app__project">{projectSession.project.name}</span>
         <ThemeControl store={theme} />
       </header>
-      <main className="app__main">
-        <Workspace
-          layoutStore={layoutStore}
-          headers={{
-            preview: (
-              <CompileToolbar
-                state={compile}
-                engine={projectSession.engine}
-                onCompile={() => void compiler.start()}
-                onCancel={() => void compiler.cancel()}
-              />
-            ),
-          }}
-          content={{
-            files: (
-              <FileTree
-                api={api}
-                selectedPath={editing.active}
-                onOpen={openFile}
-                onRenamed={(from, to) => session.rename(from, to)}
-                onDeleted={(path) => session.forget(path)}
-              />
-            ),
-            preview: (
-              <PreviewPane
-                api={api}
-                engine={pdfEngine}
-                engineStatus={projectSession.engine}
-                sandboxStatus={projectSession.sandbox}
-                compile={compile}
-                settings={settings}
-                onSettingsChange={change}
-                prefs={prefs}
-                onOpenDiagnostic={openAt}
-              />
-            ),
-            chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} />,
-            ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
-          }}
-        />
-      </main>
+      <div className="app__body">
+        <ProjectRail list={listProjects} onOpen={openProject} storage={previewStorage} />
+        <main className="app__main">
+          <Workspace
+            layoutStore={layoutStore}
+            headers={{
+              preview: (
+                <CompileToolbar
+                  state={compile}
+                  engine={projectSession.engine}
+                  onCompile={() => void compiler.start()}
+                  onCancel={() => void compiler.cancel()}
+                />
+              ),
+            }}
+            content={{
+              files: (
+                <FileTree
+                  api={api}
+                  selectedPath={editing.active}
+                  onOpen={openFile}
+                  onRenamed={(from, to) => session.rename(from, to)}
+                  onDeleted={(path) => session.forget(path)}
+                />
+              ),
+              preview: (
+                <PreviewPane
+                  api={api}
+                  engine={pdfEngine}
+                  engineStatus={projectSession.engine}
+                  sandboxStatus={projectSession.sandbox}
+                  compile={compile}
+                  settings={settings}
+                  onSettingsChange={change}
+                  prefs={prefs}
+                  onOpenDiagnostic={openAt}
+                />
+              ),
+              chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} />,
+              ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
+            }}
+          />
+        </main>
+      </div>
       {projectSession.settings.disclosureAcknowledged ? null : <DisclosureNotice onAcknowledge={acknowledge} />}
     </div>
   );

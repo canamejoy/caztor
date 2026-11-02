@@ -1,7 +1,9 @@
 import type { RelPath, Result, StoreError } from "./ports.ts";
 
 /** Top-level names that are never reachable through the file API. */
-export const RESERVED_ROOTS = [".caztor", ".claude", ".opencode", ".agents", ".git", "node_modules"] as const;
+export const RESERVED_ROOTS = [".caztor", ".claude", ".opencode", ".agents", ".git", "node_modules", ".papersmith", ".pi", ".mcp.json", ".env", ".env.local"] as const;
+/** Deeper folders that hold secrets: PaperSmith keeps Kaggle accounts in this one. */
+const SECRET_FOLDERS = ["skills/kaggle-accounts/store"] as const;
 
 const MAX_PATH_LENGTH = 1024;
 // C0 control characters (including NUL) and DEL.
@@ -29,6 +31,8 @@ export function parseRelPath(input: string): Result<RelPath, StoreError> {
 
   const root = (segments[0] ?? "").toLowerCase();
   if ((RESERVED_ROOTS as readonly string[]).includes(root)) return fail("hidden", input);
+  const lower = input.toLowerCase();
+  if (SECRET_FOLDERS.some((folder) => lower === folder || lower.startsWith(`${folder}/`))) return fail("hidden", input);
 
   return { ok: true, value: input as RelPath };
 }

@@ -35,8 +35,15 @@
   white-space: nowrap;
 }
 
+.app__body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .app__main {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
 }
 

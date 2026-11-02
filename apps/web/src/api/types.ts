@@ -24,6 +24,17 @@ export interface Session {
   settings: Settings;
 }
 
+/** A folder the navigator can open. */
+export interface ProjectEntry {
+  path: string;
+  name: string;
+  kind: "papersmith" | "folder";
+  title?: string;
+  /** A workspace with no `paper/main.tex` yet. */
+  missingMain?: boolean;
+  active: boolean;
+}
+
 export interface FileContent {
   path: string;
   content: string;
@@ -136,6 +147,9 @@ export type TurnStreamRequest = { kind: "start"; provider: ProviderId; prompt: s
  */
 export interface ApiClient {
   getSession(): Promise<Session>;
+  listProjects(): Promise<ProjectEntry[]>;
+  /** Moves the server to a folder. Refused while a turn runs. */
+  openProject(path: string): Promise<ProjectEntry[]>;
   patchSettings(patch: Partial<Settings>): Promise<Settings>;
   listFiles(): Promise<FileEntry[]>;
   readFile(path: string): Promise<FileContent>;

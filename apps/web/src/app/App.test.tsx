@@ -20,6 +20,40 @@ beforeAll(() => {
 
 const layoutStore = () => createLayoutStore(window.localStorage);
 
+describe("App with several projects", () => {
+  const projects = [
+    { path: "/p/a", name: "a", kind: "folder" as const, active: true },
+    { path: "/p/b", name: "b", kind: "papersmith" as const, active: false },
+  ];
+
+  it("saves open edits, moves the server, and reloads the page", async () => {
+    const fake = createFakeApi({ projects, files: [{ path: "main.tex" as RelPath, kind: "file", size: 1 }], contents: { "main.tex": "x" } });
+    const reloadPage = vi.fn();
+    render(<App api={fake.api} layoutStore={layoutStore()} reloadPage={reloadPage} />);
+    await userEvent.click(await screen.findByRole("button", { name: /^b/ }));
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
+    expect(fake.calls).toContain("openProject /p/b");
+  });
+
+  it("stays and explains when the server refuses", async () => {
+    const fake = createFakeApi({ projects, openProjectError: "Stop the running turn before opening another project." });
+    const reloadPage = vi.fn();
+    render(<App api={fake.api} layoutStore={layoutStore()} reloadPage={reloadPage} />);
+    await userEvent.click(await screen.findByRole("button", { name: /^b/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Stop the running turn");
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+
+  it("reloads when another page moved the server to a different project", async () => {
+    const fake = createFakeApi({ projects });
+    const reloadPage = vi.fn();
+    render(<App api={fake.api} layoutStore={layoutStore()} reloadPage={reloadPage} />);
+    await screen.findByRole("button", { name: /^b/ });
+    act(() => fake.emit({ id: null, event: "project_changed", data: { name: "b" } }));
+    expect(reloadPage).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("App", () => {
   it("shows the project name and the four panes once the session loads", async () => {
     const fake = createFakeApi({ projectName: "thesis" });

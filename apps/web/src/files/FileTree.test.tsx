@@ -1,5 +1,5 @@
 import type { FileEntry, RelPath } from "@caztor/core";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { apiError, createFakeApi, type FakeApiInit } from "../testing/fake-api.ts";
@@ -9,6 +9,13 @@ const file = (path: string, size = 10): FileEntry => ({ path: path as RelPath, k
 const dir = (path: string): FileEntry => ({ path: path as RelPath, kind: "dir", size: 0 });
 
 const PROJECT: FileEntry[] = [file("main.tex", 120), dir("chapters"), file("chapters/intro.tex"), file("figure.png", 4000), file("refs.bib")];
+
+const largeProject = (): FileEntry[] => [
+  { path: "paper" as RelPath, kind: "dir", size: 0 },
+  { path: "paper/main.tex" as RelPath, kind: "file", size: 1 },
+  { path: "guidance" as RelPath, kind: "dir", size: 0 },
+  ...Array.from({ length: 400 }, (_, index) => ({ path: `guidance/f${index}.md` as RelPath, kind: "file" as const, size: 1 })),
+];
 
 function setup(init: FakeApiInit = {}, selectedPath: string | null = null) {
   const fake = createFakeApi({ files: PROJECT, contents: { "main.tex": "\\documentclass{article}" }, ...init });
@@ -135,5 +142,20 @@ describe("FileTree opening files", () => {
     fake.failNext(apiError("io", '"main.tex" could not be read or written.', 500, "main.tex"));
     await user.click(row);
     expect(await screen.findByRole("alert")).toHaveTextContent('"main.tex" could not be read or written.');
+  });
+});
+
+describe("a very large project", () => {
+  it("starts with its folders folded, except paper", async () => {
+    setup({ files: largeProject() });
+    expect(await screen.findByRole("button", { name: /^main\.tex/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^guidance/ })).toHaveAttribute("aria-expanded", "false"));
+    expect(screen.queryByRole("button", { name: /^f0\.md/ })).toBeNull();
+  });
+
+  it("opens a folded folder on click", async () => {
+    setup({ files: largeProject() });
+    await userEvent.click(await screen.findByRole("button", { name: /^guidance/ }));
+    expect(await screen.findByRole("button", { name: /^f0\.md/ })).toBeInTheDocument();
   });
 });

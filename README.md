@@ -25,6 +25,19 @@ Then open the address printed in the terminal (`Caztor is running at http://127.
 
 The server uses port 4317 and the next free port when it is busy; the printed address is the one to open.
 
+## PaperSmith workspaces and the project navigator
+
+The rail at the left lists your projects: every [PaperSmith](https://github.com/Daprosero/papersmith-ai) workspace in `~/papers` (set `CAZTOR_PAPERS_DIR` to scan another folder), and every folder you opened before. A workspace is a folder holding `papersmith.yaml` or `.papersmith/config.json`. Click a project, or move with the arrow keys and press Enter. To open any other folder, type its path at the bottom of the rail.
+
+- **Switching** saves open edits first and reloads the page. It is refused while a turn runs, or when an edit cannot be saved. A running compile is stopped.
+- **In a workspace** Caztor compiles `paper/main.tex` with Tectonic into `.caztor/build`, so it does not write `paper/main.pdf`. It does not create `paper/main.tex`: a workspace without one is marked, and PaperSmith's `paper_scaffold` creates it.
+- **Hidden** from the tree and the file API: `.papersmith/`, `.pi/`, `.mcp.json`, `.env`, `.env.local` and `skills/kaggle-accounts/store/`. An agent's own tools are not bound by this, so do not treat it as a sandbox.
+- **Not changed:** PaperSmith itself. Caztor only reads a workspace's markers. A chat turn adds Caztor's agent files to the workspace, as in any project, and the workspace's own CLI configuration needs your confirmation first.
+
+The choice of folders is kept in `caztor/projects.json` in your configuration folder. Folders with more than 300 entries start folded in the tree, except `paper`.
+
+The theme control in the header offers System, Light and Dark. The PDF page stays white.
+
 ## The four panes
 
 From left to right: the **file tree** (create, rename, delete, upload, folders), the **editor** (LaTeX and BibTeX highlighting, autosave, a banner and a compare view when a file changes on disk while you edit), the **PDF preview** (zoom and scroll are kept across compiles; a mark shows when the PDF is out of date) and the **chat**. The pane order is fixed and the sizes are remembered by the browser.

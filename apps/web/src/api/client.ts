@@ -1,5 +1,5 @@
 import { createSseParser } from "./sse-parser.ts";
-import type { ApiClient, ChatHistory, FileContent, FileEntry, KeyStatus, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
+import type { ApiClient, ProjectEntry, ChatHistory, FileContent, FileEntry, KeyStatus, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
 
 export const TOKEN_HEADER = "X-Caztor-Token";
 
@@ -168,6 +168,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
   return {
     getSession: () => request<Session>("GET", "/api/session"),
+    listProjects: async () => (await request<{ projects: ProjectEntry[] }>("GET", "/api/projects")).projects,
+    openProject: async (path) => (await request<{ projects: ProjectEntry[] }>("POST", "/api/projects/open", json({ path }))).projects,
     patchSettings: async (patch) => (await request<{ settings: Settings }>("PATCH", "/api/settings", json(patch))).settings,
     listFiles: async () => (await request<{ entries: FileEntry[] }>("GET", "/api/files")).entries,
     readFile: (path) => request<FileContent>("GET", `/api/files/content?${query({ path })}`),

@@ -49,8 +49,16 @@ describe("parseRelPath rejects paths escaping the project root as outside_root",
 });
 
 describe("parseRelPath hides reserved roots", () => {
+  it.each(["skills/kaggle-accounts/store", "skills/kaggle-accounts/store/a.json", ".papersmith/config.json", ".pi/x", ".mcp.json", ".env", ".env.local"])("hides %s, which belongs to PaperSmith or holds secrets", (path) => {
+    expect(parseRelPath(path)).toMatchObject({ ok: false, error: { code: "hidden" } });
+  });
+
+  it("allows the files around them", () => {
+    for (const path of ["paper/main.tex", "skills/kaggle-accounts/SKILL.md", "docs/.env", ".envelope"]) expect(parseRelPath(path).ok, path).toBe(true);
+  });
+
   it("lists the reserved roots", () => {
-    expect([...RESERVED_ROOTS]).toEqual([".caztor", ".claude", ".opencode", ".agents", ".git", "node_modules"]);
+    expect([...RESERVED_ROOTS]).toEqual([".caztor", ".claude", ".opencode", ".agents", ".git", "node_modules", ".papersmith", ".pi", ".mcp.json", ".env", ".env.local"]);
   });
 
   it.each([

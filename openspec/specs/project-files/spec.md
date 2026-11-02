@@ -107,3 +107,35 @@ The tree MUST hide, and file operations MUST reject, `.caztor/`, `.claude/`, `.o
 - GIVEN a project with `.agents/agents/caztor.md`
 - WHEN the tree is listed and a read, write or delete targets that path
 - THEN the directory is not shown and every operation is rejected
+
+### Requirement: PaperSmith workspace privacy
+
+The file API MUST hide `.papersmith/`, `.pi/`, `.mcp.json`, `.env`, `.env.local` and `skills/kaggle-accounts/store/` from the tree and refuse every operation on them.
+
+#### Scenario: Kaggle accounts stay hidden
+
+- GIVEN a workspace with `skills/kaggle-accounts/store/a.json`
+- WHEN the tree is listed or that path is read
+- THEN the folder is not shown and the read is rejected
+
+### Requirement: Project navigator
+
+The server MUST list the PaperSmith workspaces of the papers folder and the folders opened before, and MUST move to one of them on request. It MUST refuse the root and home folders, a path that is not a folder, and any switch while a turn runs. Open pages MUST reload after a switch.
+
+#### Scenario: Workspace found
+
+- GIVEN `~/papers/spin/papersmith.yaml`
+- WHEN the projects are listed
+- THEN `spin` appears as a PaperSmith workspace
+
+#### Scenario: Switch while a turn runs
+
+- GIVEN a running turn
+- WHEN another project is opened
+- THEN the request is refused with a readable message and the project stays open
+
+#### Scenario: Edits that cannot be saved
+
+- GIVEN an open edit that cannot be saved
+- WHEN the user picks another project
+- THEN nothing moves and the rail says why
