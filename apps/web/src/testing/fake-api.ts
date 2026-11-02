@@ -241,7 +241,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
   const exists = (path: string) => apiError("exists", `"${path}" already exists. Choose another name.`, 409, path);
 
   const api: ApiClient = {
-    listProjects: async () => init.projects ?? [],
+    listProjects: async () => (calls.push("listProjects"), init.projects ?? []),
     async scaffoldPaper() {
       calls.push("scaffoldPaper");
       if (init.papersmith !== undefined) init.papersmith = { ...init.papersmith, exists: true };

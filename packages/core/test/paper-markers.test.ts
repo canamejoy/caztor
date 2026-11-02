@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { markersKept, paperMarkerLines } from "../src/paper-markers.ts";
+import { endOfDocumentMisplaced, markersKept, moveEndOfDocument, paperMarkerLines, paperTemplate } from "../src/paper-markers.ts";
 
 const DOC = [
   "\\documentclass{article}",
@@ -33,5 +33,42 @@ describe("PaperSmith block markers", () => {
 
   it("do not limit a file that has none", () => {
     expect(markersKept("plain", "%% paper-writing block made by hand")).toBe(true);
+  });
+});
+
+describe("the regions PaperSmith keeps in the paper", () => {
+  it("are protected like the blocks", () => {
+    const doc = "%% paper-writing declarations begin sha256=" + "b".repeat(64) + "\n%% {}\n%% paper-writing declarations end\n";
+    expect(paperMarkerLines(doc)).toHaveLength(2);
+    expect(markersKept(doc, doc.replace("declarations end", "declarations ended"))).toBe(false);
+  });
+});
+
+describe("the end of the document", () => {
+  const appended = "\\begin{document}\nHi\n\\end{document}\n%% paper-writing block a begin sha256=" + "c".repeat(64) + "\nText\n%% paper-writing block a end\n";
+
+  it("is out of place when PaperSmith added a block after it", () => {
+    expect(endOfDocumentMisplaced(appended)).toBe(true);
+    expect(endOfDocumentMisplaced("\\begin{document}\nHi\n\\end{document}\n")).toBe(false);
+    expect(endOfDocumentMisplaced("no end at all\n%% paper-writing block a end\n")).toBe(false);
+  });
+
+  it("moves to the end, keeping every block byte for byte", () => {
+    const moved = moveEndOfDocument(appended);
+    expect(moved.endsWith("%% paper-writing block a end\n\\end{document}\n")).toBe(true);
+    expect(moved.match(/\\end\{document\}/g)).toHaveLength(1);
+    expect(markersKept(appended, moved)).toBe(true);
+    expect(endOfDocumentMisplaced(moved)).toBe(false);
+  });
+});
+
+describe("the starter paper", () => {
+  it("is a whole document whose body PaperSmith can extend, with the title escaped", () => {
+    const tex = paperTemplate("Spin & 50% of $x_1$ {here}");
+    expect(tex).toMatch(/^\\documentclass/m);
+    expect(tex).toContain("\\title{Spin \\& 50\\% of \\$x\\_1\\$ \\{here\\}}");
+    expect(tex.trimEnd().endsWith("\\end{document}")).toBe(true);
+    expect(paperMarkerLines(tex)).toEqual([]);
+    expect(paperTemplate(undefined)).toContain("\\title{Title}");
   });
 });

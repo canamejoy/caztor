@@ -1,3 +1,4 @@
+import { endOfDocumentMisplaced, moveEndOfDocument } from "@caztor/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { CodeEditor } from "./CodeEditor.tsx";
@@ -48,6 +49,14 @@ export function EditorPane({ session }: EditorPaneProps) {
           <span>Not saved: {buffer.error}</span>
           <button type="button" className="button" onClick={() => void session.saveNow(buffer.path)}>
             Save again
+          </button>
+        </div>
+      ) : null}
+      {buffer.path.toLowerCase().endsWith(".tex") && endOfDocumentMisplaced(buffer.text) ? (
+        <div role="alert" className="editor__problem">
+          <span>PaperSmith added a block after \end{"{document}"}, where LaTeX no longer reads.</span>
+          <button type="button" className="button" onClick={() => session.edit(buffer.path, moveEndOfDocument(buffer.text))}>
+            Move \end{"{document}"} to the end
           </button>
         </div>
       ) : null}

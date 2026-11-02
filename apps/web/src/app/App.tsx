@@ -166,7 +166,9 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
     }
   }
 
-  const listProjects = useCallback(() => api.listProjects(), [api]);
+  // Read again after something that changes how a project is listed, such as creating its paper.
+  const [projectsSeen, setProjectsSeen] = useState(0);
+  const listProjects = useCallback(() => api.listProjects(), [api, projectsSeen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Saves what is open, then moves the server. Nothing moves unless every edit reached the disk. */
   const openProject = (path: string) => leaveFor(() => api.openProject(path));
@@ -201,6 +203,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
     try {
       await api.scaffoldPaper();
       setAskingForMain(false);
+      setProjectsSeen((seen) => seen + 1);
       const problem = await openAt(papersmith.main, 1);
       if (problem !== null) setMainProblem(problem);
     } catch (error) {
@@ -280,9 +283,9 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
           }
         >
           <p>
-            This PaperSmith workspace has no paper yet. Caztor can create it the way PaperSmith&apos;s scaffold does: an empty{" "}
-            <code>{papersmith.main}</code>, an empty <code>paper/refs.bib</code> and a <code>paper/Figures/</code> folder. Nothing that
-            exists is changed. PaperSmith then fills the paper block by block.
+            This PaperSmith workspace has no paper yet. Caztor can create it the way PaperSmith&apos;s scaffold does, with{" "}
+            <code>paper/refs.bib</code> and a <code>paper/Figures/</code> folder, and with <code>{papersmith.main}</code> as a short
+            document that compiles. Nothing that exists is changed. PaperSmith then adds the paper block by block.
           </p>
           {mainProblem === null ? null : <p role="alert">{mainProblem}</p>}
         </Dialog>

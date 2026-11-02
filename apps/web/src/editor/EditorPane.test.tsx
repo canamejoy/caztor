@@ -145,3 +145,19 @@ describe("EditorPane", () => {
     expect(viewOf(container).state.selection.main.head).toBe(0);
   });
 });
+
+describe("a paper whose end of document PaperSmith passed", () => {
+  const MISPLACED = "\\begin{document}\nHi\n\\end{document}\n%% paper-writing block a begin sha256=" + "c".repeat(64) + "\nText\n%% paper-writing block a end\n";
+
+  it("offers to move \\end{document} to the end, and does it", async () => {
+    const fake = createFakeApi({ files: [{ path: "paper/main.tex" as RelPath, kind: "file", size: 1 }], contents: { "paper/main.tex": MISPLACED } });
+    const session = new EditorSession({ api: fake.api });
+    session.open(await fake.api.readFile("paper/main.tex"));
+    session.setActive("paper/main.tex");
+    render(<EditorPane session={session} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("after \\end{document}");
+    await userEvent.click(screen.getByRole("button", { name: "Move \\end{document} to the end" }));
+    expect(session.get("paper/main.tex")?.text.endsWith("%% paper-writing block a end\n\\end{document}\n")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Move \\end{document} to the end" })).toBeNull();
+  });
+});

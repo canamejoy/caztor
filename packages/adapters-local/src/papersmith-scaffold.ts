@@ -1,4 +1,4 @@
-import { PAPERSMITH_MAIN, type Result } from "@caztor/core";
+import { PAPERSMITH_MAIN, paperTemplate, type Result } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 
 /** What PaperSmith's own `paper_scaffold.py` creates, in its order: empty files and one folder. */
@@ -17,10 +17,11 @@ const kindOf = (fs: FileSystem, path: string) =>
 
 /**
  * Creates `paper/` as PaperSmith's scaffold does, so PaperSmith recognises it: whatever exists is left byte for byte,
+ * and `main.tex` starts as a small whole document instead of an empty file,
  * and an entry of the wrong kind refuses before anything is written. Unlike PaperSmith it also refuses links, so
  * nothing is written outside the project.
  */
-export async function scaffoldPaper(fs: FileSystem, root: string): Promise<Result<string[], { message: string }>> {
+export async function scaffoldPaper(fs: FileSystem, root: string, title?: string): Promise<Result<string[], { message: string }>> {
   const paper = `${root}/${PAPERSMITH_MAIN.slice(0, PAPERSMITH_MAIN.indexOf("/"))}`;
   const paperKind = await kindOf(fs, paper);
   if (paperKind === "link" || paperKind === "file") return { ok: false, error: { message: "paper exists and is not a folder." } };
@@ -36,7 +37,7 @@ export async function scaffoldPaper(fs: FileSystem, root: string): Promise<Resul
       const path = `${paper}/${entry.name}`;
       if ((await kindOf(fs, path)) !== null) continue;
       if (entry.kind === "dir") await fs.mkdir(path);
-      else await fs.writeFile(path, new Uint8Array(), { exclusive: true });
+      else await fs.writeFile(path, entry.name === "main.tex" ? new TextEncoder().encode(paperTemplate(title)) : new Uint8Array(), { exclusive: true });
       created.push(entry.name);
     }
   } catch {

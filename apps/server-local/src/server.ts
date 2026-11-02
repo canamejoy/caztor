@@ -89,6 +89,7 @@ interface Shared {
   credentials: CredentialStorePort | undefined;
   projects: NonNullable<ApiDeps["projects"]>;
   isWorkspace(root: string): Promise<boolean>;
+  titleOf(root: string): Promise<string | undefined>;
 }
 
 /** Everything bound to one project folder. */
@@ -180,7 +181,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
           (await shared.isWorkspace(root))
             ? { main: PAPERSMITH_MAIN as RelPath, exists: await options.fs.stat(`${root}/${PAPERSMITH_MAIN}`).then((stats) => !stats.isDirectory(), () => false) }
             : null,
-        scaffold: () => scaffoldPaper(options.fs, root),
+        scaffold: async () => scaffoldPaper(options.fs, root, await shared.titleOf(root)),
       },
       ...(credentials === undefined ? {} : { credentials }),
     },
@@ -291,6 +292,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     events,
     credentials,
     isWorkspace: async (folder) => (await catalog.describe(folder))?.kind === "papersmith",
+    titleOf: async (folder) => (await catalog.describe(folder))?.title,
     projects: {
       list: async () => {
         const active = runtime?.root ?? root;

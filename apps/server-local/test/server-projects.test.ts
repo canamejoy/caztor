@@ -299,7 +299,8 @@ describe("a PaperSmith workspace", () => {
     const answer = await call("POST", "/api/papersmith/scaffold", {});
     expect(answer.status).toBe(200);
     expect(await answer.json()).toEqual({ created: ["main.tex", "Figures", ".gitkeep"] });
-    expect(readFileSync(join(paper, "paper", "main.tex"), "utf8")).toBe("");
+    expect(readFileSync(join(paper, "paper", "main.tex"), "utf8")).toContain("\\title{Spin}");
+    expect(readFileSync(join(paper, "paper", "main.tex"), "utf8")).toMatch(/\\begin\{document\}[\s\S]*\\end\{document\}\n$/);
     expect(readFileSync(join(paper, "paper", ".gitkeep"), "utf8")).toBe("");
     expect(readFileSync(join(paper, "paper", "refs.bib"), "utf8")).toBe("@kept{}");
     expect(existsSync(join(paper, "paper", "Figures"))).toBe(true);
@@ -342,7 +343,7 @@ describe("a PaperSmith workspace", () => {
     const read = (await (await call("GET", "/api/files/content?path=paper/main.tex")).json()) as { hash: string };
     const broken = await call("PUT", "/api/files/content?path=paper/main.tex", { content: doc.replace(`${END}\n`, ""), baseHash: read.hash });
     expect(broken.status).toBe(409);
-    expect(await broken.json()).toMatchObject({ error: "markers_changed", message: expect.stringContaining("paper-writing block") });
+    expect(await broken.json()).toMatchObject({ error: "markers_changed", message: expect.stringContaining("paper-writing") });
     expect(readFileSync(file, "utf8")).toBe(doc);
     const kept = await call("PUT", "/api/files/content?path=paper/main.tex", { content: doc.replace("Some text.", "New text."), baseHash: read.hash });
     expect(kept.status).toBe(200);

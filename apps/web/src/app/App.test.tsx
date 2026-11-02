@@ -84,6 +84,7 @@ describe("App in a PaperSmith workspace", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(fake.calls).toContain("scaffoldPaper"));
     expect(await screen.findByRole("textbox", { name: "paper/main.tex" })).toBeInTheDocument();
+    await waitFor(() => expect(fake.calls.filter((call) => call === "listProjects")).toHaveLength(2));
   });
 
   it("creates nothing when the user declines", async () => {
