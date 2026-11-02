@@ -1,3 +1,4 @@
+import { classifyError } from "../../../src/providers/claude/mapper.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -286,5 +287,11 @@ describe("lines that are not events", () => {
     const { events } = run([done, done, stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "late" } })]);
     expect(events.filter((event) => event.type === "done")).toHaveLength(1);
     expect(events.at(-1)?.type).toBe("done");
+  });
+});
+
+describe("an error about the chosen model", () => {
+  it("is read as an unavailable model, not as a provider failure", () => {
+    expect(classifyError("There's an issue with the selected model (Model). It may not exist or you may not have access to it. Run --model to pick a different model.")).toBe("model_unavailable");
   });
 });

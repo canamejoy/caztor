@@ -13,10 +13,11 @@ const memory = (initial: Record<string, string> = {}) => {
   const items = new Map(Object.entries(initial));
   return { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) };
 };
-function setup(options: { list?: () => Promise<ProjectEntry[]>; onOpen?: (path: string) => Promise<string | null>; storage?: ReturnType<typeof memory> } = {}) {
+function setup(options: { list?: () => Promise<ProjectEntry[]>; onOpen?: (path: string) => Promise<string | null>; onCreate?: (name: string) => Promise<string | null>; storage?: ReturnType<typeof memory> } = {}) {
   const onOpen = vi.fn(options.onOpen ?? (async () => null));
-  render(<ProjectRail list={options.list ?? (async () => PROJECTS)} onOpen={onOpen} storage={options.storage ?? memory()} />);
-  return { onOpen };
+  const onCreate = vi.fn(options.onCreate ?? (async () => null));
+  render(<ProjectRail list={options.list ?? (async () => PROJECTS)} onOpen={onOpen} onCreate={onCreate} storage={options.storage ?? memory()} />);
+  return { onOpen, onCreate };
 }
 const row = (name: string | RegExp) => screen.findByRole("button", { name });
 
@@ -65,6 +66,40 @@ describe("ProjectRail", () => {
     expect(onOpen).toHaveBeenCalledWith("/nope");
     expect(await screen.findByRole("alert")).toHaveTextContent("does not exist");
     expect(input).toHaveValue("/nope");
+  });
+
+  it("creates a project from the New project button, with a name", async () => {
+    const { onCreate } = setup();
+    await row(/^first/);
+    expect(screen.queryByRole("textbox", { name: "Project name" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "New project" }));
+    const name = screen.getByRole("textbox", { name: "Project name" });
+    expect(name).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    await userEvent.type(name, " my-thesis {Enter}");
+    expect(onCreate).toHaveBeenCalledWith("my-thesis");
+  });
+
+  it("keeps the name and shows why when it cannot be created", async () => {
+    setup({ onCreate: async () => 'A project named "spin" already exists.' });
+    await row(/^first/);
+    await userEvent.click(screen.getByRole("button", { name: "New project" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Project name" }), "spin{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+    expect(screen.getByRole("textbox", { name: "Project name" })).toHaveValue("spin");
+  });
+
+  it("closes the form with Escape and with Cancel, creating nothing", async () => {
+    const { onCreate } = setup();
+    await row(/^first/);
+    await userEvent.click(screen.getByRole("button", { name: "New project" }));
+    await userEvent.keyboard("abc{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Project name" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New project" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Project name" })).toBeNull();
+    expect(onCreate).not.toHaveBeenCalled();
   });
 
   it("folds and remembers it", async () => {

@@ -1,7 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../components/Dialog.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
-import { Composer } from "./Composer.tsx";
+import { PROVIDER_IDS } from "@caztor/core";
+import { Composer, type SlashCommand } from "./Composer.tsx";
+import { LoginHint } from "./LoginHint.tsx";
 import type { ChatController } from "./controller.ts";
 import { MessageList } from "./MessageList.tsx";
 import { ProviderHeader } from "./ProviderHeader.tsx";
@@ -15,10 +17,14 @@ interface ChatPanelProps {
   controller: ChatController;
   /** Opens a project file in the editor. */
   onOpenFile?: (path: string) => void;
+  /** What `/compile` does. */
+  onCompile?: () => void;
 }
 
 /** The body of the chat pane: the conversation, what went wrong, and the message box. */
-export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
+export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps) {
+  const [loginNote, setLoginNote] = useState<string | null>(null);
+  const [commandProblem, setCommandProblem] = useState<string | null>(null);
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const provider = view.providers?.selected ?? null;
   const info = view.providers?.providers.find((candidate) => candidate.id === provider);
@@ -52,6 +58,48 @@ export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
           ? "Review this project's CLI configuration before chatting."
           : null
         : (info.unavailableReason ?? `${provider} is not available.`);
+
+  const commands: SlashCommand[] = [
+    { name: "new", hint: "Start a new chat" },
+    { name: "model", argument: "[name]", hint: "Set the model; no name goes back to the default" },
+    { name: "provider", argument: PROVIDER_IDS.join("|"), hint: "Change the provider" },
+    { name: "login", hint: "How to sign in to this provider" },
+    { name: "recheck", hint: "Look for the installed providers again" },
+    ...(onCompile === undefined ? [] : [{ name: "compile", hint: "Compile the project" }]),
+    { name: "stop", hint: "Stop the running turn" },
+  ];
+
+  /** Runs a command typed in the message box. Nothing here reaches the assistant. */
+  async function runCommand(name: string, argument: string): Promise<void> {
+    if (provider !== null) controller.setDraft(provider, "");
+    setCommandProblem(null);
+    setLoginNote(null);
+    if (name === "stop") {
+      await controller.stop();
+    } else if (view.chat.running) {
+      setCommandProblem("Stop the running turn first.");
+    } else if (name === "new") {
+      setConfirmingNewChat(true);
+    } else if (name === "recheck") {
+      await controller.recheck();
+    } else if (name === "compile") {
+      onCompile?.();
+    } else if (name === "login") {
+      setLoginNote(
+        info?.auth === undefined
+          ? "This provider has no sign-in step."
+          : info.auth.mode === "api"
+            ? "This provider is using an API key. Add or change it under Sign-in."
+            : info.auth.loginHint,
+      );
+    } else if (name === "provider") {
+      const wanted = PROVIDER_IDS.find((id) => id === argument);
+      if (wanted === undefined) setCommandProblem(`Name a provider: ${PROVIDER_IDS.join(", ")}.`);
+      else await controller.selectProvider(wanted);
+    } else if (name === "model" && provider !== null) {
+      setCommandProblem(await controller.setModel(provider, argument === "" ? null : argument));
+    }
+  }
 
   async function trust(): Promise<void> {
     if (provider === null || config === undefined) return;
@@ -117,6 +165,16 @@ export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
           Reconnecting
         </p>
       ) : null}
+      {loginNote === null ? null : (
+        <div role="status" className="chat-panel__status chat-panel__status--plain">
+          <LoginHint hint={loginNote} />
+        </div>
+      )}
+      {commandProblem === null ? null : (
+        <p role="alert" className="chat-panel__problem">
+          {commandProblem}
+        </p>
+      )}
       {view.problem === null ? null : (
         <div role="alert" className="chat-panel__problem">
           <span>{view.problem}</span>
@@ -132,6 +190,8 @@ export function ChatPanel({ controller, onOpenFile }: ChatPanelProps) {
         onStop={() => void controller.stop()}
         running={view.chat.running}
         disabledReason={disabledReason}
+        commands={commands}
+        onCommand={(name, argument) => void runCommand(name, argument)}
       />
       {view.undoChoice === null ? null : (
         <UndoConflictDialog

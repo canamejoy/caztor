@@ -290,3 +290,12 @@ describe("the compact sign-in panel", () => {
     expect(within(details()).getByText("Sign-in: API key")).toBeInTheDocument();
   });
 });
+
+describe("/login", () => {
+  it("shows how to sign in to the active provider, and nothing reaches the assistant", async () => {
+    const { fake } = await setup([provider("claude")]);
+    await userEvent.type(screen.getByRole("textbox", { name: "Message to the assistant" }), "/login{Enter}");
+    await waitFor(() => expect(screen.getAllByRole("status").some((note) => /run claude, then \/login/.test(note.textContent ?? ""))).toBe(true));
+    expect(fake.chat.starts).toEqual([]);
+  });
+});

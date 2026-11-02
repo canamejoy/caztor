@@ -126,3 +126,17 @@
   color: var(--color-text);
   font: inherit;
 }
+
+.rail__new {
+  margin-left: auto;
+}
+
+.rail__create {
+  flex-wrap: wrap;
+  border-top: 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.rail__create input {
+  flex-basis: 100%;
+}

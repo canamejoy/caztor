@@ -410,3 +410,46 @@ describe("ChatPanel project CLI configuration", () => {
     expect(box()).toBeDisabled();
   });
 });
+
+describe("slash commands in the chat", () => {
+  const installed = {
+    providers: {
+      selected: "claude" as const,
+      providers: [
+        { id: "claude" as const, installed: true, requiresModel: false, model: "Model", auth: { mode: "account" as const, modes: ["account" as const], keys: [], slot: null, apiReady: false, login: "unknown" as const, loginHint: "Sign in with your Claude account: run `claude`, then `/login`." } },
+        { id: "codex" as const, installed: true, requiresModel: false, model: null },
+      ],
+    },
+  };
+  const type = (text: string) => userEvent.type(box(), `${text}{Enter}`);
+
+  it("/model with no name goes back to the default model, and clears the box", async () => {
+    const { fake } = await setup(installed);
+    await type("/model");
+    await waitFor(() => expect(fake.calls).toContain("setProviderModel claude null"));
+    expect(box()).toHaveValue("");
+    expect(fake.chat.starts).toEqual([]);
+  });
+
+  it("/model with a name sets it", async () => {
+    const { fake } = await setup(installed);
+    await type("/model sonnet");
+    await waitFor(() => expect(fake.calls).toContain("setProviderModel claude sonnet"));
+  });
+
+  it("/provider moves to an installed provider, and explains an unknown one", async () => {
+    const { fake } = await setup(installed);
+    await type("/provider nope");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/claude.*opencode.*codex.*antigravity/);
+    await type("/provider codex");
+    await waitFor(() => expect(fake.calls).toContain("selectProvider codex"));
+  });
+
+  it("/new starts a new chat and /recheck looks for the providers again", async () => {
+    const { fake } = await setup(installed);
+    await type("/recheck");
+    await waitFor(() => expect(fake.calls).toContain("recheckProviders"));
+    expect(box()).toHaveValue("");
+    expect(fake.chat.starts).toEqual([]);
+  });
+});

@@ -72,7 +72,7 @@ function kindOf(name: string): ToolKind {
 export function classifyError(message: string): TurnErrorCode {
   if (/api key|log ?in|oauth|credential|unauthori[sz]ed|authenticat|\b40[13]\b/i.test(message)) return "auth";
   if (/rate.?limit|usage limit|hit your limit|too many requests|\b429\b/i.test(message)) return "rate_limited";
-  if (/model/i.test(message) && /not found|does not exist|unavailable|not available|\b404\b/i.test(message)) return "model_unavailable";
+  if (/model/i.test(message) && /not found|not exist|unavailable|not available|issue with the selected|\b404\b/i.test(message)) return "model_unavailable";
   if (/time(d)?[ -]?out/i.test(message)) return "timeout";
   if (/permission/i.test(message)) return "permission_denied";
   return "provider_error";

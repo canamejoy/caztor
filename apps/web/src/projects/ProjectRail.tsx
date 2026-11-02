@@ -9,6 +9,8 @@ interface ProjectRailProps {
   list: () => Promise<ProjectEntry[]>;
   /** Moves to a folder. Answers null, or the readable reason it could not. */
   onOpen: (path: string) => Promise<string | null>;
+  /** Makes a new project and moves to it. Answers null, or the readable reason it could not. */
+  onCreate: (name: string) => Promise<string | null>;
   storage: StorageLike | null;
 }
 
@@ -21,13 +23,16 @@ function savedCollapsed(storage: StorageLike | null): boolean {
 }
 
 /** The projects at the left of the window: click, or move with the arrows and press Enter, to go to one. */
-export function ProjectRail({ list, onOpen, storage }: ProjectRailProps) {
+export function ProjectRail({ list, onOpen, onCreate, storage }: ProjectRailProps) {
   const [collapsed, setCollapsed] = useState(() => savedCollapsed(storage));
   const [projects, setProjects] = useState<ProjectEntry[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [folder, setFolder] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
   const rows = useRef<HTMLUListElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let current = true;
@@ -49,12 +54,19 @@ export function ProjectRail({ list, onOpen, storage }: ProjectRailProps) {
     }
   }
 
-  async function open(path: string) {
+  async function attempt(step: () => Promise<string | null>) {
     setBusy(true);
     setProblem(null);
-    const refused = await onOpen(path);
+    const refused = await step();
     setBusy(false);
     setProblem(refused);
+  }
+  const open = (path: string) => attempt(() => onOpen(path));
+
+  function closeNewProject() {
+    setCreating(false);
+    setNewName("");
+    setProblem(null);
   }
 
   function moveWithKeys(event: KeyboardEvent<HTMLUListElement>) {
@@ -80,10 +92,35 @@ export function ProjectRail({ list, onOpen, storage }: ProjectRailProps) {
     <nav className="rail" aria-label="Projects">
       <div className="rail__header">
         <span className="rail__heading">Projects</span>
+        <button ref={newButton} type="button" className="rail__fold rail__new" aria-label="New project" title="New project" onClick={() => setCreating(true)}>
+          +
+        </button>
         <button type="button" className="rail__fold" aria-expanded={true} aria-label="Hide projects" title="Hide projects" onClick={() => fold(true)}>
           «
         </button>
       </div>
+      {creating ? (
+        <form
+          className="rail__add rail__create"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (newName.trim() !== "") void attempt(() => onCreate(newName.trim()));
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            closeNewProject();
+            setTimeout(() => newButton.current?.focus());
+          }}
+        >
+          <input autoFocus aria-label="Project name" placeholder="Project name" value={newName} onChange={(event) => setNewName(event.target.value)} />
+          <button type="submit" className="button" disabled={busy || newName.trim() === ""}>
+            Create
+          </button>
+          <button type="button" className="button" onClick={closeNewProject}>
+            Cancel
+          </button>
+        </form>
+      ) : null}
       {projects !== null && projects.length === 0 ? <p className="rail__empty">No PaperSmith workspaces found in your papers folder.</p> : null}
       <ul ref={rows} className="rail__list" onKeyDown={moveWithKeys}>
         {(projects ?? []).map((project) => (

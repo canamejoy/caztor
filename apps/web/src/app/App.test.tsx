@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { EditorView } from "@codemirror/view";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLayoutStore } from "../layout/storage.ts";
@@ -35,6 +35,17 @@ describe("App with several projects", () => {
     expect(fake.calls).toContain("openProject /p/b");
   });
 
+  it("saves open edits, creates the project, and reloads the page", async () => {
+    const fake = createFakeApi({ projects, settings: { disclosureAcknowledged: true } });
+    const reloadPage = vi.fn();
+    render(<App api={fake.api} layoutStore={layoutStore()} reloadPage={reloadPage} />);
+    await userEvent.click(await screen.findByRole("button", { name: "New project" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Project name" }), { target: { value: "thesis" } });
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
+    expect(fake.calls).toContain("createProject thesis");
+  });
+
   it("stays and explains when the server refuses", async () => {
     const fake = createFakeApi({ projects, openProjectError: "Stop the running turn before opening another project." });
     const reloadPage = vi.fn();
@@ -51,6 +62,43 @@ describe("App with several projects", () => {
     await screen.findByRole("button", { name: /^b/ });
     act(() => fake.emit({ id: null, event: "project_changed", data: { name: "b" } }));
     expect(reloadPage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("App in a PaperSmith workspace", () => {
+  const files = [{ path: "paper" as RelPath, kind: "dir" as const, size: 0 }, { path: "paper/main.tex" as RelPath, kind: "file" as const, size: 5 }];
+
+  it("opens the main file at once", async () => {
+    const fake = createFakeApi({ files, contents: { "paper/main.tex": "hello" }, papersmith: { main: "paper/main.tex", exists: true } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    expect(await screen.findByRole("textbox", { name: "paper/main.tex" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /main\.tex/ })).toBeNull();
+  });
+
+  it("asks before creating a missing main file, creates it the PaperSmith way, and opens it", async () => {
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: true }, papersmith: { main: "paper/main.tex", exists: false } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    const dialog = await screen.findByRole("dialog", { name: "Create paper/main.tex?" });
+    expect(dialog).toHaveTextContent("PaperSmith");
+    expect(fake.calls).not.toContain("scaffoldPaper");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(fake.calls).toContain("scaffoldPaper"));
+    expect(await screen.findByRole("textbox", { name: "paper/main.tex" })).toBeInTheDocument();
+  });
+
+  it("creates nothing when the user declines", async () => {
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: true }, papersmith: { main: "paper/main.tex", exists: false } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Create paper/main.tex?" })).getByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fake.calls).not.toContain("scaffoldPaper");
+  });
+
+  it("does not ask in a plain project", async () => {
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: true } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    await screen.findByRole("navigation", { name: "Projects" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
