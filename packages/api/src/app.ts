@@ -5,13 +5,14 @@ import { compileRoutes } from "./routes/compile.ts";
 import { credentialRoutes } from "./routes/credentials.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
+import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { DEFAULT_UPLOAD_PATH, securityMiddleware, type SecurityConfig } from "./security.ts";
 
 export { DEFAULT_UPLOAD_PATH as UPLOAD_PATH, MAX_JSON_BYTES, MAX_UPLOAD_BYTES } from "./security.ts";
 export type { SecurityConfig } from "./security.ts";
-export type { ApiDeps, FileStore, Probe } from "./deps.ts";
+export type { ApiDeps, FileStore, Probe, ProjectOpenError } from "./deps.ts";
 export { createEventHub, formatSseEvent, HEARTBEAT_MS } from "./sse.ts";
 export type { EventHub, HeartbeatClock } from "./sse.ts";
 
@@ -29,5 +30,6 @@ export function createApp(deps: ApiDeps, security: SecurityConfig): Hono {
   providerRoutes(app, deps);
   credentialRoutes(app, deps);
   chatRoutes(app, deps);
+  projectRoutes(app, deps);
   return app;
 }

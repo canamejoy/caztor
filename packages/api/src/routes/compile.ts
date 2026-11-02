@@ -21,7 +21,7 @@ async function readBody(c: Context): Promise<{ ok: true; main: unknown } | { ok:
   }
 }
 
-/** The main file: the request's, else the project's setting, else `main.tex`, else the only top-level `.tex` file. */
+/** The main file: the request's, else the project's setting, else `main.tex`, else the only top-level `.tex` file, else PaperSmith's `paper/main.tex`. */
 async function chooseMain(deps: ApiDeps, requested: unknown, configured: RelPath | null): Promise<MainChoice> {
   const files = new Set((await deps.store.list()).filter((entry) => entry.kind === "file").map((entry) => entry.path as string));
   let wanted: unknown = requested ?? configured;
@@ -29,6 +29,7 @@ async function chooseMain(deps: ApiDeps, requested: unknown, configured: RelPath
     const topLevel = [...files].filter((path) => !path.includes("/") && path.endsWith(".tex"));
     if (files.has("main.tex")) wanted = "main.tex";
     else if (topLevel.length === 1) wanted = topLevel[0];
+    else if (files.has("paper/main.tex")) wanted = "paper/main.tex";
     else {
       return { ok: false, status: 409, error: "no_main_file", message: "Choose a main file in the settings before compiling." };
     }

@@ -7,6 +7,18 @@ export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 export const PROVIDER_IDS = ["claude", "opencode", "codex", "antigravity"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
+/** A folder Caztor can open: a PaperSmith workspace or any other project. */
+export interface ProjectEntry {
+  path: string;
+  /** The folder name. */
+  name: string;
+  kind: "papersmith" | "folder";
+  /** The paper's title, when the workspace states one. */
+  title?: string;
+  /** A workspace with no `paper/main.tex` yet: there is nothing to compile. */
+  missingMain?: boolean;
+}
+
 /** How a provider's CLI is signed in: with the user's own account login, or with an API key stored by Caztor. */
 export const AUTH_MODES = ["account", "api"] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];

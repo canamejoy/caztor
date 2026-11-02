@@ -13,14 +13,16 @@ import {
   type ProcessSpawner,
   createAgentsMdVisibility,
   createCredentialStore,
+  createProjectCatalog,
   credentialConfigHome,
+  papersDirOf,
   createAntigravityRunner,
   createClaudeRunner,
   createOpencodeRunner,
   createCodexRunner,
 } from "@caztor/adapters-local";
-import { createApp, createEventHub, resolveLaunchToken } from "@caztor/api";
-import { createCompileCoordinator, type AgentRunnerPort, type ProviderId } from "@caztor/core";
+import { createApp, createEventHub, resolveLaunchToken, type ApiDeps, type EventHub, type ProjectOpenError } from "@caztor/api";
+import { createCompileCoordinator, type AgentRunnerPort, type CredentialStorePort, type ProjectEntry, type ProviderId, type Result } from "@caztor/core";
 import { createAgentServices } from "./agents.ts";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
@@ -48,8 +50,8 @@ export interface RunningServer {
   port: number;
   url: string;
   token: string;
-  /** Real path of the project folder. */
-  root: string;
+  /** Real path of the open project folder. */
+  readonly root: string;
   close(): Promise<void>;
 }
 
@@ -65,20 +67,26 @@ async function resolveProjectRoot(fs: FileSystem, projectDir: string): Promise<s
   return root;
 }
 
-/** Starts the local server: loopback only, one project, token kept in memory. */
-export async function startServer(options: ServerOptions): Promise<RunningServer> {
-  const root = await resolveProjectRoot(options.fs, options.projectDir);
-  const token = resolveLaunchToken(options.env);
+interface ProjectRuntime {
+  root: string;
+  app: { fetch(request: Request): Response | Promise<Response> };
+  turnRunning(): boolean;
+  /** Stops what runs for this project. The listener and the open event streams belong to the server. */
+  close(): Promise<void>;
+}
 
-  // The Host allowlist needs the bound port, so the listener starts first and the app is attached right after.
-  let app: { fetch(request: Request): Response | Promise<Response> } | undefined;
-  const listener = await bindWithFallback(
-    options.listen,
-    (request) => app?.fetch(request) ?? new Response("starting", { status: 503 }),
-    options.startPort ?? DEFAULT_PORT,
-  );
-  const authority = [`${LOOPBACK}:${listener.port}`, `localhost:${listener.port}`];
-  const events = createEventHub();
+interface Shared {
+  options: ServerOptions;
+  token: string;
+  authority: string[];
+  events: EventHub;
+  credentials: CredentialStorePort | undefined;
+  projects: NonNullable<ApiDeps["projects"]>;
+}
+
+/** Everything bound to one project folder. */
+function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
+  const { options, token, authority, events, credentials } = shared;
   const state = createStateStore({ fs: options.fs, root });
   // AGENTS.md is hidden from the tree, the file API and the watcher only while the project state says Caztor created it.
   const agentsMdCreatedByCaztor = createAgentsMdVisibility({ fs: options.fs, root, state });
@@ -106,9 +114,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     parentEnv: options.env,
   });
   const coordinator = createCompileCoordinator({ compiler });
-  // API keys live outside every project, in the user's configuration area; without a usable home folder there is no store.
-  const configHome = credentialConfigHome(options.env);
-  const credentials = configHome === null ? undefined : createCredentialStore({ fs: options.fs, configHome, uid: process.getuid?.() ?? null });
   const agents = createAgentServices({
     fs: options.fs,
     root,
@@ -160,26 +165,106 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       sandbox: () => sandbox.probe(),
       compile: { coordinator, compiler },
       agents,
+      projects: shared.projects,
       ...(credentials === undefined ? {} : { credentials }),
     },
     { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`) },
   );
   registerStatic(built, { webRoot: options.webRoot, fs: options.fs, token });
-  app = built;
   // Changes made outside the editor (an agent, another program) reach the browser as `file_changed` events.
   const stopWatching = store.watch((change) => void events.publish("file_changed", change));
+
+  return {
+    root,
+    app: built,
+    turnRunning: () => agents.turns.busy(),
+    close: async () => {
+      stopWatching();
+      // A running turn is stopped (its process group killed) before the project goes away.
+      await agents.turns.shutdown();
+      // A running compile is stopped (its process group killed) before the project goes away.
+      await coordinator.shutdown();
+    },
+  };
+}
+
+/** Starts the local server: loopback only, one project at a time, token kept in memory. */
+export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  const root = await resolveProjectRoot(options.fs, options.projectDir);
+  const token = resolveLaunchToken(options.env);
+
+  // The Host allowlist needs the bound port, so the listener starts first and the app is attached right after.
+  let runtime: ProjectRuntime | undefined;
+  const listener = await bindWithFallback(
+    options.listen,
+    (request) => runtime?.app.fetch(request) ?? new Response("starting", { status: 503 }),
+    options.startPort ?? DEFAULT_PORT,
+  );
+  const authority = [`${LOOPBACK}:${listener.port}`, `localhost:${listener.port}`];
+  const events = createEventHub();
+  // API keys live outside every project, in the user's configuration area; without a usable home folder there is no store.
+  const configHome = credentialConfigHome(options.env);
+  const credentials = configHome === null ? undefined : createCredentialStore({ fs: options.fs, configHome, uid: process.getuid?.() ?? null });
+  const catalog = createProjectCatalog({ fs: options.fs, papersDir: papersDirOf(options.env), configHome });
+  const home = options.env["HOME"];
+
+  async function openProject(wanted: string): Promise<Result<void, ProjectOpenError>> {
+    const path = wanted === "~" || wanted.startsWith("~/") ? `${home ?? ""}${wanted.slice(1)}` : wanted;
+    if (!path.startsWith("/")) return { ok: false, error: { code: "invalid_path", message: 'The folder must be a full path, for example "~/papers/my-paper".' } };
+    let next: string;
+    try {
+      next = await resolveProjectRoot(options.fs, path);
+    } catch (error) {
+      return { ok: false, error: { code: "not_found", message: error instanceof Error ? error.message : "The folder does not exist." } };
+    }
+    // Caztor writes its own files in a project and lists all of it, so these two are never a project.
+    const realHome = home === undefined ? null : await options.fs.realpath(home).catch(() => null);
+    if (next === "/" || next === realHome) return { ok: false, error: { code: "folder_refused", message: "Open a project folder, not your home or root folder." } };
+    const current = runtime;
+    if (current === undefined || next === current.root) return { ok: true, value: undefined };
+    if (current.turnRunning()) return { ok: false, error: { code: "turn_running", message: "Stop the running turn before opening another project." } };
+    runtime = createProjectRuntime(next, shared);
+    await current.close();
+    await catalog.remember(next);
+    events.publish("project_changed", { name: basename(next) });
+    return { ok: true, value: undefined };
+  }
+
+  // One switch at a time, so two requests cannot both replace the running project.
+  let switching: Promise<unknown> = Promise.resolve();
+  const shared: Shared = {
+    options,
+    token,
+    authority,
+    events,
+    credentials,
+    projects: {
+      list: async () => {
+        const active = runtime?.root ?? root;
+        const listed = await catalog.list();
+        const self = listed.some((entry) => entry.path === active) ? [] : [await catalog.describe(active)];
+        return [...self.filter((entry): entry is ProjectEntry => entry !== null), ...listed]
+          .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
+          .map((entry) => ({ ...entry, active: entry.path === active }));
+      },
+      open: (path) => {
+        const opened = switching.then(() => openProject(path));
+        switching = opened.catch(() => {});
+        return opened;
+      },
+    },
+  };
+  runtime = createProjectRuntime(root, shared);
 
   return {
     port: listener.port,
     url: `http://${LOOPBACK}:${listener.port}`,
     token,
-    root,
+    get root() {
+      return runtime?.root ?? root;
+    },
     close: async () => {
-      stopWatching();
-      // A running turn is stopped (its process group killed) before the server goes away.
-      await agents.turns.shutdown();
-      // A running compile is stopped (its process group killed) before the server goes away.
-      await coordinator.shutdown();
+      await runtime?.close();
       await listener.close();
     },
   };

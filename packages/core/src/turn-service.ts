@@ -108,6 +108,8 @@ export interface TurnService {
   subscribe(turnId: string, subscriber: TurnSubscriber, after?: number): (() => void) | null;
   /** The running turn, or the last one that ended; null before the first. */
   current(): TurnSummary | null;
+  /** A turn is starting or running. */
+  busy(): boolean;
   undo(turnId: string, mode: "strict" | "skip_conflicts" | "force"): Promise<UndoOutcome>;
   /** Starts a new chat for the provider. False while a turn runs. */
   resetSession(provider: ProviderId): Promise<boolean>;
@@ -435,6 +437,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
 
   return {
     loginOf: (provider) => logins.get(provider) ?? "unknown",
+    busy: () => starting || running(),
     async start({ provider, prompt }) {
       if (starting || running()) return { ok: false, error: { code: "busy", message: "A turn is already running. Wait for it to finish or stop it." } };
       starting = true;

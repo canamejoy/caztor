@@ -7,6 +7,7 @@ import type {
   ContentHash,
   CredentialStorePort,
   FileEntry,
+  ProjectEntry,
   ProviderId,
   RelPath,
   Result,
@@ -35,6 +36,12 @@ export interface FileStore {
   remove(path: RelPath, opts?: { recursive: boolean }): Promise<Result<void, StoreError>>;
 }
 
+/** Why a project could not be opened. */
+export interface ProjectOpenError {
+  code: "invalid_path" | "folder_refused" | "not_found" | "turn_running";
+  message: string;
+}
+
 /** Ports and services the routes need. Routes are added slice by slice. */
 export interface ApiDeps {
   /** Shown as the project name; the folder name, never a full path. */
@@ -53,6 +60,11 @@ export interface ApiDeps {
   };
   /** Where API keys are stored. Until it is wired, the credential routes answer 503 and api mode cannot be switched on. */
   credentials?: CredentialStorePort;
+  /** The projects this server can move to. Until it is wired, the project routes answer 503. */
+  projects?: {
+    list(): Promise<Array<ProjectEntry & { active: boolean }>>;
+    open(path: string): Promise<Result<void, ProjectOpenError>>;
+  };
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
   sandbox?: Probe;
   /** The provider agents and the chat. Until they are wired, providers are listed as unavailable and chat requests are refused. */
