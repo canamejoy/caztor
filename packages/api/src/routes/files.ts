@@ -1,4 +1,4 @@
-import { parseRelPath } from "@caztor/core";
+import { parseRelPath, markersKept, PAPER_MARKER_PREFIX } from "@caztor/core";
 import type { ContentHash, RelPath } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
@@ -51,6 +51,13 @@ export function fileRoutes(app: Hono, deps: ApiDeps, uploadPath: string = UPLOAD
     if (typeof content !== "string") return errorResponse(c, 400, "invalid_body", 'The "content" field must be a string.');
     if (baseHash !== null && (typeof baseHash !== "string" || !HASH_PATTERN.test(baseHash))) {
       return errorResponse(c, 400, "invalid_body", 'The "baseHash" field must be the hash the edit was based on, or null for a new file.');
+    }
+    // PaperSmith finds each block of the paper by its marker lines, so a save may change the text between them only.
+    if (path.value.endsWith(".tex")) {
+      const before = await store.readText(path.value);
+      if (before.ok && !markersKept(new TextDecoder().decode(before.value.bytes), content)) {
+        return errorResponse(c, 409, "markers_changed", `This save would change or remove a PaperSmith block marker (a line starting with "${PAPER_MARKER_PREFIX}") in ${path.value}. PaperSmith finds each block by them, so keep them as they are.`);
+      }
     }
     const written = await store.write(path.value, new TextEncoder().encode(content), baseHash as ContentHash | null);
     if (!written.ok) return storeErrorResponse(c, written.error);

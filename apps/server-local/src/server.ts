@@ -17,13 +17,14 @@ import {
   createProjectCatalog,
   credentialConfigHome,
   papersDirOf,
+  scaffoldPaper,
   createAntigravityRunner,
   createClaudeRunner,
   createOpencodeRunner,
   createCodexRunner,
 } from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken, type ApiDeps, type EventHub, type ProjectOpenError } from "@caztor/api";
-import { createCompileCoordinator, type AgentRunnerPort, type CredentialStorePort, type ProjectEntry, type ProviderId, type Result } from "@caztor/core";
+import { createCompileCoordinator, PAPERSMITH_MAIN, type AgentRunnerPort, type CredentialStorePort, type ProjectEntry, type ProviderId, type RelPath, type Result } from "@caztor/core";
 import { createAgentServices } from "./agents.ts";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
@@ -68,6 +69,10 @@ async function resolveProjectRoot(fs: FileSystem, projectDir: string): Promise<s
   return root;
 }
 
+/** A plain folder name: nothing that could leave the papers folder, hide it, or read as an option. */
+const PROJECT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,99}$/u;
+const STARTER_TEX = "\\documentclass{article}\n\\begin{document}\nStart writing here.\n\\end{document}\n";
+
 interface ProjectRuntime {
   root: string;
   app: { fetch(request: Request): Response | Promise<Response> };
@@ -83,6 +88,7 @@ interface Shared {
   events: EventHub;
   credentials: CredentialStorePort | undefined;
   projects: NonNullable<ApiDeps["projects"]>;
+  isWorkspace(root: string): Promise<boolean>;
 }
 
 /** Everything bound to one project folder. */
@@ -169,6 +175,13 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
       compile: { coordinator, compiler },
       agents,
       projects: shared.projects,
+      papersmith: {
+        status: async () =>
+          (await shared.isWorkspace(root))
+            ? { main: PAPERSMITH_MAIN as RelPath, exists: await options.fs.stat(`${root}/${PAPERSMITH_MAIN}`).then((stats) => !stats.isDirectory(), () => false) }
+            : null,
+        scaffold: () => scaffoldPaper(options.fs, root),
+      },
       ...(credentials === undefined ? {} : { credentials }),
     },
     { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`), projectId },
@@ -208,7 +221,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // API keys live outside every project, in the user's configuration area; without a usable home folder there is no store.
   const configHome = credentialConfigHome(options.env);
   const credentials = configHome === null ? undefined : createCredentialStore({ fs: options.fs, configHome, uid: process.getuid?.() ?? null });
-  const catalog = createProjectCatalog({ fs: options.fs, papersDir: papersDirOf(options.env), configHome });
+  const papersDir = papersDirOf(options.env);
+  const catalog = createProjectCatalog({ fs: options.fs, papersDir, configHome });
   const home = options.env["HOME"];
 
   async function openProject(wanted: string): Promise<Result<void, ProjectOpenError>> {
@@ -236,14 +250,47 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return { ok: true, value: undefined };
   }
 
+  async function createProject(name: string): Promise<Result<void, ProjectOpenError>> {
+    if (!PROJECT_NAME.test(name)) return { ok: false, error: { code: "invalid_name", message: "Use a name of up to 100 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit." } };
+    if (papersDir === null) return { ok: false, error: { code: "not_available", message: "Caztor cannot tell where your papers folder is." } };
+    if (runtime?.turnRunning() === true) return { ok: false, error: { code: "turn_running", message: "Stop the running turn before creating a project." } };
+    const folder = `${papersDir}/${name}`;
+    const cannotCreate: Result<void, ProjectOpenError> = { ok: false, error: { code: "not_available", message: `The project could not be created in ${papersDir}.` } };
+    try {
+      await options.fs.mkdir(papersDir, { recursive: true });
+    } catch {
+      return cannotCreate;
+    }
+    try {
+      // Not recursive: an existing folder is an error, so nothing of it is touched.
+      await options.fs.mkdir(folder);
+    } catch (error) {
+      return (error as { code?: unknown }).code === "EEXIST" ? { ok: false, error: { code: "exists", message: `A project named "${name}" already exists.` } } : cannotCreate;
+    }
+    try {
+      await options.fs.writeFile(`${folder}/main.tex`, new TextEncoder().encode(STARTER_TEX), { exclusive: true });
+    } catch {
+      // This call made the folder, so a retry must not find it in the way.
+      await options.fs.rm(folder, { recursive: true, force: true }).catch(() => {});
+      return cannotCreate;
+    }
+    return openProject(folder);
+  }
+
   // One switch at a time, so two requests cannot both replace the running project.
   let switching: Promise<unknown> = Promise.resolve();
+  const oneAtATime = (step: () => Promise<Result<void, ProjectOpenError>>) => {
+    const done = switching.then(step);
+    switching = done.catch(() => {});
+    return done;
+  };
   const shared: Shared = {
     options,
     token,
     authority,
     events,
     credentials,
+    isWorkspace: async (folder) => (await catalog.describe(folder))?.kind === "papersmith",
     projects: {
       list: async () => {
         const active = runtime?.root ?? root;
@@ -253,11 +300,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
           .map((entry) => ({ ...entry, active: entry.path === active }));
       },
-      open: (path) => {
-        const opened = switching.then(() => openProject(path));
-        switching = opened.catch(() => {});
-        return opened;
-      },
+      open: (path) => oneAtATime(() => openProject(path)),
+      create: (name) => oneAtATime(() => createProject(name)),
     },
   };
   runtime = createProjectRuntime(root, shared);

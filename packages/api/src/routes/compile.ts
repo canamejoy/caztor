@@ -24,7 +24,9 @@ async function readBody(c: Context): Promise<{ ok: true; main: unknown } | { ok:
 /** The main file: the request's, else the project's setting, else `main.tex`, else the only top-level `.tex` file, else PaperSmith's `paper/main.tex`. */
 async function chooseMain(deps: ApiDeps, requested: unknown, configured: RelPath | null): Promise<MainChoice> {
   const files = new Set((await deps.store.list()).filter((entry) => entry.kind === "file").map((entry) => entry.path as string));
-  let wanted: unknown = requested ?? configured;
+  // In a PaperSmith workspace the paper is always at the same place.
+  const workspace = (await deps.papersmith?.status()) ?? null;
+  let wanted: unknown = requested ?? configured ?? (workspace?.exists === true ? workspace.main : null);
   if (wanted === undefined || wanted === null) {
     const topLevel = [...files].filter((path) => !path.includes("/") && path.endsWith(".tex"));
     if (files.has("main.tex")) wanted = "main.tex";

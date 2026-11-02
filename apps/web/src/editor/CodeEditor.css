@@ -7,3 +7,10 @@
 .code-editor .cm-editor {
   height: 100%;
 }
+
+/* PaperSmith block markers: shown, but out of reach of typing. */
+.code-editor .cm-paper-marker {
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-style: italic;
+}

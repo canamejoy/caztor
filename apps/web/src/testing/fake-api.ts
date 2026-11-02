@@ -18,6 +18,8 @@ export interface FakeApiInit {
   providers?: ProvidersListing;
   /** What the project navigator lists. Default: nothing. */
   projects?: ProjectEntry[];
+  /** Set to act as a PaperSmith workspace. */
+  papersmith?: { main: string; exists: boolean };
   /** Why the server refuses to open a project. */
   openProjectError?: string;
 }
@@ -240,6 +242,17 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
 
   const api: ApiClient = {
     listProjects: async () => init.projects ?? [],
+    async scaffoldPaper() {
+      calls.push("scaffoldPaper");
+      if (init.papersmith !== undefined) init.papersmith = { ...init.papersmith, exists: true };
+      contents["paper/main.tex"] = "";
+      state.files = [...state.files.filter((entry) => entry.path !== "paper/main.tex"), { path: "paper/main.tex" as RelPath, kind: "file", size: 0 }];
+      return { created: ["main.tex"] };
+    },
+    async createProject(name) {
+      calls.push(`createProject ${name}`);
+      return init.projects ?? [];
+    },
     async openProject(path) {
       calls.push(`openProject ${path}`);
       if (init.openProjectError !== undefined) throw apiError("turn_running", init.openProjectError, 409);
@@ -249,6 +262,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       await begin("getSession");
       return {
         project: { name: init.projectName ?? "thesis" },
+        ...(init.papersmith === undefined ? {} : { papersmith: { ...init.papersmith } }),
         engine: init.engineAvailable === false ? { available: false, ...(init.engineReason === undefined ? {} : { reason: init.engineReason }) } : { available: true, version: "0.17.0" },
         sandbox: { available: false },
         settings: { ...state.settings },

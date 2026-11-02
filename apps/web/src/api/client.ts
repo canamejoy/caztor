@@ -184,6 +184,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return session;
     },
     listProjects: async () => (await request<{ projects: ProjectEntry[] }>("GET", "/api/projects")).projects,
+    scaffoldPaper: () => request<{ created: string[] }>("POST", "/api/papersmith/scaffold", json({})),
+    createProject: async (name) => (await request<{ projects: ProjectEntry[] }>("POST", "/api/projects/create", json({ name }))).projects,
     openProject: async (path) => (await request<{ projects: ProjectEntry[] }>("POST", "/api/projects/open", json({ path }))).projects,
     patchSettings: async (patch) => (await request<{ settings: Settings }>("PATCH", "/api/settings", json(patch))).settings,
     listFiles: async () => (await request<{ entries: FileEntry[] }>("GET", "/api/files")).entries,

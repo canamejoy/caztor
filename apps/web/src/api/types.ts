@@ -18,6 +18,8 @@ export interface Capability {
 }
 
 export interface Session {
+  /** Set in a PaperSmith workspace: where its paper is, and whether it exists yet. */
+  papersmith?: { main: string; exists: boolean };
   /** `id` changes every time a project is opened. */
   project: { name: string; id?: string };
   engine: Capability;
@@ -151,6 +153,10 @@ export interface ApiClient {
   listProjects(): Promise<ProjectEntry[]>;
   /** Moves the server to a folder. Refused while a turn runs. */
   openProject(path: string): Promise<ProjectEntry[]>;
+  /** Makes a new project in the papers folder and moves the server to it. */
+  createProject(name: string): Promise<ProjectEntry[]>;
+  /** Creates `paper/` the way PaperSmith's scaffold does. */
+  scaffoldPaper(): Promise<{ created: string[] }>;
   patchSettings(patch: Partial<Settings>): Promise<Settings>;
   listFiles(): Promise<FileEntry[]>;
   readFile(path: string): Promise<FileContent>;

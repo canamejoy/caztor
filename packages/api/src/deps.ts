@@ -38,7 +38,7 @@ export interface FileStore {
 
 /** Why a project could not be opened. */
 export interface ProjectOpenError {
-  code: "invalid_path" | "folder_refused" | "not_found" | "turn_running";
+  code: "invalid_path" | "invalid_name" | "exists" | "not_available" | "folder_refused" | "not_found" | "turn_running";
   message: string;
 }
 
@@ -66,6 +66,13 @@ export interface ApiDeps {
   projects?: {
     list(): Promise<Array<ProjectEntry & { active: boolean }>>;
     open(path: string): Promise<Result<void, ProjectOpenError>>;
+    /** Makes a new project in the papers folder and opens it. */
+    create(name: string): Promise<Result<void, ProjectOpenError>>;
+  };
+  /** Set in a PaperSmith workspace: where its paper is, and making it the way PaperSmith does. */
+  papersmith?: {
+    status(): Promise<{ main: RelPath; exists: boolean } | null>;
+    scaffold(): Promise<Result<string[], { message: string }>>;
   };
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
   sandbox?: Probe;

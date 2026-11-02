@@ -27,10 +27,11 @@ The server uses port 4317 and the next free port when it is busy; the printed ad
 
 ## PaperSmith workspaces and the project navigator
 
-The rail at the left lists your projects: every [PaperSmith](https://github.com/Daprosero/papersmith-ai) workspace in `~/papers` (set `CAZTOR_PAPERS_DIR` to scan another folder), and every folder you opened before. A workspace is a folder holding `papersmith.yaml` or `.papersmith/config.json`. Click a project, or move with the arrow keys and press Enter. To open any other folder, type its path at the bottom of the rail.
+The rail at the left lists your projects: every [PaperSmith](https://github.com/Daprosero/papersmith-ai) workspace in `~/papers` (set `CAZTOR_PAPERS_DIR` to scan another folder), and every folder you opened before. A workspace is a folder holding `papersmith.yaml` or `.papersmith/config.json`. Click a project, or move with the arrow keys and press Enter. To open any other folder, type its path at the bottom of the rail. The **+** button creates a project: a new folder in the papers folder with a starter `main.tex`, which opens right away. It is a plain LaTeX project, not a PaperSmith workspace; `smith init` creates those.
 
 - **Switching** saves open edits first and reloads the page. It is refused while a turn runs, or when an edit cannot be saved. A running compile is stopped.
-- **In a workspace** Caztor compiles `paper/main.tex` with Tectonic into `.caztor/build`, so it does not write `paper/main.pdf`. It does not create `paper/main.tex`: a workspace without one is marked, and PaperSmith's `paper_scaffold` creates it.
+- **In a workspace** Caztor knows the paper is `paper/main.tex`: it opens it and compiles it, with Tectonic into `.caztor/build`, so it does not write `paper/main.pdf`. When it does not exist yet, Caztor asks whether to create it the way PaperSmith's `paper_scaffold` does: an empty `main.tex` and `refs.bib`, `Figures/` and `.gitkeep`, without changing anything that exists.
+- **Block markers.** PaperSmith writes the paper one named block at a time, between comment lines that start with `%% paper-writing block`. The editor shows them dimmed and does not let them change, and the server refuses a save of a `.tex` file that changes, removes or adds one. The agents are told to leave them alone, but their own tools are not blocked. Editing the text inside a block is fine; PaperSmith then asks to adopt it (`substitute --adopt`) before it writes that block again.
 - **Hidden** from the tree and the file API: `.papersmith/`, `.pi/`, `.mcp.json`, `.env`, `.env.local` and `skills/kaggle-accounts/store/`. An agent's own tools are not bound by this, so do not treat it as a sandbox.
 - **Not changed:** PaperSmith itself. Caztor only reads a workspace's markers. A chat turn adds Caztor's agent files to the workspace, as in any project, and the workspace's own CLI configuration needs your confirmation first.
 
@@ -65,6 +66,10 @@ Pick a provider in the chat header. Caztor starts the assistant's own command-li
 | Antigravity (`agy`) | Tested with 1.4.12 and Gemini 3.8 Flash. Signs in with your Google account only. The model is optional and the list comes from `agy models`. Runs with [partial isolation](#antigravity-partial-isolation). |
 
 Each provider's availability, version and (for opencode) model list are detected when the page opens; the header has a re-check action.
+
+### Commands
+
+Type `/` at the start of the message box to see the commands: `/new`, `/model [name]`, `/provider <name>`, `/login`, `/recheck`, `/compile` and `/stop`. Move with the arrows, run with Enter, complete with Tab, close with Escape. They run in Caztor and never reach the assistant. The CLIs' own slash commands are not available, because a turn turns them off. Text after a slash that names no command, such as a path, is sent as a normal message.
 
 ### Account or API key
 

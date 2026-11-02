@@ -58,7 +58,9 @@ async function probe(run: ApiDeps["engine"], notConfigured?: string): Promise<Ca
 export function sessionRoutes(app: Hono, deps: ApiDeps): void {
   app.get("/api/session", async (c: Context) => {
     const state = await deps.state.load();
+    const papersmith = (await deps.papersmith?.status()) ?? null;
     return c.json({
+      ...(papersmith === null ? {} : { papersmith }),
       project: { name: deps.projectName, ...(deps.projectId === undefined ? {} : { id: deps.projectId }) },
       engine: await probe(deps.engine, "No LaTeX engine is configured."),
       sandbox: await probe(deps.sandbox),
@@ -72,5 +74,12 @@ export function sessionRoutes(app: Hono, deps: ApiDeps): void {
     const parsed = parseSettingsPatch(body.value);
     if (!parsed.ok) return errorResponse(c, 400, "invalid_settings", parsed.message);
     return c.json({ settings: settingsOf(await deps.state.update(parsed.patch)) });
+  });
+
+  app.post("/api/papersmith/scaffold", async (c: Context) => {
+    if ((await deps.papersmith?.status()) == null) return errorResponse(c, 404, "not_workspace", "This project is not a PaperSmith workspace.");
+    const made = await deps.papersmith!.scaffold();
+    if (!made.ok) return errorResponse(c, 409, "scaffold_refused", made.error.message);
+    return c.json({ created: made.value });
   });
 }

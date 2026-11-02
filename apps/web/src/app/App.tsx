@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ApiClient, FileContent, Session } from "../api/types.ts";
 import { EditorPane } from "../editor/EditorPane.tsx";
 import { EditorSession } from "../editor/session.ts";
+import { Dialog } from "../components/Dialog.tsx";
 import { DisclosureNotice } from "../disclosure/DisclosureNotice.tsx";
 import { FileTree } from "../files/FileTree.tsx";
 import { Workspace } from "../layout/Workspace.tsx";
@@ -168,17 +169,42 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
   const listProjects = useCallback(() => api.listProjects(), [api]);
 
   /** Saves what is open, then moves the server. Nothing moves unless every edit reached the disk. */
-  async function openProject(path: string): Promise<string | null> {
+  const openProject = (path: string) => leaveFor(() => api.openProject(path));
+  const createProject = (name: string) => leaveFor(() => api.createProject(name));
+
+  async function leaveFor(move: () => Promise<unknown>): Promise<string | null> {
     try {
       await session.flushAll();
       if ([...session.getSnapshot().buffers.values()].some((buffer) => buffer.status !== "saved")) {
         return "Some edits could not be saved. Resolve them before opening another project.";
       }
-      await api.openProject(path);
+      await move();
       reloadPage();
       return null;
     } catch (error) {
       return error instanceof Error ? error.message : "The project could not be opened.";
+    }
+  }
+
+  // A PaperSmith workspace has one known paper: open it, or offer to create it the way PaperSmith does.
+  const papersmith = projectSession.papersmith;
+  const [askingForMain, setAskingForMain] = useState(papersmith?.exists === false);
+  const [mainProblem, setMainProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (papersmith?.exists === true && session.getSnapshot().active === null) void openAt(papersmith.main, 1);
+    // Only when the project opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function createMain(): Promise<void> {
+    if (papersmith === undefined) return;
+    try {
+      await api.scaffoldPaper();
+      setAskingForMain(false);
+      const problem = await openAt(papersmith.main, 1);
+      if (problem !== null) setMainProblem(problem);
+    } catch (error) {
+      setMainProblem(error instanceof Error ? error.message : "The paper could not be created.");
     }
   }
 
@@ -194,7 +220,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
         <ThemeControl store={theme} />
       </header>
       <div className="app__body">
-        <ProjectRail list={listProjects} onOpen={openProject} storage={previewStorage} />
+        <ProjectRail list={listProjects} onOpen={openProject} onCreate={createProject} storage={previewStorage} />
         <main className="app__main">
           <Workspace
             layoutStore={layoutStore}
@@ -231,13 +257,36 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
                   onOpenDiagnostic={openAt}
                 />
               ),
-              chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} />,
+              chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} onCompile={() => void compiler.start()} />,
               ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
             }}
           />
         </main>
       </div>
       {projectSession.settings.disclosureAcknowledged ? null : <DisclosureNotice onAcknowledge={acknowledge} />}
+      {projectSession.settings.disclosureAcknowledged && askingForMain && papersmith !== undefined ? (
+        <Dialog
+          title={`Create ${papersmith.main}?`}
+          onDismiss={() => setAskingForMain(false)}
+          actions={
+            <>
+              <button type="button" className="button" onClick={() => setAskingForMain(false)}>
+                Not now
+              </button>
+              <button type="button" className="button button--primary" onClick={() => void createMain()}>
+                Create
+              </button>
+            </>
+          }
+        >
+          <p>
+            This PaperSmith workspace has no paper yet. Caztor can create it the way PaperSmith&apos;s scaffold does: an empty{" "}
+            <code>{papersmith.main}</code>, an empty <code>paper/refs.bib</code> and a <code>paper/Figures/</code> folder. Nothing that
+            exists is changed. PaperSmith then fills the paper block by block.
+          </p>
+          {mainProblem === null ? null : <p role="alert">{mainProblem}</p>}
+        </Dialog>
+      ) : null}
     </div>
   );
 }

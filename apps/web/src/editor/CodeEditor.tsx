@@ -5,6 +5,7 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { useEffect, useRef } from "react";
 import { minimalChange } from "./diff.ts";
 import { languageFor } from "./languages.ts";
+import { protectPaperMarkers } from "./markers.ts";
 import { editorTheme } from "./theme.ts";
 import "./CodeEditor.css";
 
@@ -44,6 +45,7 @@ function baseExtensions(path: string, label: string, save: () => void): Extensio
     EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
     editorTheme,
     ...(language === null ? [] : [language]),
+    ...(path.endsWith(".tex") ? [protectPaperMarkers((transaction) => transaction.annotation(External) === true)] : []),
   ];
 }
 

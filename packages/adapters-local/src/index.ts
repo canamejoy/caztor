@@ -33,6 +33,7 @@ export { createCodexRunner, CODEX_ISOLATION_TIER } from "./providers/codex/runne
 export type { CodexRunnerOptions } from "./providers/codex/runner.ts";
 export { buildSandboxedSpec, createSandbox, parseLddPaths, sandboxStartFailure } from "./sandbox.ts";
 export type { Sandbox, SandboxOptions, SandboxProbe, SandboxProfile } from "./sandbox.ts";
+export { scaffoldPaper } from "./papersmith-scaffold.ts";
 export { createProjectCatalog, papersDirOf } from "./project-catalog.ts";
 export type { ProjectCatalog, ProjectCatalogOptions } from "./project-catalog.ts";
 export { createCredentialStore, credentialConfigHome, credentialPaths } from "./credential-store.ts";

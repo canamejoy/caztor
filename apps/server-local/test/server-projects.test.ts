@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -152,11 +152,88 @@ describe("switching projects", () => {
     await server.close();
   });
 
+  it("creates a project in the papers folder with a main.tex, opens it, and lists it", async () => {
+    const { server, call, home, names } = await open();
+    const answer = await call("POST", "/api/projects/create", { name: "my-thesis_2" });
+    expect(answer.status).toBe(200);
+    const created = join(home, "papers", "my-thesis_2");
+    expect(((await answer.json()) as Listing).projects.find((entry) => entry.active)).toMatchObject({ path: created, name: "my-thesis_2", kind: "folder" });
+    expect(server.root).toBe(created);
+    expect(await names()).toEqual(["main.tex"]);
+    expect(readFileSync(join(created, "main.tex"), "utf8")).toContain("\\documentclass");
+    await server.close();
+  });
+
+  it("creates the papers folder when it does not exist yet", async () => {
+    const { server, call, home, paper } = await open();
+    rmSync(join(home, "papers"), { recursive: true, force: true });
+    expect(existsSync(paper)).toBe(false);
+    expect((await call("POST", "/api/projects/create", { name: "first-one" })).status).toBe(200);
+    expect(existsSync(join(home, "papers", "first-one", "main.tex"))).toBe(true);
+    await call("POST", "/api/projects/open", { path: join(home, "first") });
+    await server.close();
+  });
+
+  it.each([["../escape"], ["a/b"], [".hidden"], ["-flag"], [""], [" "], ["a\\b"], ["a\u0000b"], [".."], ["x".repeat(101)], [7], [undefined]])("refuses the name %j, and creates nothing", async (name) => {
+    const { server, call, home, names } = await open();
+    const before = readdirSync(home).sort();
+    const papers = readdirSync(join(home, "papers")).sort();
+    const answer = await call("POST", "/api/projects/create", { name });
+    expect(answer.status).toBe(400);
+    expect(await answer.json()).toMatchObject({ error: "invalid_name", message: expect.any(String) });
+    expect(readdirSync(home).sort()).toEqual(before);
+    expect(readdirSync(join(home, "papers")).sort()).toEqual(papers);
+    expect(await names()).toContain("first.tex");
+    await server.close();
+  });
+
+  it("says it cannot create when the papers folder is really a file, not that the name is taken", async () => {
+    const { server, call, home } = await open();
+    rmSync(join(home, "papers"), { recursive: true, force: true });
+    writeFileSync(join(home, "papers"), "x");
+    const answer = await call("POST", "/api/projects/create", { name: "thesis" });
+    expect(answer.status).toBe(503);
+    expect(await answer.json()).toMatchObject({ error: "not_available" });
+    await server.close();
+  });
+
+  it("refuses a name in use, and leaves that folder as it was", async () => {
+    const { server, call, paper, names } = await open();
+    const answer = await call("POST", "/api/projects/create", { name: "spin" });
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toMatchObject({ error: "exists", message: expect.stringContaining("spin") });
+    expect(existsSync(join(paper, "main.tex"))).toBe(false);
+    expect(await names()).toContain("first.tex");
+    await server.close();
+  });
+
   it("needs the launch token", async () => {
     const { server, call, paper, names } = await open();
     expect((await call("POST", "/api/projects/open", { path: paper }, "wrong")).status).toBe(401);
     expect((await call("GET", "/api/projects", undefined, "wrong")).status).toBe(401);
     expect(await names()).toContain("first.tex");
+    await server.close();
+  });
+
+  it("creates nothing while a turn runs", async () => {
+    let finish = () => {};
+    const ended = new Promise<void>((resolve) => (finish = resolve));
+    const runner = {
+      provider: "claude",
+      isolation: "P2",
+      detect: async () => ({ provider: "claude", installed: true, requiresModel: false }),
+      async *runTurn(): AsyncGenerator<AgentEvent> {
+        await ended;
+        yield { type: "done", reason: "completed" };
+      },
+    } as AgentRunnerPort;
+    const { server, call, home } = await open({ runners: { claude: runner } });
+    const turn = call("POST", "/api/chat/turns", { provider: "claude", prompt: "Hi" }).then((response) => response.text());
+    await expect.poll(async () => (await call("GET", "/api/chat/turns/current")).status).toBe(200);
+    expect((await call("POST", "/api/projects/create", { name: "during" })).status).toBe(409);
+    expect(existsSync(join(home, "papers", "during"))).toBe(false);
+    finish();
+    await turn;
     await server.close();
   });
 
@@ -185,6 +262,90 @@ describe("switching projects", () => {
     await turn;
     expect((await call("POST", "/api/projects/open", { path: paper })).status).toBe(200);
     expect(existsSync(first)).toBe(true);
+    await server.close();
+  });
+});
+
+describe("a PaperSmith workspace", () => {
+  const BEGIN = `%% paper-writing block intro.lead begin sha256=${"a".repeat(64)}`;
+  const END = "%% paper-writing block intro.lead end";
+  const session = async (call: Awaited<ReturnType<typeof open>>["call"]) =>
+    ((await (await call("GET", "/api/session")).json()) as { papersmith?: { main: string; exists: boolean } }).papersmith;
+
+  it("names its main file, and a plain project names none", async () => {
+    const { server, call, paper } = await open();
+    expect(await session(call)).toBeUndefined();
+    await call("POST", "/api/projects/open", { path: paper });
+    expect(await session(call)).toEqual({ main: "paper/main.tex", exists: true });
+    await server.close();
+  });
+
+  it("compiles paper/main.tex even when another .tex file sits at the top", async () => {
+    const { server, call, paper } = await open();
+    writeFileSync(join(paper, "notes.tex"), "x");
+    await call("POST", "/api/projects/open", { path: paper });
+    expect(await (await call("POST", "/api/compile", {})).text()).not.toContain("notes.tex");
+    await server.close();
+  });
+
+  it("creates the paper folder as PaperSmith's scaffold does, without touching what exists", async () => {
+    const { server, call, paper } = await open();
+    rmSync(join(paper, "paper"), { recursive: true });
+    mkdirSync(join(paper, "paper"));
+    writeFileSync(join(paper, "paper", "refs.bib"), "@kept{}");
+    await call("POST", "/api/projects/open", { path: paper });
+    expect(await session(call)).toEqual({ main: "paper/main.tex", exists: false });
+
+    const answer = await call("POST", "/api/papersmith/scaffold", {});
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ created: ["main.tex", "Figures", ".gitkeep"] });
+    expect(readFileSync(join(paper, "paper", "main.tex"), "utf8")).toBe("");
+    expect(readFileSync(join(paper, "paper", ".gitkeep"), "utf8")).toBe("");
+    expect(readFileSync(join(paper, "paper", "refs.bib"), "utf8")).toBe("@kept{}");
+    expect(existsSync(join(paper, "paper", "Figures"))).toBe(true);
+    expect(await session(call)).toEqual({ main: "paper/main.tex", exists: true });
+    expect(await (await call("POST", "/api/papersmith/scaffold", {})).json()).toEqual({ created: [] });
+    await server.close();
+  });
+
+  it("refuses to scaffold over an entry of the wrong kind, or through a link, writing nothing", async () => {
+    const { server, call, paper, home } = await open();
+    rmSync(join(paper, "paper"), { recursive: true });
+    mkdirSync(join(paper, "paper"));
+    writeFileSync(join(paper, "paper", "Figures"), "a file");
+    await call("POST", "/api/projects/open", { path: paper });
+    const wrong = await call("POST", "/api/papersmith/scaffold", {});
+    expect(wrong.status).toBe(409);
+    expect(await wrong.json()).toMatchObject({ error: "scaffold_refused", message: expect.stringContaining("Figures") });
+    expect(existsSync(join(paper, "paper", "main.tex"))).toBe(false);
+
+    rmSync(join(paper, "paper"), { recursive: true });
+    mkdirSync(join(home, "elsewhere"));
+    symlinkSync(join(home, "elsewhere"), join(paper, "paper"));
+    expect((await call("POST", "/api/papersmith/scaffold", {})).status).toBe(409);
+    expect(readdirSync(join(home, "elsewhere"))).toEqual([]);
+    await server.close();
+  });
+
+  it("refuses to scaffold outside a workspace", async () => {
+    const { server, call } = await open();
+    expect((await call("POST", "/api/papersmith/scaffold", {})).status).toBe(404);
+    await server.close();
+  });
+
+  it("refuses a save that changes or removes a block marker, and accepts one that keeps them", async () => {
+    const { server, call, paper } = await open();
+    const file = join(paper, "paper", "main.tex");
+    const doc = `\\documentclass{article}\n${BEGIN}\nSome text.\n${END}\n`;
+    writeFileSync(file, doc);
+    await call("POST", "/api/projects/open", { path: paper });
+    const read = (await (await call("GET", "/api/files/content?path=paper/main.tex")).json()) as { hash: string };
+    const broken = await call("PUT", "/api/files/content?path=paper/main.tex", { content: doc.replace(`${END}\n`, ""), baseHash: read.hash });
+    expect(broken.status).toBe(409);
+    expect(await broken.json()).toMatchObject({ error: "markers_changed", message: expect.stringContaining("paper-writing block") });
+    expect(readFileSync(file, "utf8")).toBe(doc);
+    const kept = await call("PUT", "/api/files/content?path=paper/main.tex", { content: doc.replace("Some text.", "New text."), baseHash: read.hash });
+    expect(kept.status).toBe(200);
     await server.close();
   });
 });

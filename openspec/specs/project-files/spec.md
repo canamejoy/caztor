@@ -122,6 +122,18 @@ The file API MUST hide `.papersmith/`, `.pi/`, `.mcp.json`, `.env`, `.env.local`
 
 The server MUST list the PaperSmith workspaces of the papers folder and the folders opened before, and MUST move to one of them on request. It MUST refuse the root and home folders, a path that is not a folder, and any switch while a turn runs. Open pages MUST reload after a switch.
 
+#### Scenario: New project
+
+- GIVEN no folder named `thesis` in the papers folder
+- WHEN the user creates the project `thesis`
+- THEN the folder holds a starter `main.tex` and it opens
+
+#### Scenario: Name refused
+
+- GIVEN a name that is in use, or one that could leave the papers folder
+- WHEN the user creates a project with it
+- THEN nothing is created and the user is told why
+
 #### Scenario: Workspace found
 
 - GIVEN `~/papers/spin/papersmith.yaml`
@@ -139,3 +151,19 @@ The server MUST list the PaperSmith workspaces of the papers folder and the fold
 - GIVEN an open edit that cannot be saved
 - WHEN the user picks another project
 - THEN nothing moves and the rail says why
+
+### Requirement: PaperSmith paper
+
+In a PaperSmith workspace the system MUST treat `paper/main.tex` as the main file, open it, and compile it. When it is missing, the system MUST ask before creating `paper/` the way PaperSmith's scaffold does, leaving every existing entry unchanged. The system MUST NOT let the editor or a save change, remove or add a line starting with `%% paper-writing block` in a `.tex` file that has such lines.
+
+#### Scenario: Missing paper
+
+- GIVEN a workspace without `paper/main.tex`
+- WHEN it opens and the user accepts
+- THEN `paper/main.tex`, `paper/refs.bib`, `paper/Figures/` and `paper/.gitkeep` exist, empty, and the main file is open
+
+#### Scenario: Marker kept
+
+- GIVEN `paper/main.tex` with block markers
+- WHEN a save would remove one
+- THEN the save is refused with a readable message and the file is unchanged
