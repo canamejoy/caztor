@@ -37,81 +37,50 @@
   --header-height: 2.5rem;
   --divider-size: 6px;
 
-  /* Light theme */
-  --color-bg: #eef0f3;
-  --color-surface: #ffffff;
-  --color-surface-muted: #f6f7f9;
-  --color-surface-hover: #eceff3;
-  --color-surface-selected: #e3ebfb;
-  --color-border: #d9dde3;
-  --color-border-strong: #b9c0ca;
-  --color-text: #1b2027;
-  --color-text-muted: #596473;
-  --color-text-on-accent: #ffffff;
-  --color-accent: #2557d6;
-  --color-accent-hover: #1d49b8;
-  --color-danger: #b42318;
-  --color-danger-surface: #fdecea;
-  --color-success: #1a7f4b;
-  --color-warning: #a8500a;
-  --color-warning-surface: #fdf0e0;
-  --color-backdrop: rgb(15 20 28 / 0.45);
-  --shadow-dialog: 0 12px 32px rgb(15 20 28 / 0.22);
+  /* Colors: light-dark() picks by the color-scheme below */
+  --color-bg: light-dark(#eef0f3, #101317);
+  --color-surface: light-dark(#ffffff, #181c22);
+  --color-surface-muted: light-dark(#f6f7f9, #1d2229);
+  --color-surface-hover: light-dark(#eceff3, #242a33);
+  --color-surface-selected: light-dark(#e3ebfb, #22345c);
+  --color-border: light-dark(#d9dde3, #2c333d);
+  --color-border-strong: light-dark(#b9c0ca, #424b58);
+  --color-text: light-dark(#1b2027, #e6e9ee);
+  --color-text-muted: light-dark(#596473, #98a3b3);
+  --color-text-on-accent: light-dark(#ffffff, #0c1220);
+  --color-accent: light-dark(#2557d6, #7ea6ff);
+  --color-accent-hover: light-dark(#1d49b8, #9bb9ff);
+  --color-danger: light-dark(#b42318, #ff8a80);
+  --color-danger-surface: light-dark(#fdecea, #3a1d1b);
+  --color-success: light-dark(#1a7f4b, #5fd197);
+  --color-warning: light-dark(#a8500a, #f0a766);
+  --color-warning-surface: light-dark(#fdf0e0, #3a2a17);
+  --color-backdrop: light-dark(rgb(15 20 28 / 0.45), rgb(0 0 0 / 0.6));
+  --shadow-dialog: light-dark(0 12px 32px rgb(15 20 28 / 0.22), 0 12px 32px rgb(0 0 0 / 0.55));
 
   /* Editor surface and syntax colors */
   --editor-font-size: 0.875rem;
   --editor-line-height: 1.6;
-  --editor-active-line: #f0f4fc;
-  --editor-selection: #b9d0fb;
-  --editor-selection-inactive: #dde3ee;
-  --editor-gutter-text: #7b8695;
-  --editor-added: #dff3e8;
-  --editor-removed: #fbe3e0;
-  --syntax-command: #1f4fc4;
-  --syntax-keyword: #7a35b5;
-  --syntax-comment: #66717f;
-  --syntax-string: #17703f;
-  --syntax-number: #a8500a;
-  --syntax-property: #0c6a82;
-  --syntax-bracket: #7a8493;
-  --syntax-variable: #8a3a63;
+  --editor-active-line: light-dark(#f0f4fc, #1e242d);
+  --editor-selection: light-dark(#b9d0fb, #2f4f8f);
+  --editor-selection-inactive: light-dark(#dde3ee, #29313d);
+  --editor-gutter-text: light-dark(#7b8695, #6f7b8c);
+  --editor-added: light-dark(#dff3e8, #1c3a2b);
+  --editor-removed: light-dark(#fbe3e0, #43211f);
+  --syntax-command: light-dark(#1f4fc4, #8db2ff);
+  --syntax-keyword: light-dark(#7a35b5, #c9a0f0);
+  --syntax-comment: light-dark(#66717f, #8793a4);
+  --syntax-string: light-dark(#17703f, #7fd6a2);
+  --syntax-number: light-dark(#a8500a, #f0a766);
+  --syntax-property: light-dark(#0c6a82, #6fcfe6);
+  --syntax-bracket: light-dark(#7a8493, #8a95a5);
+  --syntax-variable: light-dark(#8a3a63, #f09bc2);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: #101317;
-    --color-surface: #181c22;
-    --color-surface-muted: #1d2229;
-    --color-surface-hover: #242a33;
-    --color-surface-selected: #22345c;
-    --color-border: #2c333d;
-    --color-border-strong: #424b58;
-    --color-text: #e6e9ee;
-    --color-text-muted: #98a3b3;
-    --color-text-on-accent: #0c1220;
-    --color-accent: #7ea6ff;
-    --color-accent-hover: #9bb9ff;
-    --color-danger: #ff8a80;
-    --color-danger-surface: #3a1d1b;
-    --color-success: #5fd197;
-    --color-warning: #f0a766;
-    --color-warning-surface: #3a2a17;
-    --color-backdrop: rgb(0 0 0 / 0.6);
-    --shadow-dialog: 0 12px 32px rgb(0 0 0 / 0.55);
+:root[data-theme="light"] {
+  color-scheme: light;
+}
 
-    --editor-active-line: #1e242d;
-    --editor-selection: #2f4f8f;
-    --editor-selection-inactive: #29313d;
-    --editor-gutter-text: #6f7b8c;
-    --editor-added: #1c3a2b;
-    --editor-removed: #43211f;
-    --syntax-command: #8db2ff;
-    --syntax-keyword: #c9a0f0;
-    --syntax-comment: #8793a4;
-    --syntax-string: #7fd6a2;
-    --syntax-number: #f0a766;
-    --syntax-property: #6fcfe6;
-    --syntax-bracket: #8a95a5;
-    --syntax-variable: #f09bc2;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }

@@ -17,6 +17,8 @@ import { pdfjsEngine } from "../preview/engine-pdfjs.ts";
 import { createPrefsStore } from "../preview/prefs.ts";
 import { PreviewPane } from "../preview/PreviewPane.tsx";
 import type { StorageLike } from "../layout/storage.ts";
+import { createThemeStore, type ThemeStore } from "../theme/theme.ts";
+import { ThemeControl } from "../theme/ThemeControl.tsx";
 import "./App.css";
 
 interface AppProps {
@@ -26,12 +28,15 @@ interface AppProps {
   previewStorage?: StorageLike | null;
   /** Draws PDFs. Tests replace it; the default is PDF.js. */
   pdfEngine?: PdfEngine;
+  /** The chosen color theme. By default nothing is remembered. */
+  themeStore?: ThemeStore;
 }
 
 type Load = { state: "loading" } | { state: "failed"; message: string } | { state: "ready"; session: Session };
 
 /** The application frame: a slim header, the four-pane workspace and the first-use notice. */
-export function App({ api, layoutStore, previewStorage = null, pdfEngine = pdfjsEngine }: AppProps) {
+export function App({ api, layoutStore, previewStorage = null, pdfEngine = pdfjsEngine, themeStore }: AppProps) {
+  const [theme] = useState(() => themeStore ?? createThemeStore(null));
   const [load, setLoad] = useState<Load>({ state: "loading" });
 
   const open = useCallback(() => {
@@ -70,6 +75,7 @@ export function App({ api, layoutStore, previewStorage = null, pdfEngine = pdfjs
       layoutStore={layoutStore}
       previewStorage={previewStorage}
       pdfEngine={pdfEngine}
+      theme={theme}
       session={load.session}
       onAcknowledged={(settings) => setLoad({ state: "ready", session: { ...load.session, settings } })}
     />
@@ -81,12 +87,13 @@ interface ProjectProps {
   layoutStore: LayoutStore;
   previewStorage: StorageLike | null;
   pdfEngine: PdfEngine;
+  theme: ThemeStore;
   session: Session;
   onAcknowledged: (settings: Session["settings"]) => void;
 }
 
 /** An open project: the header, the panes and the first-use notice. */
-function Project({ api, layoutStore, previewStorage, pdfEngine, session: projectSession, onAcknowledged }: ProjectProps) {
+function Project({ api, layoutStore, previewStorage, pdfEngine, theme, session: projectSession, onAcknowledged }: ProjectProps) {
   const [session] = useState(() => new EditorSession({ api }));
   const editing = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [compiler] = useState(() => new CompileController({ api }));
@@ -158,6 +165,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, session: project
       <header className="app__bar">
         <span className="app__brand">Caztor</span>
         <span className="app__project">{projectSession.project.name}</span>
+        <ThemeControl store={theme} />
       </header>
       <main className="app__main">
         <Workspace

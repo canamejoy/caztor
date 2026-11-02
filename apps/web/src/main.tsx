@@ -4,6 +4,7 @@ import { App } from "./app/App.tsx";
 import { createApiClient } from "./api/client.ts";
 import { readLaunchToken } from "./api/token.ts";
 import { createLayoutStore } from "./layout/storage.ts";
+import { createThemeStore } from "./theme/theme.ts";
 import "./styles/tokens.css";
 import "./styles/base.css";
 
@@ -28,7 +29,7 @@ createRoot(root).render(
         This page was not opened through the Caztor server. Start Caztor with a project folder and open the address it prints.
       </p>
     ) : (
-      <App api={createApiClient({ token })} layoutStore={createLayoutStore(browserStorage())} previewStorage={browserStorage()} />
+      <App api={createApiClient({ token })} layoutStore={createLayoutStore(browserStorage())} previewStorage={browserStorage()} themeStore={createThemeStore(browserStorage())} />
     )}
   </StrictMode>,
 );
