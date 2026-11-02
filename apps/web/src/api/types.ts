@@ -18,7 +18,8 @@ export interface Capability {
 }
 
 export interface Session {
-  project: { name: string };
+  /** `id` changes every time a project is opened. */
+  project: { name: string; id?: string };
   engine: Capability;
   sandbox: Capability;
   settings: Settings;

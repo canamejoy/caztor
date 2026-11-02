@@ -1,4 +1,4 @@
-import { hashBytes, parseRelPath, RESERVED_ROOTS } from "@caztor/core";
+import { hashBytes, parseRelPath, RESERVED_ROOTS, secretFoldersBelow } from "@caztor/core";
 import type { ContentHash, FileChange, FileEntry, RelPath, Result, StoreError } from "@caztor/core";
 import { basename, codeOf, createLocator, dirname, failure, fromFsError, joinPath } from "./containment.ts";
 import type { Clock, DirectoryWatcher, FileSystem } from "./infra.ts";
@@ -115,6 +115,14 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
       if (codeOf(error) === "ENOENT") return false;
       throw error;
     }
+  }
+
+  /** Moving or deleting a folder would take along any hidden secrets it holds, which the user cannot see. */
+  async function holdsSecrets(path: string, real: string): Promise<boolean> {
+    for (const below of secretFoldersBelow(path)) {
+      if (await fs.lstat(`${real}/${below}`).then(() => true, () => false)) return true;
+    }
+    return false;
   }
 
   async function walk(dir: string, prefix: string, hideAgents: boolean, out: FileEntry[]): Promise<void> {
@@ -285,6 +293,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     async rename(from, to) {
       const source = await locate(from, false);
       if (!source.ok) return source;
+      if (await holdsSecrets(from, source.value)) return failure("hidden", from);
       const destination = await locate(to, false);
       if (!destination.ok) return destination;
       if (to.startsWith(`${from}/`)) return failure("invalid_path", to);
@@ -315,6 +324,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
     async remove(path, opts) {
       const located = await locate(path, false);
       if (!located.ok) return located;
+      if (await holdsSecrets(path, located.value)) return failure("hidden", path);
       const target = located.value;
       return withLocks([target], async () => {
         try {

@@ -23,11 +23,15 @@ export class ApiError extends Error {
   }
 }
 
+const PROJECT_HEADER = "X-Caztor-Project";
+
 export interface ApiClientOptions {
   token: string;
   fetch?: typeof fetch;
   /** Pause between reconnection attempts. Tests replace it. */
   wait?: (ms: number) => Promise<void>;
+  /** The server moved to another project, so this page must start again. */
+  onProjectChanged?: () => void;
 }
 
 const FIRST_RETRY_MS = 1000;
@@ -69,8 +73,11 @@ async function toApiError(response: Response): Promise<ApiError> {
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
+  /** The project this page opened: a request for it is refused once the server has moved, so it cannot land in another project. */
+  let projectId: string | undefined;
+
   async function send(method: string, url: string, body?: { type: string; data: BodyInit }): Promise<Response> {
-    const headers: Record<string, string> = { [TOKEN_HEADER]: options.token };
+    const headers: Record<string, string> = { [TOKEN_HEADER]: options.token, ...(projectId === undefined ? {} : { [PROJECT_HEADER]: projectId }) };
     // The server requires a content type on every non-GET request, DELETE included.
     if (method !== "GET") headers["Content-Type"] = body?.type ?? "application/json";
     let response: Response;
@@ -81,7 +88,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     } catch {
       throw new ApiError({ status: 0, code: "network", message: "Cannot reach the Caztor server. Check that it is still running." });
     }
-    if (!response.ok) throw await toApiError(response);
+    if (!response.ok) {
+      const error = await toApiError(response);
+      if (error.code === "project_changed") options.onProjectChanged?.();
+      throw error;
+    }
     return response;
   }
 
@@ -120,7 +131,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   }
 
   async function streamTurn(request: TurnStreamRequest, onEvent: (event: TurnEvent, seq: number | null) => void, signal: AbortSignal, onOpen?: () => void): Promise<void> {
-    const headers: Record<string, string> = { [TOKEN_HEADER]: options.token, Accept: "text/event-stream" };
+    const headers: Record<string, string> = { [TOKEN_HEADER]: options.token, ...(projectId === undefined ? {} : { [PROJECT_HEADER]: projectId }), Accept: "text/event-stream" };
     const init: RequestInit = { headers, signal };
     let url = "/api/chat/turns/current";
     if (request.kind === "start") {
@@ -167,7 +178,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const query = (params: Record<string, string>) => new URLSearchParams(params).toString().replaceAll("+", "%20");
 
   return {
-    getSession: () => request<Session>("GET", "/api/session"),
+    getSession: async () => {
+      const session = await request<Session>("GET", "/api/session");
+      projectId = session.project.id;
+      return session;
+    },
     listProjects: async () => (await request<{ projects: ProjectEntry[] }>("GET", "/api/projects")).projects,
     openProject: async (path) => (await request<{ projects: ProjectEntry[] }>("POST", "/api/projects/open", json({ path }))).projects,
     patchSettings: async (patch) => (await request<{ settings: Settings }>("PATCH", "/api/settings", json(patch))).settings,

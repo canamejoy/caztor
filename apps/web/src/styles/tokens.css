@@ -56,7 +56,8 @@
   --color-warning: light-dark(#a8500a, #f0a766);
   --color-warning-surface: light-dark(#fdf0e0, #3a2a17);
   --color-backdrop: light-dark(rgb(15 20 28 / 0.45), rgb(0 0 0 / 0.6));
-  --shadow-dialog: light-dark(0 12px 32px rgb(15 20 28 / 0.22), 0 12px 32px rgb(0 0 0 / 0.55));
+  --shadow-dialog-color: light-dark(rgb(15 20 28 / 0.22), rgb(0 0 0 / 0.55));
+  --shadow-dialog: 0 12px 32px var(--shadow-dialog-color);
 
   /* Editor surface and syntax colors */
   --editor-font-size: 0.875rem;

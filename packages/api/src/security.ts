@@ -13,6 +13,8 @@ export interface SecurityConfig {
   allowedHosts: readonly string[];
   /** Exact `Origin` values, fixed at startup (for example `http://127.0.0.1:4173`). Never derived from a request. */
   allowedOrigins: readonly string[];
+  /** The open project. A request naming another one was meant for the project open before, so it is refused. */
+  projectId?: string;
   /** Route that receives raw uploads. Defaults to `/api/files/upload`. */
   uploadPath?: string;
 }
@@ -41,6 +43,8 @@ export const MIN_TOKEN_LENGTH = 16;
 function isApiPath(path: string): boolean {
   return path === "/api" || path.startsWith("/api/");
 }
+
+const PROJECT_HEADER = "x-caztor-project";
 
 function reject(status: 401 | 403 | 405 | 413 | 415, error: string): Response {
   return Response.json({ error }, { status });
@@ -102,6 +106,12 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
     await next();
   };
 
+  const project: MiddlewareHandler = async (c, next) => {
+    const named = c.req.header(PROJECT_HEADER);
+    if (named !== undefined && config.projectId !== undefined && named !== config.projectId) return Response.json({ error: "project_changed", message: "Caztor moved to another project, so this page is starting again." }, { status: 409 });
+    await next();
+  };
+
   const contentType: MiddlewareHandler = async (c, next) => {
     if (!SAFE_METHODS.has(c.req.method)) {
       const expected = c.req.path === uploadPath ? "application/octet-stream" : "application/json";
@@ -115,5 +125,5 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
     return bodyLimit({ maxSize, onError: () => reject(413, "body_too_large") })(c, next);
   };
 
-  return [headers, host, origin, preflight, readOnlyOutsideApi, api(token), api(contentType), api(size)];
+  return [headers, host, origin, preflight, readOnlyOutsideApi, api(token), api(project), api(contentType), api(size)];
 }

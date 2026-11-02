@@ -1,4 +1,4 @@
-import { parseRelPath } from "@caztor/core";
+import { parseSnapshotPath } from "@caztor/core";
 import type { ContentHash, RelPath } from "@caztor/core";
 
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
@@ -78,7 +78,7 @@ function parseFile(value: unknown): ManifestFile | null {
 function parseChange(value: unknown): StoredChange | null {
   if (!isRecord(value)) return null;
   const { path, change, beforeHash, afterHash, beforeMode, afterMode, afterSignature, undoable, mixed } = value;
-  if (typeof path !== "string" || !parseRelPath(path).ok) return null;
+  if (typeof path !== "string" || !parseSnapshotPath(path).ok) return null;
   if (change !== "created" && change !== "modified" && change !== "deleted") return null;
   if (!isNullableHash(beforeHash) || !isNullableHash(afterHash)) return null;
   if (!isNullableMode(beforeMode) || !isNullableMode(afterMode)) return null;
@@ -92,14 +92,14 @@ function parseFolders(value: unknown): RelPath[] | null {
   if (!Array.isArray(value)) return null;
   const seen = new Set<string>();
   for (const dir of value) {
-    if (typeof dir !== "string" || !parseRelPath(dir).ok || seen.has(dir)) return null;
+    if (typeof dir !== "string" || !parseSnapshotPath(dir).ok || seen.has(dir)) return null;
     seen.add(dir);
   }
   return value as RelPath[];
 }
 
 /**
- * Reads a manifest from disk. The file is untrusted: every path is validated with `parseRelPath` (so `../`, absolute
+ * Reads a manifest from disk. The file is untrusted: every path is validated with `parseSnapshotPath` (so `../`, absolute
  * paths and reserved folders are refused), and one invalid entry rejects the whole manifest rather than being
  * dropped, so a tampered file can never be partly applied. Returns null when anything is wrong.
  */
@@ -121,7 +121,7 @@ export function parseManifest(text: string, expectedId: string): Manifest | null
   const parsedFiles = new Map<RelPath, ManifestFile>();
   for (const [path, entry] of Object.entries(files)) {
     const file = parseFile(entry);
-    if (!parseRelPath(path).ok || file === null) return null;
+    if (!parseSnapshotPath(path).ok || file === null) return null;
     parsedFiles.set(path as RelPath, file);
   }
   const parsedDirs = parseFolders(dirs);

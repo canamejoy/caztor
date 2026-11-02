@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError, createApiClient } from "./client.ts";
 import type { TurnEvent } from "./types.ts";
 
@@ -180,5 +180,28 @@ describe("sign-in mode and keys", () => {
   it("fails with the server's readable message, which holds no key", async () => {
     const { api } = clientWith(() => new Response(JSON.stringify({ error: "invalid_key", message: "A key can use only printable ASCII characters, without spaces." }), { status: 400 }));
     await expect(api.saveCredential("claude", "bad key")).rejects.toMatchObject({ code: "invalid_key", message: "A key can use only printable ASCII characters, without spaces." });
+  });
+});
+
+describe("the project a page opened", () => {
+  it("is named on later requests, and a refusal says the server moved on", async () => {
+    const seen: Array<string | null> = [];
+    const onProjectChanged = vi.fn();
+    const answers = [
+      new Response(JSON.stringify({ project: { name: "a", id: "p1" }, engine: {}, sandbox: {}, settings: {} })),
+      new Response(JSON.stringify({ error: "project_changed", message: "Moved." }), { status: 409 }),
+    ];
+    const api = createApiClient({
+      token: "t",
+      onProjectChanged,
+      fetch: (async (_url: unknown, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("x-caztor-project"));
+        return answers.shift()!;
+      }) as typeof fetch,
+    });
+    await api.getSession();
+    await expect(api.listFiles()).rejects.toMatchObject({ code: "project_changed" });
+    expect(seen).toEqual([null, "p1"]);
+    expect(onProjectChanged).toHaveBeenCalledTimes(1);
   });
 });

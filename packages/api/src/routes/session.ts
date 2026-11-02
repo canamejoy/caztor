@@ -59,7 +59,7 @@ export function sessionRoutes(app: Hono, deps: ApiDeps): void {
   app.get("/api/session", async (c: Context) => {
     const state = await deps.state.load();
     return c.json({
-      project: { name: deps.projectName },
+      project: { name: deps.projectName, ...(deps.projectId === undefined ? {} : { id: deps.projectId }) },
       engine: await probe(deps.engine, "No LaTeX engine is configured."),
       sandbox: await probe(deps.sandbox),
       settings: settingsOf(state),

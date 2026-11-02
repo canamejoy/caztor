@@ -48,6 +48,14 @@ try {
   await page.emulateMedia({ colorScheme: "dark" });
   await theme.selectOption("light");
   check("a manual light theme beats a dark system", (await background()) === light, await background());
+  const shadow = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("div"));
+    probe.style.boxShadow = "var(--shadow-dialog)";
+    const value = getComputedStyle(probe).boxShadow;
+    probe.remove();
+    return value;
+  });
+  check("the dialog shadow is a real shadow", shadow !== "none" && shadow !== "", shadow);
   await theme.selectOption("system");
   check("no console errors", problems.length === 0, problems.join("; "));
 } finally {

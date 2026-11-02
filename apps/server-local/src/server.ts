@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import {
   createNodeSpawner,
@@ -154,9 +155,11 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     },
     ...(options.agentsDir === undefined ? {} : { agentsDir: options.agentsDir }),
   });
+  const projectId = randomUUID();
   const built = createApp(
     {
       projectName: basename(root),
+      projectId,
       store,
       state,
       events,
@@ -168,7 +171,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
       projects: shared.projects,
       ...(credentials === undefined ? {} : { credentials }),
     },
-    { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`) },
+    { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`), projectId },
   );
   registerStatic(built, { webRoot: options.webRoot, fs: options.fs, token });
   // Changes made outside the editor (an agent, another program) reach the browser as `file_changed` events.
@@ -217,16 +220,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     } catch (error) {
       return { ok: false, error: { code: "not_found", message: error instanceof Error ? error.message : "The folder does not exist." } };
     }
-    // Caztor writes its own files in a project and lists all of it, so these two are never a project.
+    // Caztor writes its own files in a project and shows all of it, so the home folder, what holds it, and its hidden folders are never a project.
     const realHome = home === undefined ? null : await options.fs.realpath(home).catch(() => null);
-    if (next === "/" || next === realHome) return { ok: false, error: { code: "folder_refused", message: "Open a project folder, not your home or root folder." } };
+    const holdsHome = next === "/" || (realHome !== null && (realHome === next || realHome.startsWith(`${next}/`)));
+    const hiddenInHome = realHome !== null && next.startsWith(`${realHome}/`) && next.slice(realHome.length + 1).split("/").some((part) => part.startsWith("."));
+    if (holdsHome || hiddenInHome) return { ok: false, error: { code: "folder_refused", message: "Open a project folder, not your home, root or a hidden folder." } };
     const current = runtime;
     if (current === undefined || next === current.root) return { ok: true, value: undefined };
     if (current.turnRunning()) return { ok: false, error: { code: "turn_running", message: "Stop the running turn before opening another project." } };
     runtime = createProjectRuntime(next, shared);
-    await current.close();
-    await catalog.remember(next);
+    // Pages hear first, so none keeps working on the folder that is closing.
     events.publish("project_changed", { name: basename(next) });
+    await catalog.remember(next);
+    await current.close().catch(() => {});
     return { ok: true, value: undefined };
   }
 
@@ -264,6 +270,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return runtime?.root ?? root;
     },
     close: async () => {
+      await switching.catch(() => {});
       await runtime?.close();
       await listener.close();
     },

@@ -30,6 +30,10 @@ const valid = (overrides: Record<string, unknown> = {}) =>
   });
 
 describe("snapshot manifest parsing", () => {
+  it.each([".env", ".env.local", ".mcp.json", ".papersmith/config.json", ".pi/x"])("stays readable when an older snapshot holds %s", (path) => {
+    expect(parseManifest(valid({ files: { [path]: file } }), "t1")?.files.has(path as never)).toBe(true);
+  });
+
   it("round-trips a valid manifest", () => {
     const parsed = parseManifest(valid({ changes: [change] }), "t1");
     expect(parsed).not.toBeNull();

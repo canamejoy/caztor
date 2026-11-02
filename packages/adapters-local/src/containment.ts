@@ -1,4 +1,4 @@
-import { parseRelPath, RESERVED_ROOTS } from "@caztor/core";
+import { isSecretPath, parseRelPath, RESERVED_ROOTS } from "@caztor/core";
 import type { Result, StoreError } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 
@@ -116,8 +116,11 @@ export function createLocator(options: LocatorOptions) {
     if (!resolved.ok) return failure(resolved.error, input);
     const real = followFinal ? resolved.value : joinPath(resolved.value, basename(full));
     if (real !== rootReal && !real.startsWith(`${rootReal}/`)) return failure("outside_root", input);
-    const first = real.slice(rootReal.length + 1).split("/")[0] ?? "";
+    const relative = real.slice(rootReal.length + 1);
+    const first = relative.split("/")[0] ?? "";
     if (reserved.includes(first.toLowerCase())) return failure("hidden", input);
+    // Checked on the real path too, so a link cannot lead into it. Callers that name their own roots are outside the file API.
+    if (options.reservedRoots === undefined && isSecretPath(relative)) return failure("hidden", input);
     return { ok: true, value: real };
   };
 }

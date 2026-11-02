@@ -1,4 +1,4 @@
-import { hashBytes, parseRelPath } from "@caztor/core";
+import { hashBytes, isSecretPath, parseSnapshotPath } from "@caztor/core";
 import type { ChangedFile, ContentHash, RelPath, RestoreResult, Result, SnapshotPort, UserWrite } from "@caztor/core";
 import { codeOf, joinPath } from "./containment.ts";
 import type { Clock, FileSystem, FsStats } from "./infra.ts";
@@ -32,7 +32,7 @@ const RACY_WINDOW_MS = 2000;
 /** Folders left out wherever they appear. */
 const EXCLUDED_ANYWHERE = [".git", "node_modules"];
 /** Folders left out at the top of the project: internal state and the provisioned agent folders. */
-const EXCLUDED_AT_ROOT = [".caztor", ".claude", ".opencode", ".agents"];
+const EXCLUDED_AT_ROOT = [".caztor", ".claude", ".opencode", ".agents", ".papersmith", ".pi"];
 
 /** A restored file never gets setuid, setgid or sticky from a manifest, whatever it says. */
 const PERMISSION_BITS = 0o777;
@@ -174,7 +174,7 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
           out.unreadable.push(path as RelPath);
           continue;
         }
-        if (!parseRelPath(path).ok) continue;
+        if (!parseSnapshotPath(path).ok || isSecretPath(path)) continue;
         if (entry.isDirectory()) {
           out.dirs.push(path as RelPath);
           await visit(full, `${path}/`);

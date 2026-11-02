@@ -48,11 +48,11 @@ async function open(options: { runners?: Partial<Record<"claude", AgentRunnerPor
     ...(options.runners === undefined ? {} : { runners: options.runners }),
   });
   const host = `127.0.0.1:${server.port}`;
-  const call = async (method: string, path: string, body?: unknown, token: string = server.token) =>
+  const call = async (method: string, path: string, body?: unknown, token: string = server.token, project?: string) =>
     handlers[0]!(
       new Request(`http://${host}${path}`, {
         method,
-        headers: { host, "x-caztor-token": token, ...(method === "GET" ? {} : { origin: `http://${host}`, "content-type": "application/json" }) },
+        headers: { host, "x-caztor-token": token, ...(project === undefined ? {} : { "x-caztor-project": project }), ...(method === "GET" ? {} : { origin: `http://${host}`, "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
     );
@@ -123,6 +123,32 @@ describe("switching projects", () => {
     expect((await call("POST", "/api/projects/open", { path: join(first, "first.tex") })).status).toBe(404);
     expect((await call("POST", "/api/projects/open", { path: "~/papers/spin" })).status).toBe(200);
     expect(server.root).toBe(paper);
+    await server.close();
+  });
+
+  it("refuses a parent of the home folder and a hidden folder inside it", async () => {
+    const { server, call, home, names } = await open();
+    mkdirSync(join(home, ".ssh"));
+    expect((await call("POST", "/api/projects/open", { path: join(home, "..") })).status).toBe(403);
+    expect((await call("POST", "/api/projects/open", { path: "~/.ssh" })).status).toBe(403);
+    expect(await names()).toContain("first.tex");
+    await server.close();
+  });
+
+  it("refuses a request meant for the project that was open before, and tells it apart from a current one", async () => {
+    const { server, call, paper, first } = await open();
+    const session = (await (await call("GET", "/api/session")).json()) as { project: { id: string } };
+    await call("POST", "/api/projects/open", { path: paper });
+    const before = await nodeFileSystem.readFile(join(paper, "paper", "main.tex"));
+    const stale = await call("PUT", "/api/files/content?path=paper/main.tex", { content: "meant for the other", baseHash: null }, undefined, session.project.id);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: "project_changed", message: expect.any(String) });
+    expect(await nodeFileSystem.readFile(join(paper, "paper", "main.tex"))).toEqual(before);
+
+    const current = (await (await call("GET", "/api/session")).json()) as { project: { id: string } };
+    expect(current.project.id).not.toBe(session.project.id);
+    expect((await call("GET", "/api/files", undefined, undefined, current.project.id)).status).toBe(200);
+    expect(first).toBeTruthy();
     await server.close();
   });
 

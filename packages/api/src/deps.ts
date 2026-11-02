@@ -46,6 +46,8 @@ export interface ProjectOpenError {
 export interface ApiDeps {
   /** Shown as the project name; the folder name, never a full path. */
   projectName: string;
+  /** Changes every time a project is opened, so the browser can name the project it means. */
+  projectId?: string;
   store: FileStore;
   state: StatePort;
   /** Where file and compile events are published for the SSE stream. */
