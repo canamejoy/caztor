@@ -46,6 +46,12 @@ export const CLAUDE_ACCOUNT_NAMES: readonly string[] = ["CLAUDE_CODE_OAUTH_TOKEN
  * the server was started with one exported, so a subscription is not silently overridden. Api mode passes the stored key
  * and neither the OAuth token nor the server's Anthropic variables.
  */
+/**
+ * Claude Code has no command that lists its models. These are the aliases its `--help` names, each always the latest
+ * model of its family; a full model name can still be set with `/model <name>`.
+ */
+export const CLAUDE_MODEL_ALIASES = ["fable", "opus", "sonnet"] as const;
+
 export function buildClaudeEnv(parent: Readonly<Record<string, string | undefined>>, mode: AuthMode = "account", key?: string): Record<string, string> {
   const env: Record<string, string> = {};
   const names = mode === "api" ? [...CLAUDE_ENV_NAMES, "CLAUDE_CONFIG_DIR"] : [...CLAUDE_ENV_NAMES, ...CLAUDE_ACCOUNT_NAMES];
@@ -211,6 +217,7 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
         installed: true,
         version: version.join("."),
         requiresModel: false,
+        models: [...CLAUDE_MODEL_ALIASES],
         ...(isOlder(version, CLAUDE_TESTED_VERSION) ? { versionWarning: `Caztor was tested with Claude Code ${CLAUDE_TESTED_VERSION} or newer; this version may behave differently.` } : {}),
       };
     },

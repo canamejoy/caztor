@@ -397,7 +397,7 @@ describe("detection", () => {
 
   it("reports the version from claude --version", async () => {
     const { t, status } = await probe({ stdout: ["2.1.304 (Claude Code)\n"], exit: ok });
-    expect(status).toEqual({ provider: "claude", installed: true, version: "2.1.304", requiresModel: false });
+    expect(status).toEqual({ provider: "claude", installed: true, version: "2.1.304", requiresModel: false, models: ["fable", "opus", "sonnet"] });
     expect(t.spawner.calls[0]).toMatchObject({ file: BINARY, args: ["--version"], cwd: ROOT });
     expect(CLAUDE_TESTED_VERSION).toBe("2.1.296");
   });
