@@ -3,6 +3,7 @@ import type { ProjectState } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
+import { userOf } from "../users.ts";
 
 const BOOLEAN_SETTINGS = ["stopOnFirstError", "autoCompile", "sandboxedCompile", "disclosureAcknowledged"] as const;
 type SettingsPatch = Partial<Pick<ProjectState, (typeof BOOLEAN_SETTINGS)[number] | "mainFile">>;
@@ -59,8 +60,10 @@ export function sessionRoutes(app: Hono, deps: ApiDeps): void {
   app.get("/api/session", async (c: Context) => {
     const state = await deps.state.load();
     const papersmith = (await deps.papersmith?.status()) ?? null;
+    const user = userOf(c);
     return c.json({
       ...(papersmith === null ? {} : { papersmith }),
+      ...(user === null ? {} : { user }),
       project: { name: deps.projectName, ...(deps.projectId === undefined ? {} : { id: deps.projectId }) },
       engine: await probe(deps.engine, "No LaTeX engine is configured."),
       sandbox: await probe(deps.sandbox),

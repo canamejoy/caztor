@@ -22,6 +22,7 @@ describe("GET /api/session", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(await response.json()).toEqual({
+      user: { id: "host", name: "Host", role: "host" },
       project: { name: h.deps.projectName },
       engine: { available: false, reason: "No LaTeX engine is configured." },
       sandbox: { available: false },

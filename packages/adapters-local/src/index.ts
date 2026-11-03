@@ -40,3 +40,5 @@ export { createProjectCatalog, papersDirOf } from "./project-catalog.ts";
 export type { ProjectCatalog, ProjectCatalogOptions } from "./project-catalog.ts";
 export { createCredentialStore, credentialConfigHome, credentialPaths } from "./credential-store.ts";
 export type { CredentialStoreOptions } from "./credential-store.ts";
+export { createUserStore, hashSecret, HOST_USER_ID, INVITE_TTL_MS, userStorePaths } from "./user-store.ts";
+export type { UserRole, UserStore, UserStoreError, UserStoreOptions, UserView } from "./user-store.ts";

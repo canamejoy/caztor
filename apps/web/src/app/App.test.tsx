@@ -505,3 +505,32 @@ describe("App", () => {
     });
   });
 });
+
+describe("App and who is signed in", () => {
+  it("shows the host's name and a Collaborators dialog", async () => {
+    const fake = createFakeApi({ user: { id: "host", name: "Host", role: "host" }, settings: { disclosureAcknowledged: true } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    expect(await screen.findByText("Host", { selector: ".app__user" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Collaborators" }));
+    expect(await screen.findByRole("dialog", { name: "Collaborators" })).toBeInTheDocument();
+    expect(fake.calls).toContain("listCollaborators");
+  });
+
+  it("shows a collaborator's name, no Collaborators button, and no chat yet", async () => {
+    const fake = createFakeApi({ user: { id: "u1", name: "Ana", role: "collaborator" }, settings: { disclosureAcknowledged: true } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    expect(await screen.findByText("Ana", { selector: ".app__user" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Collaborators" })).toBeNull();
+    expect(await screen.findByText(/Collaborator chat is not available yet/)).toBeInTheDocument();
+    expect(fake.calls).not.toContain("listProviders");
+  });
+
+  it("keeps the header as before when the server names no user", async () => {
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: true } });
+    const { container } = render(<App api={fake.api} layoutStore={layoutStore()} />);
+    await screen.findByText("thesis");
+    expect(container.querySelector(".app__user")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collaborators" })).toBeNull();
+    await waitFor(() => expect(fake.calls).toContain("listProviders"));
+  });
+});

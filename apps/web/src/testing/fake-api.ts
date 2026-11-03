@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, ProjectEntry, ChatHistory, CompileResult, CompileStatusReport, FileEntry, KeyStatus, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
+import type { ApiClient, Collaborator, SessionUser, ProjectEntry, ChatHistory, CompileResult, CompileStatusReport, FileEntry, KeyStatus, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
 
 export interface FakeApiInit {
   projectName?: string;
@@ -22,6 +22,11 @@ export interface FakeApiInit {
   papersmith?: { main: string; exists: boolean };
   /** Why the server refuses to open a project. */
   openProjectError?: string;
+  /** Who the page is signed in as; absent like an older server. */
+  user?: SessionUser;
+  collaborators?: Collaborator[];
+  /** The readable message an invite is refused with. */
+  inviteError?: string;
 }
 
 /** The chat side of the fake, driven by hand: a test decides which events a turn sends and when its stream ends or drops. */
@@ -240,7 +245,30 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
   const missing = (path: string) => apiError("not_found", `"${path}" was not found.`, 404, path);
   const exists = (path: string) => apiError("exists", `"${path}" already exists. Choose another name.`, 409, path);
 
+  let collaborators = [...(init.collaborators ?? [])];
+  let invites = 0;
+
   const api: ApiClient = {
+    async listCollaborators() {
+      await begin("listCollaborators");
+      return collaborators.map((entry) => ({ ...entry }));
+    },
+    async inviteCollaborator(name) {
+      await begin(`inviteCollaborator ${name}`);
+      if (init.inviteError !== undefined) throw apiError("not_exposed", init.inviteError, 409);
+      invites += 1;
+      let user = collaborators.find((entry) => entry.name === name);
+      if (user === undefined) {
+        user = { id: `u${invites}`, name, role: "collaborator", createdAt: 0, sessions: 0, pendingInvites: 0 };
+        collaborators.push(user);
+      }
+      user.pendingInvites += 1;
+      return { user: { ...user }, link: `https://box.ts.net/invite/code${invites}`, expiresAt: 604_800_000 };
+    },
+    async revokeCollaborator(id) {
+      await begin(`revokeCollaborator ${id}`);
+      collaborators = collaborators.filter((entry) => entry.id !== id);
+    },
     listProjects: async () => (calls.push("listProjects"), init.projects ?? []),
     async scaffoldPaper() {
       calls.push("scaffoldPaper");
@@ -261,6 +289,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     async getSession(): Promise<Session> {
       await begin("getSession");
       return {
+        ...(init.user === undefined ? {} : { user: { ...init.user } }),
         project: { name: init.projectName ?? "thesis" },
         ...(init.papersmith === undefined ? {} : { papersmith: { ...init.papersmith } }),
         engine: init.engineAvailable === false ? { available: false, ...(init.engineReason === undefined ? {} : { reason: init.engineReason }) } : { available: true, version: "0.17.0" },

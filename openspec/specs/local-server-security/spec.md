@@ -8,17 +8,23 @@ Protecting the local server and the user's machine from other processes and web 
 
 ### Requirement: Loopback bind
 
-The server MUST listen on loopback interfaces only.
+The server MUST listen on loopback interfaces only, unless the host starts it with an explicit `--host` address and at least one `--public-name`. Binding beyond loopback without a public name MUST be refused at start.
 
 #### Scenario: Non-loopback address
 
-- GIVEN the server is running
+- GIVEN the server is running without `--host`
 - WHEN a connection is attempted via a non-loopback address
 - THEN it is refused
 
+#### Scenario: Exposed without a name
+
+- GIVEN `--host 0.0.0.0` and no public name
+- WHEN the server starts
+- THEN it refuses to start with a message naming `--public-name`, and nothing is bound
+
 ### Requirement: Host and Origin allowlists
 
-The server MUST reject requests whose Host header is not on a fixed allowlist, and requests carrying an Origin not on a fixed allowlist.
+The server MUST reject requests whose Host header is not on a fixed allowlist, and requests carrying an Origin not on a fixed allowlist. The allowlists hold the loopback authority and the public names given at start (`http://` origins, or `https://` with `--secure`); they are never derived from a request.
 
 #### Scenario: Rebinding attempt
 
@@ -137,3 +143,44 @@ Credential routes MUST accept a key only through a JSON body, MUST require the l
 - GIVEN a stored key
 - WHEN any GET, error path or malformed request touches a credential route
 - THEN no response body, header or log line contains the key
+
+### Requirement: Collaborator sessions
+
+A collaborator MUST sign in only through a one-time invite link the host creates, and MUST NEVER receive the host's launch token. The users store MUST live outside every project, MUST be readable by the owner only, and MUST hold only SHA-256 hashes of session secrets and invite codes.
+
+#### Scenario: Invite redeemed once
+
+- GIVEN an invite link created by the host, valid for 7 days
+- WHEN it is opened
+- THEN an HttpOnly, SameSite=Strict session cookie is set (`Secure` with `--secure` or https) and the page moves on to the app
+- AND opening it again, after expiry, or with an unknown code shows the same refusal page without a cookie
+
+#### Scenario: Page token per person
+
+- GIVEN a browser with a collaborator's session cookie
+- WHEN it loads the app page
+- THEN the page carries that session's own token, not the launch token, and API requests pass only with the cookie and that token together
+
+#### Scenario: No session on an exposed server
+
+- GIVEN a server started with a public name
+- WHEN a browser without a session loads the app page, even through loopback
+- THEN it gets a page asking for an invite link, with no app and no token; the host signs in once with the host link printed at start
+
+#### Scenario: Host-only management
+
+- GIVEN a collaborator's session
+- WHEN it calls `/api/users`, creates an invite, revokes someone, starts a chat turn or touches providers or keys
+- THEN it is refused with 403, and files and compile keep working
+
+#### Scenario: Revoke
+
+- GIVEN a collaborator signed in on a browser
+- WHEN the host revokes them
+- THEN their next request and page load are treated as having no session
+
+#### Scenario: Guessing
+
+- GIVEN one remote address
+- WHEN it tries more than 20 invite links, or fails more than 20 cookie checks, in a minute
+- THEN further tries are refused with 429 until the minute passes

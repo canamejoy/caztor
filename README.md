@@ -182,7 +182,48 @@ It can write only `.caztor/build` and the cache. It sees a private `/tmp` and no
 
 ## The local server's security model
 
-The server accepts connections only on `127.0.0.1`. Every `/api` request must carry a launch token (32 random bytes made at startup, kept in memory and handed to the page inside `index.html`), the `Host` header must be the loopback address with the server's port, and a request with an `Origin` must come from that address. State-changing requests must be JSON (uploads: `application/octet-stream`). There are no CORS headers, and the page is served with a strict Content-Security-Policy. A web page on another site cannot call the server, but any program running as your user can read the printed address and the page.
+Unless you share it (next section), the server accepts connections only on `127.0.0.1`. Every `/api` request must carry a launch token (32 random bytes made at startup, kept in memory and handed to the page inside `index.html`), the `Host` header must be the loopback address with the server's port, and a request with an `Origin` must come from that address. State-changing requests must be JSON (uploads: `application/octet-stream`). There are no CORS headers, and the page is served with a strict Content-Security-Policy. A web page on another site cannot call the server, but any program running as your user can read the printed address and the page.
+
+## Sharing with collaborators (first version)
+
+Collaborators use only a browser: you send each person a one-time invite link, and opening it signs that browser in. Without the options below nothing changes: Caztor listens on loopback and your own browser works as before.
+
+**Start Caztor reachable.** The recommended way is [Tailscale](https://tailscale.com): only devices on your tailnet can reach it, and `tailscale serve` adds HTTPS with your machine's MagicDNS name.
+
+```sh
+# Caztor stays on loopback; tailscale serve fronts it with HTTPS on your MagicDNS name.
+tailscale serve --bg 4317
+npm start -- path/to/project --public-name box.tail1234.ts.net --secure
+```
+
+Without a proxy, bind an address yourself, and name every host name collaborators type (with the port when it is not 80):
+
+```sh
+npm start -- path/to/project --host 100.101.102.103 --public-name box.tail1234.ts.net:4317
+```
+
+- `--host <address>` (`CAZTOR_HOST`): the IP address to bind, `127.0.0.1` by default. Anything but loopback is refused without a public name.
+- `--public-name <name[:port]>` (`CAZTOR_PUBLIC_NAME`, comma separated; repeatable): the names allowed in `Host` and `Origin` besides loopback. Invite links use the first one.
+- `--secure` (`CAZTOR_SECURE=1`): a TLS proxy fronts Caztor, so cookies get `Secure` and links and allowed origins use `https://`.
+
+**Sign yourself in.** Once a public name is set, a browser without a session gets only "Ask the host for an invite link", even on `127.0.0.1`, because a proxy such as `tailscale serve` reaches Caztor through loopback too. At start Caztor prints a host link (`http://127.0.0.1:4317/host/...`): open it once and that browser is the host. It works once per launch; restart Caztor for a new one.
+
+**Invite and revoke.** In the app, the **Collaborators** button in the header lists people, makes an invite link with a copy button, and revokes. Or from a terminal, with the same public name and `--secure` as the server:
+
+```sh
+npm start -- invite "Ana" --public-name box.tail1234.ts.net --secure
+npm start -- users
+npm start -- revoke <id>
+```
+
+The commands change the users store directly (under a lock); the running server reads it on every check, so a revoke signs the person out at once. An invite link works once, for 7 days, and inviting the same name again adds another browser for that person. Send it where nothing opens links for a preview, or the preview uses it up; then make a new one. A folder named `invite`, `users` or `revoke` is opened as `./invite`.
+
+**What is stored.** `<config>/caztor/users.json` (next to the key store, `~/.config/caztor` by default), mode 600 in a 700 folder: names, roles and SHA-256 hashes of session secrets and invite codes, never the raw values. A session cookie is HttpOnly and SameSite=Strict, and its page carries a token of its own, never your launch token. Twenty invite attempts or twenty failed cookie checks per address and minute, then Caztor answers 429.
+
+**What is shared, and what is not yet.**
+
+- Shared: the projects in the navigator, files, compile and project settings. A collaborator cannot open a folder that is not in the project list.
+- Not built yet: per-person chat, agent sessions, provider choices, keys and logins, a private folder per person, and a sandbox for their turns. Until then a collaborator's agents would run with your agents and logins, so **collaborator chat turns are refused** ("Collaborator chat is not available yet"), as are the provider and key routes. Only you chat.
 
 ## Tests
 

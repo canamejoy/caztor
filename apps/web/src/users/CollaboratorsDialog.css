@@ -1,0 +1,39 @@
+.collaborators__invite,
+.collaborators__link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.collaborators__invite .text-input,
+.collaborators__link .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.collaborators__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.collaborators__person {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.collaborators__name {
+  font-weight: var(--weight-semibold);
+}
+
+.collaborators__status,
+.collaborators__empty {
+  flex: 1 1 auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

@@ -1,4 +1,5 @@
 import type { EventHub, HeartbeatClock } from "./sse.ts";
+import type { RateLimiter } from "./users.ts";
 import type {
   AgentRunnerPort,
   ChatHistoryPort,
@@ -42,6 +43,21 @@ export interface ProjectOpenError {
   message: string;
 }
 
+/** A person who may use this server, as the host sees them. No secret is ever part of it. */
+export interface UserSummary {
+  id: string;
+  name: string;
+  role: "host" | "collaborator";
+  createdAt: number;
+  sessions: number;
+  pendingInvites: number;
+}
+
+export interface UsersError {
+  code: "invalid_name" | "not_found" | "host_refused" | "not_exposed" | "busy" | "io" | "unsafe" | "corrupt";
+  message: string;
+}
+
 /** Ports and services the routes need. Routes are added slice by slice. */
 export interface ApiDeps {
   /** Shown as the project name; the folder name, never a full path. */
@@ -76,6 +92,19 @@ export interface ApiDeps {
   };
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
   sandbox?: Probe;
+  /** The people who may use this server. Until it is wired, the user routes answer 503 and the one-time links are refused. */
+  users?: {
+    list(): Promise<Result<UserSummary[], UsersError>>;
+    /** A one-time invite for a collaborator with this name; `link` is the only place its code appears. */
+    invite(name: string): Promise<Result<{ user: UserSummary; link: string; expiresAt: number }, UsersError>>;
+    revoke(id: string): Promise<Result<void, UsersError>>;
+    /** Spends an invite or the host link and returns the new session's raw secret, or null when the code cannot be used. */
+    redeem(kind: "invite" | "host", code: string): Promise<string | null>;
+    /** Session cookies get `Secure` (a TLS proxy fronts the server). */
+    secureCookies: boolean;
+    /** Counts link redemptions per remote address. */
+    redemptions: RateLimiter;
+  };
   /** The provider agents and the chat. Until they are wired, providers are listed as unavailable and chat requests are refused. */
   agents?: {
     turns: TurnService;

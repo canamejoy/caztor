@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { basename } from "node:path";
 import {
   createNodeSpawner,
@@ -23,8 +24,23 @@ import {
   createOpencodeRunner,
   createPiRunner,
   createCodexRunner,
+  createUserStore,
+  type UserStore,
 } from "@caztor/adapters-local";
-import { createApp, createEventHub, resolveLaunchToken, type ApiDeps, type EventHub, type ProjectOpenError } from "@caztor/api";
+import {
+  createApp,
+  createEventHub,
+  createRateLimiter,
+  resolveLaunchToken,
+  sessionCookieOf,
+  timingSafeEqual,
+  type ApiDeps,
+  type EventHub,
+  type ProjectOpenError,
+  type RateLimiter,
+  type SessionLookup,
+} from "@caztor/api";
+import type { Context } from "hono";
 import { createCompileCoordinator, PAPERSMITH_MAIN, type AgentRunnerPort, type CredentialStorePort, type ProjectEntry, type ProviderId, type RelPath, type Result } from "@caztor/core";
 import { createAgentServices } from "./agents.ts";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
@@ -47,12 +63,22 @@ export interface ServerOptions {
   runners?: Partial<Record<ProviderId, AgentRunnerPort>>;
   /** Where the shipped agent definitions are; defaults to the repository's `agents` folder. */
   agentsDir?: string;
+  /** The address to bind; loopback by default. Anything else needs at least one public name. */
+  host?: string;
+  /** The names collaborators reach this server by (`name` or `name:port`), allowed in Host and Origin besides loopback. */
+  publicNames?: readonly string[];
+  /** A TLS proxy fronts the server: session cookies get `Secure` and public links and origins use https. */
+  secure?: boolean;
+  /** The clock for invite expiry and rate limits. Tests replace it. */
+  now?: () => number;
 }
 
 export interface RunningServer {
   port: number;
   url: string;
   token: string;
+  /** Set when the server is exposed: the one-time link that signs the host's browser in. */
+  hostLink?: string;
   /** Real path of the open project folder. */
   readonly root: string;
   close(): Promise<void>;
@@ -76,16 +102,26 @@ const STARTER_TEX = "\\documentclass{article}\n\\begin{document}\nStart writing 
 
 interface ProjectRuntime {
   root: string;
-  app: { fetch(request: Request): Response | Promise<Response> };
+  app: { fetch(request: Request, env?: unknown): Response | Promise<Response> };
   turnRunning(): boolean;
   /** Stops what runs for this project. The listener and the open event streams belong to the server. */
   close(): Promise<void>;
 }
 
+/** How requests are told apart, shared by every project runtime. */
+interface Access {
+  allowedHosts: string[];
+  allowedOrigins: string[];
+  sessions: SessionLookup;
+  failedSessions: RateLimiter;
+  users: NonNullable<ApiDeps["users"]>;
+  pageToken(c: Context): Promise<string | null>;
+}
+
 interface Shared {
   options: ServerOptions;
   token: string;
-  authority: string[];
+  access: Access;
   events: EventHub;
   credentials: CredentialStorePort | undefined;
   projects: NonNullable<ApiDeps["projects"]>;
@@ -95,7 +131,7 @@ interface Shared {
 
 /** Everything bound to one project folder. */
 function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
-  const { options, token, authority, events, credentials } = shared;
+  const { options, token, access, events, credentials } = shared;
   const state = createStateStore({ fs: options.fs, root });
   // AGENTS.md is hidden from the tree, the file API and the watcher only while the project state says Caztor created it.
   const agentsMdCreatedByCaztor = createAgentsMdVisibility({ fs: options.fs, root, state });
@@ -187,10 +223,11 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         scaffold: async () => scaffoldPaper(options.fs, root, await shared.titleOf(root)),
       },
       ...(credentials === undefined ? {} : { credentials }),
+      users: access.users,
     },
-    { token, allowedHosts: authority, allowedOrigins: authority.map((host) => `http://${host}`), projectId },
+    { token, allowedHosts: access.allowedHosts, allowedOrigins: access.allowedOrigins, projectId, sessions: access.sessions, failedSessions: access.failedSessions },
   );
-  registerStatic(built, { webRoot: options.webRoot, fs: options.fs, token });
+  registerStatic(built, { webRoot: options.webRoot, fs: options.fs, token: access.pageToken });
   // Changes made outside the editor (an agent, another program) reach the browser as `file_changed` events.
   const stopWatching = store.watch((change) => void events.publish("file_changed", change));
 
@@ -208,23 +245,135 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
   };
 }
 
-/** Starts the local server: loopback only, one project at a time, token kept in memory. */
+const PUBLIC_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$/;
+const WILDCARD = new Set(["0.0.0.0", "::"]);
+/** 20 link redemptions, and 20 failed cookie checks, per remote address and minute. */
+const ATTEMPTS_PER_MINUTE = 20;
+
+export function isLoopbackAddress(address: string): boolean {
+  return address === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(address);
+}
+
+/** The bind address and public names, checked: binding beyond loopback without a public name is refused. */
+export function checkExposure(host: string, names: readonly string[]): { host: string; publicNames: string[] } {
+  if (isIP(host) === 0) throw new Error(`--host must be an IP address, such as 127.0.0.1, 0.0.0.0 or a Tailscale address; "${host}" is not one.`);
+  const publicNames = names.map((name) => name.trim().toLowerCase());
+  const bad = publicNames.find((name) => !PUBLIC_NAME.test(name));
+  if (bad !== undefined) throw new Error(`--public-name must be a host name with an optional port, such as box.tail1234.ts.net or box.lan:4317; "${bad}" is not one.`);
+  if (!isLoopbackAddress(host) && publicNames.length === 0) {
+    throw new Error(`Caztor binds ${host} only with at least one --public-name: the names collaborators use to reach it (for example your Tailscale MagicDNS name).`);
+  }
+  return { host, publicNames };
+}
+
+/** The page token of a cookie session: derived from its secret, so nothing more is stored, and different for every session. */
+function pageTokenOf(secret: string): string {
+  return createHmac("sha256", secret).update("caztor-page-token").digest("base64url");
+}
+
+const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
+
+/**
+ * Who a page or API request belongs to. The launch token is the host, as before. A cookie session is its user, and its
+ * page carries that session's own token. When nothing is exposed the host is whoever opens the page, as before; once a
+ * public name is set, a page without a session gets no token, and the host signs in once with the printed host link.
+ */
+function createAccess(options: {
+  serverOptions: ServerOptions;
+  token: string;
+  port: number;
+  publicNames: string[];
+  store: UserStore | undefined;
+  now: () => number;
+  hostLinkCode: string | null;
+}): Access {
+  const { token, port, publicNames, store, now } = options;
+  const secure = options.serverOptions.secure === true;
+  const exposed = publicNames.length > 0;
+  const loopback = [`${LOOPBACK}:${port}`, `localhost:${port}`];
+  const publicScheme = secure ? "https" : "http";
+  let hostLinkHash = options.hostLinkCode === null ? null : sha256(options.hostLinkCode);
+  const failedSessions = createRateLimiter({ limit: ATTEMPTS_PER_MINUTE, windowMs: 60_000, now });
+  const redemptions = createRateLimiter({ limit: ATTEMPTS_PER_MINUTE, windowMs: 60_000, now });
+  const noStore = { ok: false as const, error: { code: "io" as const, message: "Caztor has no configuration folder to keep collaborators in." } };
+
+  const sessions: SessionLookup = async (secret) => {
+    const user = (await store?.findSession(secret)) ?? null;
+    return user === null ? null : { user, token: pageTokenOf(secret) };
+  };
+
+  return {
+    allowedHosts: [...loopback, ...publicNames],
+    allowedOrigins: [...loopback.map((host) => `http://${host}`), ...publicNames.map((name) => `${publicScheme}://${name}`)],
+    sessions,
+    failedSessions,
+    users: {
+      secureCookies: secure,
+      redemptions,
+      list: async () => (store === undefined ? noStore : store.list()),
+      async invite(name) {
+        if (!exposed) return { ok: false, error: { code: "not_exposed", message: "Start Caztor with --public-name (and --host or a proxy) so collaborators can reach it, then invite them." } };
+        if (store === undefined) return noStore;
+        const made = await store.createInvite(name);
+        if (!made.ok) return made;
+        return { ok: true, value: { user: made.value.user, link: `${publicScheme}://${publicNames[0]}/invite/${made.value.code}`, expiresAt: made.value.expiresAt } };
+      },
+      revoke: async (id) => (store === undefined ? noStore : store.revoke(id)),
+      async redeem(kind, code) {
+        if (store === undefined) return null;
+        if (kind === "invite") {
+          const redeemed = await store.redeemInvite(code);
+          return redeemed.ok && redeemed.value !== null ? redeemed.value.secret : null;
+        }
+        // The host link works once per launch; its code lives only in memory.
+        if (hostLinkHash === null || !timingSafeEqual(sha256(code), hostLinkHash)) return null;
+        hostLinkHash = null;
+        const opened = await store.createHostSession();
+        return opened.ok ? opened.value.secret : null;
+      },
+    },
+    async pageToken(c) {
+      const secret = sessionCookieOf(c.req.header("cookie"));
+      if (secret !== null) {
+        const address = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? "unknown";
+        if (!failedSessions.limited(address)) {
+          const session = await sessions(secret);
+          if (session !== null) return session.user.role === "host" ? token : session.token;
+          failedSessions.hit(address);
+        }
+      }
+      return exposed ? null : token;
+    },
+  };
+}
+
+/** Starts the local server: loopback unless exposed, one project at a time, token kept in memory. */
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const root = await resolveProjectRoot(options.fs, options.projectDir);
   const token = resolveLaunchToken(options.env);
+  const { host: bindHost, publicNames } = checkExposure(options.host ?? LOOPBACK, options.publicNames ?? []);
+  const now = options.now ?? Date.now;
 
   // The Host allowlist needs the bound port, so the listener starts first and the app is attached right after.
   let runtime: ProjectRuntime | undefined;
   const listener = await bindWithFallback(
     options.listen,
-    (request) => runtime?.app.fetch(request) ?? new Response("starting", { status: 503 }),
+    (request, env) => runtime?.app.fetch(request, env) ?? new Response("starting", { status: 503 }),
     options.startPort ?? DEFAULT_PORT,
+    bindHost,
   );
-  const authority = [`${LOOPBACK}:${listener.port}`, `localhost:${listener.port}`];
   const events = createEventHub();
   // API keys live outside every project, in the user's configuration area; without a usable home folder there is no store.
   const configHome = credentialConfigHome(options.env);
-  const credentials = configHome === null ? undefined : createCredentialStore({ fs: options.fs, configHome, uid: process.getuid?.() ?? null });
+  const uid = process.getuid?.() ?? null;
+  const credentials = configHome === null ? undefined : createCredentialStore({ fs: options.fs, configHome, uid });
+  // The people who may use this server live next to the keys, outside every project.
+  const userStore = configHome === null ? undefined : createUserStore({ fs: options.fs, configHome, uid, now });
+  const hostLinkCode = publicNames.length > 0 ? randomBytes(32).toString("base64url") : null;
+  const access = createAccess({ serverOptions: options, token, port: listener.port, publicNames, store: userStore, now, hostLinkCode });
+  // The host's own browser reaches the server through loopback unless only one other address is bound.
+  const reachableByLoopback = isLoopbackAddress(bindHost) || WILDCARD.has(bindHost);
+  const url = reachableByLoopback ? `http://${LOOPBACK}:${listener.port}` : `${options.secure === true ? "https" : "http"}://${publicNames[0]}`;
   const papersDir = papersDirOf(options.env);
   const catalog = createProjectCatalog({ fs: options.fs, papersDir, configHome });
   const home = options.env["HOME"];
@@ -291,7 +440,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const shared: Shared = {
     options,
     token,
-    authority,
+    access,
     events,
     credentials,
     isWorkspace: async (folder) => (await catalog.describe(folder))?.kind === "papersmith",
@@ -313,8 +462,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   return {
     port: listener.port,
-    url: `http://${LOOPBACK}:${listener.port}`,
+    url,
     token,
+    ...(hostLinkCode === null ? {} : { hostLink: `${url}/host/${hostLinkCode}` }),
     get root() {
       return runtime?.root ?? root;
     },

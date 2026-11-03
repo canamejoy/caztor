@@ -21,6 +21,7 @@ import type { StorageLike } from "../layout/storage.ts";
 import { ProjectRail } from "../projects/ProjectRail.tsx";
 import { createThemeStore, type ThemeStore } from "../theme/theme.ts";
 import { ThemeControl } from "../theme/ThemeControl.tsx";
+import { CollaboratorsDialog } from "../users/CollaboratorsDialog.tsx";
 import "./App.css";
 
 interface AppProps {
@@ -122,7 +123,13 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
     [api, session, compiler],
   );
   useEffect(() => void compiler.refresh(), [compiler]);
-  useEffect(() => void chat.load(), [chat]);
+  // A collaborator has no chat yet: it would run with the host's agents and logins, so the server refuses it.
+  const user = projectSession.user;
+  const collaborator = user?.role === "collaborator";
+  const [showingCollaborators, setShowingCollaborators] = useState(false);
+  useEffect(() => {
+    if (!collaborator) void chat.load();
+  }, [chat, collaborator]);
 
   // Compile shortly after each successful save while the switch is on.
   const current = useRef({ autoCompile: settings.autoCompile, engine: projectSession.engine.available });
@@ -220,6 +227,12 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
       <header className="app__bar">
         <span className="app__brand">Caztor</span>
         <span className="app__project">{projectSession.project.name}</span>
+        {user === undefined ? null : <span className="app__user">{user.name}</span>}
+        {user?.role === "host" ? (
+          <button type="button" className="button app__collaborators" onClick={() => setShowingCollaborators(true)}>
+            Collaborators
+          </button>
+        ) : null}
         <ThemeControl store={theme} />
       </header>
       <div className="app__body">
@@ -260,13 +273,20 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
                   onOpenDiagnostic={openAt}
                 />
               ),
-              chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} onCompile={() => void compiler.start()} />,
+              chat: collaborator ? (
+                <p className="app__notice" role="note">
+                  Collaborator chat is not available yet. Until it is, the chat, agents and logins stay with the host; files and compile work.
+                </p>
+              ) : (
+                <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} onCompile={() => void compiler.start()} />
+              ),
               ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
             }}
           />
         </main>
       </div>
       {projectSession.settings.disclosureAcknowledged ? null : <DisclosureNotice onAcknowledge={acknowledge} />}
+      {showingCollaborators ? <CollaboratorsDialog api={api} onClose={() => setShowingCollaborators(false)} /> : null}
       {projectSession.settings.disclosureAcknowledged && askingForMain && papersmith !== undefined ? (
         <Dialog
           title={`Create ${papersmith.main}?`}

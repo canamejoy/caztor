@@ -1,6 +1,7 @@
 import { bodyLimit } from "hono/body-limit";
 import type { MiddlewareHandler } from "hono";
 import { timingSafeEqual } from "./token.ts";
+import { HOST_USER, remoteAddressOf, sessionCookieOf, type RateLimiter, type SessionLookup } from "./users.ts";
 
 export const MAX_JSON_BYTES = 2 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
@@ -17,6 +18,13 @@ export interface SecurityConfig {
   projectId?: string;
   /** Route that receives raw uploads. Defaults to `/api/files/upload`. */
   uploadPath?: string;
+  /**
+   * Cookie sessions. A request without the launch token passes only with a session cookie this finds and, in
+   * `X-Caztor-Token`, that session's own token. Without it, only the launch token is accepted.
+   */
+  sessions?: SessionLookup;
+  /** Counts failed cookie checks per remote address; one that used up its window is refused before the lookup. */
+  failedSessions?: RateLimiter;
 }
 
 export const DEFAULT_UPLOAD_PATH = "/api/files/upload";
@@ -46,7 +54,7 @@ function isApiPath(path: string): boolean {
 
 const PROJECT_HEADER = "x-caztor-project";
 
-function reject(status: 401 | 403 | 405 | 413 | 415, error: string): Response {
+function reject(status: 401 | 403 | 405 | 413 | 415 | 429, error: string): Response {
   return Response.json({ error }, { status });
 }
 
@@ -101,9 +109,24 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
     await next();
   };
 
+  /** The launch token makes the request the host's. Otherwise a session cookie and its own token make it that user's. */
   const token: MiddlewareHandler = async (c, next) => {
-    if (!timingSafeEqual(c.req.header(TOKEN_HEADER) ?? "", config.token)) return reject(401, "token_required");
-    await next();
+    const presented = c.req.header(TOKEN_HEADER) ?? "";
+    if (timingSafeEqual(presented, config.token)) {
+      c.set("user", HOST_USER);
+      return next();
+    }
+    const secret = sessionCookieOf(c.req.header("cookie"));
+    if (secret === null || config.sessions === undefined) return reject(401, "token_required");
+    const address = remoteAddressOf(c);
+    if (config.failedSessions?.limited(address) === true) return reject(429, "too_many_attempts");
+    const session = await config.sessions(secret);
+    if (session === null || !timingSafeEqual(presented, session.token)) {
+      config.failedSessions?.hit(address);
+      return reject(401, "token_required");
+    }
+    c.set("user", session.user);
+    return next();
   };
 
   const project: MiddlewareHandler = async (c, next) => {

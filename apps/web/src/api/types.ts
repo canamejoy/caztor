@@ -17,7 +17,25 @@ export interface Capability {
   reason?: string;
 }
 
+/** Who this page is signed in as: the host, or a collaborator the host invited. */
+export interface SessionUser {
+  id: string;
+  name: string;
+  role: "host" | "collaborator";
+}
+
+/** A person the host invited. No secret is ever part of it. */
+export interface Collaborator extends SessionUser {
+  createdAt: number;
+  /** How many browsers are signed in as this person. */
+  sessions: number;
+  /** Invites not used yet. */
+  pendingInvites: number;
+}
+
 export interface Session {
+  /** Who this page is signed in as. */
+  user?: SessionUser;
   /** Set in a PaperSmith workspace: where its paper is, and whether it exists yet. */
   papersmith?: { main: string; exists: boolean };
   /** `id` changes every time a project is opened. */
@@ -152,6 +170,12 @@ export type TurnStreamRequest = { kind: "start"; provider: ProviderId; prompt: s
  */
 export interface ApiClient {
   getSession(): Promise<Session>;
+  /** Host only: the collaborators. */
+  listCollaborators(): Promise<Collaborator[]>;
+  /** Host only: a one-time invite link for a person, valid for 7 days. */
+  inviteCollaborator(name: string): Promise<{ user: Collaborator; link: string; expiresAt: number }>;
+  /** Host only: removes a collaborator and signs out every browser of theirs. */
+  revokeCollaborator(id: string): Promise<void>;
   listProjects(): Promise<ProjectEntry[]>;
   /** Moves the server to a folder. Refused while a turn runs. */
   openProject(path: string): Promise<ProjectEntry[]>;

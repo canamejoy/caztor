@@ -1,13 +1,16 @@
 import type { FileSystem } from "@caztor/adapters-local";
 import type { Context, Hono } from "hono";
-import { injectToken } from "./html.ts";
+import { injectToken, NO_SESSION_PAGE } from "./html.ts";
 
 export interface StaticOptions {
   /** Absolute path of the built web app (`apps/web/dist`). */
   webRoot: string;
   fs: FileSystem;
-  /** The launch token substituted into `index.html`. */
-  token: string;
+  /**
+   * The token substituted into `index.html`, or a function that decides it per request: the launch token for the
+   * host, a session's own token for a collaborator, null for anyone else, who gets a page without app or token.
+   */
+  token: string | ((c: Context) => Promise<string | null>);
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -65,7 +68,9 @@ export function registerStatic(app: Hono, options: StaticOptions): void {
     }
     const type = CONTENT_TYPES[extensionOf(name)] ?? "application/octet-stream";
     if (name === INDEX) {
-      const page = injectToken(new TextDecoder().decode(bytes), token);
+      const pageToken = typeof token === "string" ? token : await token(c);
+      if (pageToken === null) return c.body(NO_SESSION_PAGE, 401, { "content-type": type, "cache-control": "no-store" });
+      const page = injectToken(new TextDecoder().decode(bytes), pageToken);
       return c.body(page, 200, { "content-type": type, "cache-control": "no-store" });
     }
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, { "content-type": type });

@@ -35,6 +35,22 @@
   white-space: nowrap;
 }
 
+.app__user {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app__collaborators {
+  align-self: center;
+}
+
+.app__notice {
+  padding: var(--space-4);
+  color: var(--color-text-muted);
+}
+
 .app__body {
   display: flex;
   flex: 1 1 auto;
