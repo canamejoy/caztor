@@ -8,6 +8,7 @@ import type {
   ContentHash,
   CredentialStorePort,
   FileEntry,
+  PeoplePort,
   ProjectEntry,
   ProviderId,
   RelPath,
@@ -62,6 +63,11 @@ export interface UsersError {
 export interface ApiDeps {
   /** Shown as the project name; the folder name, never a full path. */
   projectName: string;
+  /**
+   * Collaborators can reach this server (at least one public name is set). The session answer then names its user, and
+   * every compile runs in the sandbox. Off, the server answers exactly as a single-user one.
+   */
+  collaboratorMode?: boolean;
   /** Changes every time a project is opened, so the browser can name the project it means. */
   projectId?: string;
   store: FileStore;
@@ -105,6 +111,11 @@ export interface ApiDeps {
     /** Counts link redemptions per remote address. */
     redemptions: RateLimiter;
   };
+  /**
+   * Each collaborator's own state view, chat history and key store. The host's are `state`, `agents.history` and
+   * `credentials`. Without it a collaborator's chat, provider and key requests are refused.
+   */
+  people?: PeoplePort;
   /** The provider agents and the chat. Until they are wired, providers are listed as unavailable and chat requests are refused. */
   agents?: {
     turns: TurnService;

@@ -97,8 +97,9 @@ describe("the host on a loopback-only server", () => {
     const page = await setup.request("/");
     expect(page.status).toBe(200);
     expect(metaToken(await page.text())).toBe(setup.server.token);
+    // Nobody else can reach this server, so the session answer is the single-user one, without a user.
     const session = await setup.host("/api/session");
-    expect(((await session.json()) as { user: unknown }).user).toEqual({ id: "host", name: "Host", role: "host" });
+    expect(await session.json()).not.toHaveProperty("user");
     expect((await setup.request("/api/session", { token: "wrong-token-0123456789" })).status).toBe(401);
     expect(() => statSync(setup.usersFile)).toThrow();
     await setup.server.close();
@@ -269,7 +270,66 @@ describe("what a collaborator may do", () => {
   });
 });
 
+describe("the host once collaborators can reach the server", () => {
+  it("is named in the session answer", async () => {
+    const setup = await boot({ publicNames: [PUBLIC] });
+    const session = await setup.host("/api/session");
+    expect(((await session.json()) as { user: unknown }).user).toEqual({ id: "host", name: "Host", role: "host" });
+    await setup.server.close();
+  });
+
+  it("alone may change whether compiles are sandboxed; the other settings stay shared", async () => {
+    const setup = await boot({ publicNames: [PUBLIC] });
+    const ana = await collaborator(setup);
+    const refused = await ana.call("/api/settings", { method: "PATCH", body: { sandboxedCompile: false } });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: "host_only", message: "Only the host can change whether compiles run in the sandbox." });
+    expect((await ana.call("/api/settings", { method: "PATCH", body: { autoCompile: false, sandboxedCompile: true } })).status).toBe(403);
+    expect((await ana.call("/api/settings", { method: "PATCH", body: { autoCompile: false } })).status).toBe(200);
+    expect((await setup.host("/api/settings", { method: "PATCH", host: PUBLIC, body: { sandboxedCompile: true } })).status).toBe(200);
+    const settings = ((await (await setup.host("/api/session")).json()) as { settings: Record<string, unknown> }).settings;
+    expect(settings).toMatchObject({ autoCompile: false, sandboxedCompile: true });
+    await setup.server.close();
+  });
+
+  it("refuses every compile, the host's too, while the sandbox cannot be used", async () => {
+    const setup = await boot({ publicNames: [PUBLIC] });
+    const ana = await collaborator(setup);
+    for (const response of [await ana.call("/api/compile", { method: "POST" }), await setup.host("/api/compile", { method: "POST", host: PUBLIC })]) {
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "sandbox_required", message: expect.stringContaining("every compile runs in the sandbox") });
+    }
+    await setup.server.close();
+  });
+});
+
 describe("rate limits", () => {
+  it("never refuse a valid session, however many forged cookies came first", async () => {
+    const setup = await boot({ publicNames: [PUBLIC] });
+    const ana = await collaborator(setup);
+    const hostLink = await setup.request(pathOf(setup.server.hostLink!), { host: PUBLIC });
+    const hostCookie = cookieOf(hostLink)!;
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      await setup.request("/api/session", { host: PUBLIC, cookie: `caztor_session=forged${attempt}`, token: "y".repeat(43) });
+      await setup.request("/", { host: PUBLIC, cookie: `caztor_session=forged${attempt}` });
+    }
+    expect((await ana.call("/api/session")).status).toBe(200);
+    expect(metaToken(await (await setup.request("/", { host: PUBLIC, cookie: ana.cookie })).text())).toBe(ana.token);
+    expect(metaToken(await (await setup.request("/", { host: PUBLIC, cookie: hostCookie })).text())).toBe(setup.server.token);
+    await setup.server.close();
+  });
+
+  it("never refuse a valid invite, however many bad codes came first", async () => {
+    const setup = await boot({ publicNames: [PUBLIC] });
+    const invited = await setup.host("/api/users/invites", { method: "POST", body: { name: "Bo" } });
+    const { link } = (await invited.json()) as { link: string };
+    for (let attempt = 0; attempt < 25; attempt += 1) await setup.request(`/invite/bad${attempt}`, { host: PUBLIC });
+    const redeemed = await setup.request(pathOf(link), { host: PUBLIC });
+    expect(redeemed.status).toBe(200);
+    expect(cookieOf(redeemed)).toMatch(/^caztor_session=/);
+    await setup.server.close();
+  });
+
   it("refuses invite redemption after 20 tries a minute from one address", async () => {
     const setup = await boot({ publicNames: [PUBLIC] });
     for (let attempt = 0; attempt < 20; attempt += 1) expect((await setup.request(`/invite/bad${attempt}`, { host: PUBLIC })).status).toBe(403);

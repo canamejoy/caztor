@@ -1,4 +1,6 @@
+import type { PersonalPorts } from "@caztor/core";
 import type { Context, MiddlewareHandler } from "hono";
+import type { ApiDeps } from "./deps.ts";
 
 /** Who made a request: the host (launch token or host session) or a collaborator (cookie session plus its own token). */
 export interface RequestUser {
@@ -23,6 +25,25 @@ export const SESSION_COOKIE = "caztor_session";
 export function userOf(c: Context): RequestUser | null {
   return c.get("user") ?? null;
 }
+
+/**
+ * The state, chat history and keys of whoever made the request. The host, and a request outside the API, get the
+ * server's own, exactly as a single-user server uses them; a collaborator gets their own, or null where none are set up.
+ */
+export function personOf(c: Context, deps: ApiDeps): PersonalPorts | null {
+  const user = userOf(c);
+  if (user === null || user.role === "host") {
+    return {
+      state: deps.state,
+      ...(deps.agents === undefined ? {} : { history: deps.agents.history }),
+      ...(deps.credentials === undefined ? {} : { credentials: deps.credentials }),
+    };
+  }
+  return deps.people?.(user) ?? null;
+}
+
+/** Answers a collaborator's request where per-person state is not set up. */
+export const PERSON_UNAVAILABLE = "Your own chat settings are not set up in this server.";
 
 /** The raw session secret from a `Cookie` header, or null. Only the first `caztor_session` counts. */
 export function sessionCookieOf(header: string | undefined): string | null {

@@ -218,12 +218,16 @@ npm start -- revoke <id>
 
 The commands change the users store directly (under a lock); the running server reads it on every check, so a revoke signs the person out at once. An invite link works once, for 7 days, and inviting the same name again adds another browser for that person. Send it where nothing opens links for a preview, or the preview uses it up; then make a new one. A folder named `invite`, `users` or `revoke` is opened as `./invite`.
 
-**What is stored.** `<config>/caztor/users.json` (next to the key store, `~/.config/caztor` by default), mode 600 in a 700 folder: names, roles and SHA-256 hashes of session secrets and invite codes, never the raw values. A session cookie is HttpOnly and SameSite=Strict, and its page carries a token of its own, never your launch token. Twenty invite attempts or twenty failed cookie checks per address and minute, then Caztor answers 429.
+**What is stored.** `<config>/caztor/users.json` (next to the key store, `~/.config/caztor` by default), mode 600 in a 700 folder: names, roles and SHA-256 hashes of session secrets and invite codes, never the raw values. A session cookie is HttpOnly and SameSite=Strict, and its page carries a token of its own, never your launch token. After twenty failed invite attempts or twenty failed cookie checks per address and minute, further failures get 429; a valid session or link always works, because behind a proxy everyone shares one address.
+
+**Compiles.** Once a public name is set, every compile, yours too, runs in the [compile sandbox](#opt-in-compile-sandbox), whatever the project setting says, because a collaborator can write the source and the engine would otherwise read any file it is given a path to. Without bubblewrap compiles are refused with a message saying so. Only you can change the sandbox setting.
 
 **What is shared, and what is not yet.**
 
-- Shared: the projects in the navigator, files, compile and project settings. A collaborator cannot open a folder that is not in the project list.
-- Not built yet: per-person chat, agent sessions, provider choices, keys and logins, a private folder per person, and a sandbox for their turns. Until then a collaborator's agents would run with your agents and logins, so **collaborator chat turns are refused** ("Collaborator chat is not available yet"), as are the provider and key routes. Only you chat.
+- Shared: the projects in the navigator, files, compile and project settings, and the undo snapshots, because the files are shared. A collaborator cannot open a folder that is not in the project list.
+- Per person: the chat history (`.caztor/chat/<user id>/<provider>.jsonl`; yours stays in `.caztor/chat/<provider>.jsonl`), agent sessions, the chosen provider and model, auth modes (kept under `users` in `.caztor/state.json`; yours stay where they were, and a project only you use never gets the key), API keys (`<config>/caztor/users/<user id>/credentials.json`, 600 in a 700 folder; yours stay in `<config>/caztor/credentials.json`) and what turns show about the CLI login. Each collaborator also has a private folder, `<config>/caztor/users/<user id>/home` (700, outside every project), that their turns use as `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, the `XDG_*` folders and `PI_CODING_AGENT_DIR`; agy gets only `HOME` and no D-Bus, so its login is written to a file there.
+- One turn at a time per project, whoever runs it. Someone else's send, stop or undo is refused with "<name> has a turn running. Wait for it to finish." Only the person who ran a turn can undo it.
+- Not built yet: the sandbox for collaborator turns and signing in to subscriptions from the browser. Until both exist, **collaborator chat turns are refused** ("Collaborator chat is not available yet"), as are the provider and key routes. Only you chat.
 
 ## Tests
 

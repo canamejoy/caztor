@@ -1,5 +1,5 @@
 import type { ChatHistoryPort, ChatTurnRecord, ProviderId, TurnEvent } from "@caztor/core";
-import { PROVIDER_IDS } from "@caztor/core";
+import { isSafeUserId, PROVIDER_IDS } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
 
@@ -23,6 +23,8 @@ export interface ChatHistoryOptions {
   fs: FileSystem;
   /** Absolute path of the project folder. */
   root: string;
+  /** A collaborator's id: their turns go to `.caztor/chat/<userId>/`. Missing for the host, whose turns stay in `.caztor/chat/`. */
+  userId?: string;
 }
 
 const lock = createKeyedLock();
@@ -90,10 +92,15 @@ function storedLine(record: ChatTurnRecord): string {
   return line.length <= MAX_STORED_LINE_BYTES ? line : JSON.stringify({ ...current, events: [], prompt: shorten(current.prompt, 500) });
 }
 
-/** The conversation of each provider, one JSON line per turn, in `.caztor/chat/<provider>.jsonl`. */
+/**
+ * The conversation of each provider, one JSON line per turn, in `.caztor/chat/<provider>.jsonl` for the host and
+ * `.caztor/chat/<userId>/<provider>.jsonl` for a collaborator.
+ */
 export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort {
-  const { fs, root } = options;
-  const folder = `${root}/.caztor/chat`;
+  const { fs, root, userId } = options;
+  if (userId !== undefined && !isSafeUserId(userId)) throw new Error("The user id cannot name a folder.");
+  const shownFolder = userId === undefined ? ".caztor/chat" : `.caztor/chat/${userId}`;
+  const folder = `${root}/${shownFolder}`;
   const fileOf = (provider: ProviderId) => `${folder}/${provider}.jsonl`;
 
   /**
@@ -104,8 +111,9 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
     // The names in messages are relative to the project: a path on this computer is not for the user to read.
     const parts: Array<[string, string, boolean]> = [
       [`${root}/.caztor`, ".caztor", true],
-      [folder, ".caztor/chat", true],
-      [fileOf(provider), `.caztor/chat/${provider}.jsonl`, false],
+      [`${root}/.caztor/chat`, ".caztor/chat", true],
+      ...(userId === undefined ? [] : [[folder, shownFolder, true] as [string, string, boolean]]),
+      [fileOf(provider), `${shownFolder}/${provider}.jsonl`, false],
     ];
     for (const [path, shown, isFolder] of parts) {
       let stats;

@@ -227,4 +227,35 @@ describe.each(implementations)("chat history: %s", (_name, create) => {
     await Promise.all(Array.from({ length: 12 }, (_, i) => history.append(record(`t${i}`))));
     expect(await history.load("claude")).toHaveLength(12);
   });
+
+  describe("each person's conversation", () => {
+    it("keeps a collaborator's turns in their own folder and leaves the host's file where it was", async () => {
+      const t = await setup();
+      const alice = createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1" });
+      await t.history.append(record("h1"));
+      await alice.append(record("a1"));
+      expect((await t.history.load("claude")).map((turn) => turn.turnId)).toEqual(["h1"]);
+      expect((await alice.load("claude")).map((turn) => turn.turnId)).toEqual(["a1"]);
+      expect(decode(await t.fs.readFile(t.file("claude")))).toContain('"turnId":"h1"');
+      expect(decode(await t.fs.readFile(`${t.project}/.caztor/chat/alice-1/claude.jsonl`))).toContain('"turnId":"a1"');
+      await alice.clear("claude");
+      expect(await alice.load("claude")).toEqual([]);
+      expect(await t.history.load("claude")).toHaveLength(1);
+    });
+
+    it("refuses a hostile user id", async () => {
+      const t = await setup();
+      for (const userId of ["..", "a/b", "host", ""]) expect(() => createChatHistory({ fs: t.fs, root: t.project, userId })).toThrow(/user id/i);
+    });
+
+    it("refuses a person's folder that is a link", async () => {
+      const t = await setup();
+      await t.fs.mkdir(`${t.project}/.caztor/chat`, { recursive: true });
+      await t.fs.mkdir(`${t.root}/elsewhere`);
+      t.symlink(`${t.root}/elsewhere`, `${t.project}/.caztor/chat/alice-1`);
+      const alice = createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1" });
+      await expect(alice.append(record("a1"))).rejects.toThrow(".caztor/chat/alice-1 is a link");
+      expect(await t.fs.readdir(`${t.root}/elsewhere`)).toEqual([]);
+    });
+  });
 });

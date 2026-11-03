@@ -3,6 +3,7 @@ import type { CredentialError, CredentialStatus } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
+import { personOf } from "../users.ts";
 
 const UNKNOWN_SLOT = "That is not a key slot Caztor knows. Use claude, codex, opencode:<provider> or pi:<provider>.";
 
@@ -27,13 +28,14 @@ function refusal(c: Context, error: CredentialError): Response {
 
 /**
  * `PUT /api/credentials/:slot` (the key travels in the JSON body only) and `DELETE /api/credentials/:slot`. Both answer
- * with the slot, whether it is set and at most the last four characters. There is no route that reads a key.
+ * with the slot, whether it is set and at most the last four characters. There is no route that reads a key. Both act
+ * on the caller's own store: the host's, or the collaborator's.
  */
 export function credentialRoutes(app: Hono, deps: ApiDeps): void {
   const unavailable = (c: Context) => errorResponse(c, 503, "credentials_unavailable", "This server cannot store API keys.");
 
   app.put("/api/credentials/:slot", async (c: Context) => {
-    const credentials = deps.credentials;
+    const credentials = personOf(c, deps)?.credentials;
     if (credentials === undefined) return unavailable(c);
     const slot = slotParam(c);
     if (slot === null) return errorResponse(c, 404, "unknown_slot", UNKNOWN_SLOT);
@@ -46,7 +48,7 @@ export function credentialRoutes(app: Hono, deps: ApiDeps): void {
   });
 
   app.delete("/api/credentials/:slot", async (c: Context) => {
-    const credentials = deps.credentials;
+    const credentials = personOf(c, deps)?.credentials;
     if (credentials === undefined) return unavailable(c);
     const slot = slotParam(c);
     if (slot === null) return errorResponse(c, 404, "unknown_slot", UNKNOWN_SLOT);

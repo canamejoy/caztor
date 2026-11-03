@@ -105,10 +105,12 @@ const MIN_ENV_SECRET_LENGTH = 16;
 const looksLikeKey = (value: string) => value.length >= MIN_ENV_SECRET_LENGTH && !value.startsWith("/") && !/\s/.test(value);
 
 /** Every key Pi must not show in the chat: the server's own and every stored one, also those Pi finds by itself. */
-async function knownSecrets(options: PiRunnerOptions): Promise<string[]> {
+async function knownSecrets(options: PiRunnerOptions, own?: CredentialReaderPort): Promise<string[]> {
   const fromEnv = Object.entries(options.env).flatMap(([name, value]) => (value !== undefined && SECRET_ENV_NAME.test(name) && looksLikeKey(value) ? [value] : []));
   const slots = PROVIDER_IDS.flatMap((provider) => providerSlots(provider));
-  const stored = await Promise.all(slots.map((slot) => options.credentials?.read(slot).catch(() => null) ?? null));
+  // A collaborator's turn masks their own keys as well as the host's, which it never receives either.
+  const readers = [options.credentials, own].filter((reader): reader is CredentialReaderPort => reader !== undefined);
+  const stored = await Promise.all(readers.flatMap((reader) => slots.map((slot) => reader.read(slot).catch(() => null))));
   return [...fromEnv, ...stored.flatMap((found) => (found?.ok === true && found.value !== null ? [found.value] : []))];
 }
 
@@ -205,14 +207,14 @@ export function createPiRunner(options: PiRunnerOptions): AgentRunnerPort {
         yield* failed("isolation_failed", agentRefused);
         return;
       }
-      const stored = await readStoredKey(options.credentials, slot, `Pi (${vendor})`);
+      const stored = await readStoredKey(req.credentials ?? options.credentials, slot, `Pi (${vendor})`);
       if ("stop" in stored) {
         yield* stored.stop;
         return;
       }
-      env = buildPiEnv(options.env, root, { variable: PI_VENDOR_ENV[vendor as keyof typeof PI_VENDOR_ENV], key: stored.key });
+      env = buildPiEnv(req.env ?? options.env, root, { variable: PI_VENDOR_ENV[vendor as keyof typeof PI_VENDOR_ENV], key: stored.key });
     } else {
-      env = buildPiEnv(options.env, root);
+      env = buildPiEnv(req.env ?? options.env, root);
     }
 
     yield { type: "notice", level: "info", message: PI_PARTIAL_ISOLATION_NOTICE };
@@ -237,7 +239,7 @@ export function createPiRunner(options: PiRunnerOptions): AgentRunnerPort {
       clock,
       spec: { file, args, cwd: root, env, stdin: req.prompt },
       signal,
-      secrets: await knownSecrets(options),
+      secrets: await knownSecrets(options, req.credentials),
       mapper: createPiMapper({ root }),
       notStarted: "pi could not be started. Is it installed?",
       tap: options.tap,

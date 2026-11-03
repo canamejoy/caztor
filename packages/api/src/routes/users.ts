@@ -50,10 +50,13 @@ export function userRoutes(app: Hono, deps: ApiDeps): void {
     const users = deps.users;
     if (users === undefined) return c.body(REFUSED, 403, PAGE_HEADERS);
     const address = remoteAddressOf(c);
-    if (users.redemptions.limited(address)) return c.body(plainPage("Too many tries", "Wait a minute, then open the link again."), 429, PAGE_HEADERS);
-    users.redemptions.hit(address);
     const secret = await users.redeem(kind, c.req.param("code") ?? "");
-    if (secret === null) return c.body(REFUSED, 403, PAGE_HEADERS);
+    if (secret === null) {
+      // Only failures count and only failures are refused, so others' bad tries never lock a valid link out.
+      const limited = users.redemptions.limited(address);
+      users.redemptions.hit(address);
+      return limited ? c.body(plainPage("Too many tries", "Wait a minute, then open the link again."), 429, PAGE_HEADERS) : c.body(REFUSED, 403, PAGE_HEADERS);
+    }
     const secure = users.secureCookies || new URL(c.req.url).protocol === "https:";
     // A page that moves on by itself rather than a 302: after a link opened from another site, a SameSite=Strict
     // cookie is only sent once the navigation starts from this site.

@@ -176,6 +176,10 @@ export interface TurnRequest {
   agent: AgentDefinition;
   /** How the CLI signs in for this turn. Missing means `account`. */
   authMode?: AuthMode;
+  /** Set only for a collaborator's turn: the environment the runner builds the CLI's from, instead of the server's. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** Set only for a collaborator's turn: where their own API keys are read, instead of the host's. */
+  credentials?: CredentialReaderPort;
 }
 /** Project files that make a provider CLI run programs; shown to the user, who may trust them. */
 export interface ProjectConfigFinding {
@@ -279,12 +283,18 @@ export interface ProjectState {
   /** Per provider, the fingerprint of the project CLI configuration the user trusted. */
   projectCliConfigTrusted: Partial<Record<ProviderId, string>>;
   provisioned: Record<string, { hash: ContentHash; createdByCaztor: boolean }>;
+  /** Each collaborator's own choices, by user id. Absent until a collaborator saves one; the host's stay in the fields above. */
+  users?: Record<string, PersonalState>;
 }
+/** What each person chooses for themselves; the host's live in the top-level fields of the same names. */
+export type PersonalState = Pick<ProjectState, "selectedProvider" | "authModes" | "models" | "sessions">;
 export interface StatePort {
   /** Returns defaults when the file is missing or corrupt. */
   load(): Promise<ProjectState>;
   /** Atomic write of .caztor/state.json. */
   update(patch: Partial<ProjectState>): Promise<ProjectState>;
+  /** Like `update`, with the patch worked out from the current state inside the same serialized step. */
+  change?(edit: (current: ProjectState) => Partial<ProjectState>): Promise<ProjectState>;
 }
 
 export type TurnEvent =

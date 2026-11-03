@@ -161,3 +161,19 @@ describe("createSandbox", () => {
     await expect(sandbox.wrapper()).rejects.toThrow(/bwrap/);
   });
 });
+
+describe("what the sandbox binds", () => {
+  it("binds neither the home folder nor the configuration folder that holds keys and collaborators", () => {
+    const wrapped = buildSandboxedSpec(profile, spec);
+    const sources: string[] = [];
+    wrapped.args.forEach((arg, index) => {
+      if (arg === "--bind" || arg === "--ro-bind" || arg === "--ro-bind-try" || arg === "--bind-try") sources.push(wrapped.args[index + 1]!);
+    });
+    expect(sources.length).toBeGreaterThan(0);
+    for (const source of sources) {
+      expect(source).not.toBe("/home/u");
+      expect(source.startsWith("/home/u/.config")).toBe(false);
+      expect("/home/u/.config/caztor".startsWith(`${source}/`)).toBe(false);
+    }
+  });
+});

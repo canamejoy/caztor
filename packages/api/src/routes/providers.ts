@@ -3,6 +3,7 @@ import type { CredentialStatus, ProjectConfigFinding, ProjectState, ProviderId, 
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
+import { PERSON_UNAVAILABLE, personOf, userOf } from "../users.ts";
 
 const isProvider = (value: unknown): value is ProviderId => typeof value === "string" && (PROVIDER_IDS as readonly string[]).includes(value);
 
@@ -73,10 +74,10 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     }
   }
 
-  async function keyBook(): Promise<KeyBook> {
-    if (deps.credentials === undefined) return { stored: new Map(), problem: "This server cannot store API keys." };
+  async function keyBook(credentials: ApiDeps["credentials"]): Promise<KeyBook> {
+    if (credentials === undefined) return { stored: new Map(), problem: "This server cannot store API keys." };
     try {
-      const listed = await deps.credentials.list();
+      const listed = await credentials.list();
       if (!listed.ok) return { stored: new Map(), problem: listed.error.message };
       return { stored: new Map(listed.value.map((status) => [status.slot, status])) };
     } catch {
@@ -84,10 +85,14 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     }
   }
 
+  /** The model, auth mode, keys and login shown are the caller's own. */
   async function listing(c: Context, refresh = false): Promise<Response> {
+    const person = personOf(c, deps);
+    if (person === null) return errorResponse(c, 409, "person_unavailable", PERSON_UNAVAILABLE);
+    const user = userOf(c);
     const found = await statuses(refresh);
-    const state = await deps.state.load();
-    const book = await keyBook();
+    const state = await person.state.load();
+    const book = await keyBook(person.credentials);
     const configs = new Map(await Promise.all(found.map(async (status) => [status.provider, await projectConfigOf(status.provider)] as const)));
     return c.json({
       selected: state.selectedProvider,
@@ -112,7 +117,7 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
               },
             }),
         model: state.models[status.provider] ?? null,
-        auth: authOf(status.provider, state, book, deps.agents?.turns.loginOf(status.provider) ?? "unknown"),
+        auth: authOf(status.provider, state, book, deps.agents?.turns.loginOf(status.provider, ...(user === null ? [] : [user])) ?? "unknown"),
       })),
     });
   }
@@ -126,7 +131,9 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     if (!body.ok) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
     const provider = isRecord(body.value) ? body.value["provider"] : undefined;
     if (!isProvider(provider)) return errorResponse(c, 400, "invalid_provider", UNKNOWN_PROVIDER);
-    await deps.state.update({ selectedProvider: provider });
+    const person = personOf(c, deps);
+    if (person === null) return errorResponse(c, 409, "person_unavailable", PERSON_UNAVAILABLE);
+    await person.state.update({ selectedProvider: provider });
     return listing(c);
   });
 
@@ -156,9 +163,11 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     if (!isRecord(body.value) || !("model" in body.value)) return errorResponse(c, 400, "invalid_model", 'The request must have a "model" field.');
     const parsed = parseModel(body.value["model"]);
     if (!parsed.ok) return errorResponse(c, 400, "invalid_model", parsed.message);
-    const { models } = await deps.state.load();
+    const person = personOf(c, deps);
+    if (person === null) return errorResponse(c, 409, "person_unavailable", PERSON_UNAVAILABLE);
+    const { models } = await person.state.load();
     const { [id]: _previous, ...others } = models;
-    await deps.state.update({ models: parsed.value === null ? others : { ...others, [id]: parsed.value } });
+    await person.state.update({ models: parsed.value === null ? others : { ...others, [id]: parsed.value } });
     return listing(c);
   });
 
@@ -169,7 +178,9 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     if (!body.ok) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
     const mode = parseAuthMode(isRecord(body.value) ? body.value["mode"] : undefined);
     if (mode === null) return errorResponse(c, 400, "invalid_mode", 'The mode must be "account" or "api".');
-    const state = await deps.state.load();
+    const person = personOf(c, deps);
+    if (person === null) return errorResponse(c, 409, "person_unavailable", PERSON_UNAVAILABLE);
+    const state = await person.state.load();
     if (mode === "api") {
       const slot = credentialSlot(id, state.models[id] ?? null);
       if (!slot.ok) {
@@ -178,12 +189,12 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
       }
       const label = slotLabel(slot.value);
       const missing = () => errorResponse(c, 409, "api_key_missing", `No API key is stored for ${label}. Add one first, then switch.`);
-      if (deps.credentials === undefined) return missing();
-      const found = await deps.credentials.status(slot.value);
+      if (person.credentials === undefined) return missing();
+      const found = await person.credentials.status(slot.value);
       if (!found.ok) return errorResponse(c, 409, "api_key_missing", found.error.message);
       if (!found.value.set) return missing();
     }
-    await deps.state.update({ authModes: { ...state.authModes, [id]: mode } });
+    await person.state.update({ authModes: { ...state.authModes, [id]: mode } });
     return listing(c);
   });
 }

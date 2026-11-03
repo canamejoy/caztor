@@ -183,4 +183,18 @@ A collaborator MUST sign in only through a one-time invite link the host creates
 
 - GIVEN one remote address
 - WHEN it tries more than 20 invite links, or fails more than 20 cookie checks, in a minute
-- THEN further tries are refused with 429 until the minute passes
+- THEN further failures are refused with 429 until the minute passes
+- AND a valid session cookie or a valid invite or host link from the same address still works
+
+#### Scenario: Single-user answers unchanged
+
+- GIVEN a server started without a public name
+- WHEN the host calls `GET /api/session`
+- THEN the answer has no `user` field, as before collaborators existed
+
+#### Scenario: Compiles once collaborators can reach the server
+
+- GIVEN a server started with a public name
+- WHEN anyone, the host included, starts a compile
+- THEN it runs in the bubblewrap sandbox whatever `sandboxedCompile` says, or is refused with `sandbox_required` and a readable message when the sandbox cannot be used
+- AND only the host can change `sandboxedCompile`; a collaborator gets 403

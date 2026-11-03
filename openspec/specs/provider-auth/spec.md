@@ -161,3 +161,25 @@ Pi's API keys MUST be kept per vendor in slots named `pi:<vendor>`, the vendor t
 - GIVEN Pi in `api` mode and no model
 - WHEN a turn is requested
 - THEN no process starts and the turn ends with `model_required`
+
+### Requirement: Keys and logins per person
+
+The host's API keys MUST stay in `<config>/caztor/credentials.json`; a collaborator's MUST be in `<config>/caztor/users/<user id>/credentials.json` with the same rules (0700 folders, a 0600 file, no links, owned by the server's user). The provider listing, the auth-mode switch and the key routes MUST use the caller's own model, mode, keys and login state. A collaborator's turn MUST run with a private folder, `<config>/caztor/users/<user id>/home` (0700, never inside a project), as `HOME`, `CLAUDE_CONFIG_DIR=<home>/.claude`, `CODEX_HOME=<home>/.codex`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` under it, and `PI_CODING_AGENT_DIR=<home>/.pi/agent`; for agy only `HOME`, with `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` removed. None of the host's login variables reach it. The host's turns MUST keep the server's environment unchanged.
+
+#### Scenario: Separate keys
+
+- GIVEN Ana stored a Claude key and the host did not
+- WHEN each lists the providers
+- THEN Ana sees her key as set (last four characters only) and the host sees none
+
+#### Scenario: Private folder
+
+- GIVEN a collaborator's first turn
+- WHEN it starts
+- THEN their private folder exists with mode 0700 outside every project and the CLI's HOME points at it
+
+#### Scenario: Hostile user id
+
+- GIVEN a user id such as `../x`, `a/b` or `host`
+- WHEN it would name a history, key or private folder
+- THEN it is refused and nothing is created

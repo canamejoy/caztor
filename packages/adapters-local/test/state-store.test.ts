@@ -299,4 +299,41 @@ describe.each(implementations)("state store: %s", (_name, create) => {
     await store.update({ provisioned: { ".claude/agents/caztor.md": record } });
     expect((await store.load()).provisioned).toEqual({ ".claude/agents/caztor.md": record });
   });
+
+  describe("each person's state", () => {
+    const session = { sessionId: "s1", agentHash: hash("a".repeat(64)), isolation: "tier-1" };
+
+    it("loads an old state file unchanged and writes no users key for a host-only project", async () => {
+      const t = await setup();
+      const old = { selectedProvider: "claude", models: { claude: "claude-opus" }, sessions: { claude: session }, autoCompile: false };
+      await t.writeRaw(JSON.stringify(old));
+      expect(await t.store.load()).toEqual({ ...defaultProjectState(), ...old });
+      await t.store.update({ models: { claude: "claude-sonnet" } });
+      const written = JSON.parse(decode(await t.fs.readFile(t.statePath))) as Record<string, unknown>;
+      expect(Object.keys(written)).toEqual(Object.keys(defaultProjectState()));
+      expect(written["sessions"]).toEqual({ claude: session });
+    });
+
+    it("keeps the valid entries of each collaborator and drops hostile ids and bad values", async () => {
+      const t = await setup();
+      await t.writeRaw(
+        JSON.stringify({
+          users: {
+            "alice-1": { selectedProvider: "codex", models: { claude: "m", nope: "x" }, authModes: { claude: "api", codex: "weird" }, sessions: { claude: session, pi: { sessionId: 3 } } },
+            "../escape": { selectedProvider: "claude", models: {}, authModes: {}, sessions: {} },
+            host: { selectedProvider: "claude", models: {}, authModes: {}, sessions: {} },
+            "bob-2": "not an object",
+          },
+        }),
+      );
+      expect((await t.store.load()).users).toEqual({ "alice-1": { selectedProvider: "codex", models: { claude: "m" }, authModes: { claude: "api" }, sessions: { claude: session } } });
+    });
+
+    it("applies an edit to the current state in one serialized step, so two people's writes both land", async () => {
+      const t = await setup();
+      const add = (id: string) => t.store.change!((current) => ({ users: { ...(current.users ?? {}), [id]: { selectedProvider: "claude", models: {}, authModes: {}, sessions: {} } } }));
+      await Promise.all([add("alice-1"), add("bob-2")]);
+      expect(Object.keys((await t.store.load()).users ?? {}).sort()).toEqual(["alice-1", "bob-2"]);
+    });
+  });
 });

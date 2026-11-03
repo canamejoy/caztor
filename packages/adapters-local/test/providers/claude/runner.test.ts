@@ -612,3 +612,22 @@ describe("the default model", () => {
     expect(chosenArgs[chosenArgs.indexOf("--model") + 1]).toBe("claude-opus-5-5");
   });
 });
+
+describe("a collaborator's turn", () => {
+  const COLLAB = { PATH: "/usr/bin", HOME: "/cfg/caztor/users/u1/home", CLAUDE_CONFIG_DIR: "/cfg/caztor/users/u1/home/.claude" };
+
+  it("builds the child's environment from the turn's environment instead of the server's", async () => {
+    const t = await setup();
+    await turn(EDIT, request({ env: COLLAB }))(t);
+    expect(t.spawner.calls[0]!.env).toEqual({ ...COLLAB, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", NO_COLOR: "1" });
+  });
+
+  it("reads the api key from the turn's own key reader, never the server's", async () => {
+    const host = fakeReader({ claude: "sk-host-claude-key-0001" });
+    const own = fakeReader({ claude: "sk-collaborator-key-0003" });
+    const t = await setup({ credentials: host });
+    await turn(EDIT, request({ authMode: "api", env: COLLAB, credentials: own }))(t);
+    expect(t.spawner.calls[0]!.env["ANTHROPIC_API_KEY"]).toBe("sk-collaborator-key-0003");
+    expect(host.reads).toEqual([]);
+  });
+});

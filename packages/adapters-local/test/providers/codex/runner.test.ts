@@ -335,3 +335,15 @@ describe("a stored key echoed by the CLI", () => {
     expect(events.at(-1)).toEqual({ type: "done", reason: "failed" });
   });
 });
+
+describe("a collaborator's turn", () => {
+  it("builds the child's environment from the turn's environment and reads the turn's own key", async () => {
+    const host = fakeReader({ codex: "sk-host-codex-key-0001" });
+    const own = fakeReader({ codex: "sk-own-codex-key-00002" });
+    const t = await setup({ credentials: host });
+    const env = { PATH: "/usr/bin", HOME: "/cfg/caztor/users/u1/home", CODEX_HOME: "/cfg/caztor/users/u1/home/.codex" };
+    await turn(EDIT, request({ authMode: "api", env, credentials: own }))(t);
+    expect(t.spawner.calls[0]!.env).toEqual({ ...env, CODEX_API_KEY: "sk-own-codex-key-00002", NO_COLOR: "1" });
+    expect(host.reads).toEqual([]);
+  });
+});

@@ -235,15 +235,15 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
         yield* failed("isolation_failed", dataRefused);
         return;
       }
-      const stored = await readStoredKey(options.credentials, slot, `opencode (${vendor})`);
+      const stored = await readStoredKey(req.credentials ?? options.credentials, slot, `opencode (${vendor})`);
       if ("stop" in stored) {
         yield* stored.stop;
         return;
       }
-      env = buildOpencodeEnv(options.env, root, { variable, key: stored.key });
+      env = buildOpencodeEnv(req.env ?? options.env, root, { variable, key: stored.key });
       secrets = [stored.key];
     } else {
-      env = buildOpencodeEnv(options.env, root);
+      env = buildOpencodeEnv(req.env ?? options.env, root);
     }
     const warning = await definitionWarning();
     if (warning !== null) yield warning;

@@ -23,7 +23,7 @@ export interface SecurityConfig {
    * `X-Caztor-Token`, that session's own token. Without it, only the launch token is accepted.
    */
   sessions?: SessionLookup;
-  /** Counts failed cookie checks per remote address; one that used up its window is refused before the lookup. */
+  /** Counts failed cookie checks per remote address. Only failures are throttled: a valid session always passes. */
   failedSessions?: RateLimiter;
 }
 
@@ -119,11 +119,12 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
     const secret = sessionCookieOf(c.req.header("cookie"));
     if (secret === null || config.sessions === undefined) return reject(401, "token_required");
     const address = remoteAddressOf(c);
-    if (config.failedSessions?.limited(address) === true) return reject(429, "too_many_attempts");
     const session = await config.sessions(secret);
     if (session === null || !timingSafeEqual(presented, session.token)) {
+      // Behind a proxy every request shares one address, so a valid session is never refused for others' failures.
+      const limited = config.failedSessions?.limited(address) === true;
       config.failedSessions?.hit(address);
-      return reject(401, "token_required");
+      return limited ? reject(429, "too_many_attempts") : reject(401, "token_required");
     }
     c.set("user", session.user);
     return next();

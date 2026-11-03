@@ -813,3 +813,15 @@ describe("isolation does not depend on the sign-in mode", () => {
     expect(events.find((event) => event.type === "notice")).toMatchObject({ level: "warning", action: "replace_definition", message: expect.stringContaining("bash") });
   });
 });
+
+describe("a collaborator's turn", () => {
+  it("builds the child's environment from the turn's environment", async () => {
+    const t = await setup();
+    const env = { PATH: "/usr/bin", HOME: "/cfg/u/home", XDG_DATA_HOME: "/cfg/u/home/.local/share", XDG_STATE_HOME: "/cfg/u/home/.local/state", XDG_CACHE_HOME: "/cfg/u/home/.cache" };
+    await turn(EDIT, request({ env }))(t);
+    const child = t.spawner.calls[0]!.env;
+    expect(child).toMatchObject(env);
+    expect(child["XDG_CONFIG_HOME"]).toBe(`${ROOT}/.caztor/opencode-xdg`);
+    expect(Object.values(child)).not.toContain(ENV.HOME);
+  });
+});

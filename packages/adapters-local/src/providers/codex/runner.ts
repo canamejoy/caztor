@@ -91,15 +91,15 @@ export function createCodexRunner(options: CodexRunnerOptions): AgentRunnerPort 
     let env: Record<string, string>;
     let secrets: string[] = [];
     if (req.authMode === "api") {
-      const stored = await readStoredKey(options.credentials, "codex", "Codex");
+      const stored = await readStoredKey(req.credentials ?? options.credentials, "codex", "Codex");
       if ("stop" in stored) {
         yield* stored.stop;
         return;
       }
-      env = buildCodexEnv(options.env, "api", stored.key);
+      env = buildCodexEnv(req.env ?? options.env, "api", stored.key);
       secrets = [stored.key];
     } else {
-      env = buildCodexEnv(options.env);
+      env = buildCodexEnv(req.env ?? options.env);
     }
     const resume = req.sessionId !== null && THREAD_ID.test(req.sessionId) ? ["resume", req.sessionId] : [];
     yield* drive({

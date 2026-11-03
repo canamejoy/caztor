@@ -1,5 +1,5 @@
-import { isAgentTarget, isGuideTarget, parseAuthMode, PROVIDER_IDS, parseRelPath } from "@caztor/core";
-import type { ContentHash, ProjectState, ProviderId, SessionRecord, StatePort } from "@caztor/core";
+import { isAgentTarget, isGuideTarget, isSafeUserId, parseAuthMode, PROVIDER_IDS, parseRelPath } from "@caztor/core";
+import type { ContentHash, PersonalState, ProjectState, ProviderId, SessionRecord, StatePort } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 
 export interface StateStoreOptions {
@@ -48,15 +48,11 @@ function parseSession(value: unknown): SessionRecord | null {
   return { sessionId, agentHash, isolation, ...(authMode === null ? {} : { authMode }) };
 }
 
-/** Keeps every field that has the right shape and falls back to the default for the rest. */
-function sanitize(raw: unknown): ProjectState {
-  const defaults = defaultProjectState();
-  if (!isRecord(raw)) return defaults;
-
+/** The per-person fields of `raw` (the top level for the host, a `users` entry for a collaborator), each checked. */
+function sanitizePersonal(raw: Record<string, unknown>): PersonalState {
   const authModes: ProjectState["authModes"] = {};
   const models: ProjectState["models"] = {};
   const sessions: ProjectState["sessions"] = {};
-  const provisioned: ProjectState["provisioned"] = {};
   if (isRecord(raw["authModes"])) {
     for (const [provider, mode] of Object.entries(raw["authModes"])) {
       const parsed = parseAuthMode(mode);
@@ -74,6 +70,24 @@ function sanitize(raw: unknown): ProjectState {
       if (isProvider(provider) && session !== null) sessions[provider] = session;
     }
   }
+  const provider = raw["selectedProvider"];
+  return { selectedProvider: typeof provider === "string" && isProvider(provider) ? provider : null, authModes, models, sessions };
+}
+
+/** Keeps every field that has the right shape and falls back to the default for the rest. */
+function sanitize(raw: unknown): ProjectState {
+  const defaults = defaultProjectState();
+  if (!isRecord(raw)) return defaults;
+
+  const { selectedProvider, authModes, models, sessions } = sanitizePersonal(raw);
+  const provisioned: ProjectState["provisioned"] = {};
+  // Each collaborator's choices, under an id that may name a folder; the key is left out until one exists.
+  const users: Record<string, PersonalState> = {};
+  if (isRecord(raw["users"])) {
+    for (const [id, entry] of Object.entries(raw["users"])) {
+      if (isSafeUserId(id) && isRecord(entry)) users[id] = sanitizePersonal(entry);
+    }
+  }
   const trusted: ProjectState["projectCliConfigTrusted"] = {};
   if (isRecord(raw["projectCliConfigTrusted"])) {
     for (const [provider, fingerprint] of Object.entries(raw["projectCliConfigTrusted"])) {
@@ -89,10 +103,9 @@ function sanitize(raw: unknown): ProjectState {
     }
   }
 
-  const provider = raw["selectedProvider"];
   const mainFile = raw["mainFile"];
   return {
-    selectedProvider: typeof provider === "string" && isProvider(provider) ? provider : null,
+    selectedProvider,
     authModes,
     models,
     sessions,
@@ -103,6 +116,7 @@ function sanitize(raw: unknown): ProjectState {
     disclosureAcknowledged: pick(raw["disclosureAcknowledged"], defaults.disclosureAcknowledged, isBoolean),
     projectCliConfigTrusted: trusted,
     provisioned,
+    ...(Object.keys(users).length === 0 ? {} : { users }),
   };
 }
 
@@ -145,23 +159,27 @@ export function createStateStore(options: StateStoreOptions): StatePort {
     }
   }
 
+  function serial(edit: (current: ProjectState) => Partial<ProjectState>): Promise<ProjectState> {
+    const run = async (): Promise<ProjectState> => {
+      const dir = await stateDir();
+      if (dir === null) throw new Error("The .caztor folder is a link, so Caztor cannot keep the project's settings in it. Replace the link with a plain folder.");
+      const current = await read(dir);
+      const next = sanitize({ ...current, ...edit(current) });
+      await write(dir, next);
+      return next;
+    };
+    const result = queue.then(run, run);
+    queue = result.catch(() => {});
+    return result;
+  }
+
   return {
     async load() {
       // A state directory that cannot be inspected (a link loop, no permission) behaves like a corrupt file.
       const dir = await stateDir().catch(() => null);
       return dir === null ? defaultProjectState() : read(dir);
     },
-    update(patch) {
-      const run = async (): Promise<ProjectState> => {
-        const dir = await stateDir();
-        if (dir === null) throw new Error("The .caztor folder is a link, so Caztor cannot keep the project's settings in it. Replace the link with a plain folder.");
-        const next = sanitize({ ...(await read(dir)), ...patch });
-        await write(dir, next);
-        return next;
-      };
-      const result = queue.then(run, run);
-      queue = result.catch(() => {});
-      return result;
-    },
+    update: (patch) => serial(() => patch),
+    change: (edit) => serial(edit),
   };
 }

@@ -321,3 +321,37 @@ describe("compile events on /api/events", () => {
     expect(parsed[1]!.id).toBeGreaterThan(parsed[0]!.id);
   });
 });
+
+describe("compiles while collaborators can reach the server", () => {
+  it("always run in the sandbox, whatever the project setting says", async () => {
+    const t = withCompile();
+    const h = harness({ compile: { coordinator: t.coordinator, compiler: t.compiler }, collaboratorMode: true, sandbox: async () => ({ ok: true, version: "bwrap" }) });
+    writeFileSync(join(h.root, "main.tex"), "\\documentclass{article}");
+    expect((await h.call("PATCH", "/api/settings", { body: { sandboxedCompile: false } })).status).toBe(200);
+
+    expect((await h.call("POST", "/api/compile")).status).toBe(202);
+    await vi.waitFor(() => expect(t.runs).toHaveLength(1));
+    expect(t.runs[0]!.req.sandboxed).toBe(true);
+  });
+
+  it("are refused with a readable message when the sandbox cannot be used", async () => {
+    const t = withCompile();
+    const h = harness({ compile: { coordinator: t.coordinator, compiler: t.compiler }, collaboratorMode: true, sandbox: async () => ({ ok: false, reason: "Bubblewrap (bwrap) was not found." }) });
+    writeFileSync(join(h.root, "main.tex"), "\\documentclass{article}");
+
+    const refused = await h.call("POST", "/api/compile");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: "sandbox_required",
+      message: "Collaborators can reach this server, so every compile runs in the sandbox, and the sandbox cannot be used: Bubblewrap (bwrap) was not found.",
+    });
+    expect(t.runs).toEqual([]);
+  });
+
+  it("keep following the setting when nobody else can reach the server", async () => {
+    const t = withCompile();
+    expect((await t.h.call("POST", "/api/compile")).status).toBe(202);
+    await vi.waitFor(() => expect(t.runs).toHaveLength(1));
+    expect(t.runs[0]!.req.sandboxed).toBe(false);
+  });
+});

@@ -10,6 +10,7 @@ export * from "./guide-source.ts";
 export * from "./prompt.ts";
 export * from "./chat-history.ts";
 export * from "./turn-service.ts";
+export * from "./people.ts";
 export * from "./model.ts";
 export * from "./turn-events.ts";
 export * from "./chat-reducer.ts";

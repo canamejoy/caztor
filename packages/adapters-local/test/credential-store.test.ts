@@ -6,6 +6,8 @@ import { cleanupSandboxes, implementations } from "./support/fs-sandbox.ts";
 
 cleanupSandboxes();
 
+const nodeFsStub = {} as FileSystem;
+
 const KEY = "sk-abcdef1234";
 const OTHER_KEY = "sk-zzzzzzzz9876";
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -264,6 +266,36 @@ describe.each(implementations)("credential store: %s", (_name, create) => {
       expect(JSON.stringify(read)).not.toContain(KEY);
     });
   });
+  describe("a collaborator's store", () => {
+    it("lives in their own folder, 0700 and 0600, apart from the host's", async () => {
+      const t = await setup();
+      const alice = createCredentialStore({ fs: t.fs, configHome: t.configHome, uid: t.uid, userId: "alice-1" });
+      expect(credentialPaths(t.configHome, "alice-1")).toEqual({ dir: `${t.configHome}/caztor/users/alice-1`, file: `${t.configHome}/caztor/users/alice-1/credentials.json` });
+      expect(await alice.set("claude", KEY)).toMatchObject({ ok: true });
+      expect(await t.store().set("claude", OTHER_KEY)).toMatchObject({ ok: true });
+      expect(await alice.read("claude")).toEqual({ ok: true, value: KEY });
+      expect(await t.store().read("claude")).toEqual({ ok: true, value: OTHER_KEY });
+      const own = credentialPaths(t.configHome, "alice-1");
+      expect((await t.fs.lstat(own.dir)).mode).toBe(0o700);
+      expect((await t.fs.lstat(`${t.configHome}/caztor/users`)).mode).toBe(0o700);
+      expect((await t.fs.lstat(own.file)).mode).toBe(0o600);
+      expect(decode(await t.fs.readFile(t.file))).not.toContain(KEY);
+    });
+
+    it("refuses a hostile user id", () => {
+      for (const userId of ["..", "a/b", "host", ""]) expect(() => createCredentialStore({ fs: nodeFsStub, configHome: "/c", uid: null, userId })).toThrow(/user id/i);
+    });
+
+    it("refuses a users folder that is a link", async () => {
+      const t = await setup();
+      await t.fs.mkdir(`${t.configHome}/caztor`, { mode: 0o700 });
+      await t.fs.mkdir(`${t.root}/elsewhere`, { mode: 0o700 });
+      t.symlink(`${t.root}/elsewhere`, `${t.configHome}/caztor/users`);
+      const alice = createCredentialStore({ fs: t.fs, configHome: t.configHome, uid: t.uid, userId: "alice-1" });
+      expect(await alice.set("claude", KEY)).toMatchObject({ ok: false, error: { code: "linked" } });
+      expect(await t.fs.readdir(`${t.root}/elsewhere`)).toEqual([]);
+    });
+  });
 });
 
 describe("credentialConfigHome", () => {
@@ -285,4 +317,5 @@ describe("credentialPaths", () => {
   it("puts the file in a caztor folder of the configuration area", () => {
     expect(credentialPaths("/home/u/.config")).toEqual({ dir: "/home/u/.config/caztor", file: "/home/u/.config/caztor/credentials.json" });
   });
+
 });

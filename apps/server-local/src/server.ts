@@ -43,6 +43,7 @@ import {
 import type { Context } from "hono";
 import { createCompileCoordinator, PAPERSMITH_MAIN, type AgentRunnerPort, type CredentialStorePort, type ProjectEntry, type ProviderId, type RelPath, type Result } from "@caztor/core";
 import { createAgentServices } from "./agents.ts";
+import { createCredentialStores, createPeople } from "./people.ts";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
 
@@ -110,6 +111,8 @@ interface ProjectRuntime {
 
 /** How requests are told apart, shared by every project runtime. */
 interface Access {
+  /** At least one public name is set, so collaborators can sign in. */
+  collaboratorMode: boolean;
   allowedHosts: string[];
   allowedOrigins: string[];
   sessions: SessionLookup;
@@ -124,6 +127,8 @@ interface Shared {
   access: Access;
   events: EventHub;
   credentials: CredentialStorePort | undefined;
+  /** Where collaborators' private folders and key stores live; undefined without a configuration folder. */
+  personal: { configHome: string; uid: number | null; credentialsOf: (userId: string) => CredentialStorePort } | undefined;
   projects: NonNullable<ApiDeps["projects"]>;
   isWorkspace(root: string): Promise<boolean>;
   titleOf(root: string): Promise<string | undefined>;
@@ -159,6 +164,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     parentEnv: options.env,
   });
   const coordinator = createCompileCoordinator({ compiler });
+  const people = shared.personal === undefined ? undefined : createPeople({ fs: options.fs, root, state, env: options.env, ...shared.personal });
   const agents = createAgentServices({
     fs: options.fs,
     root,
@@ -167,6 +173,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     clock: systemClock,
     userWrites,
     ...(credentials === undefined ? {} : { credentials }),
+    ...(people === undefined ? {} : { people }),
     runners: options.runners ?? {
       opencode: createOpencodeRunner({
         fs: options.fs,
@@ -206,6 +213,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     {
       projectName: basename(root),
       projectId,
+      ...(access.collaboratorMode ? { collaboratorMode: true } : {}),
       store,
       state,
       events,
@@ -223,6 +231,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         scaffold: async () => scaffoldPaper(options.fs, root, await shared.titleOf(root)),
       },
       ...(credentials === undefined ? {} : { credentials }),
+      ...(people === undefined ? {} : { people }),
       users: access.users,
     },
     { token, allowedHosts: access.allowedHosts, allowedOrigins: access.allowedOrigins, projectId, sessions: access.sessions, failedSessions: access.failedSessions },
@@ -303,6 +312,7 @@ function createAccess(options: {
   };
 
   return {
+    collaboratorMode: exposed,
     allowedHosts: [...loopback, ...publicNames],
     allowedOrigins: [...loopback.map((host) => `http://${host}`), ...publicNames.map((name) => `${publicScheme}://${name}`)],
     sessions,
@@ -336,11 +346,10 @@ function createAccess(options: {
       const secret = sessionCookieOf(c.req.header("cookie"));
       if (secret !== null) {
         const address = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? "unknown";
-        if (!failedSessions.limited(address)) {
-          const session = await sessions(secret);
-          if (session !== null) return session.user.role === "host" ? token : session.token;
-          failedSessions.hit(address);
-        }
+        // A valid session always gets its token; failures are only counted, as the API counts them.
+        const session = await sessions(secret);
+        if (session !== null) return session.user.role === "host" ? token : session.token;
+        failedSessions.hit(address);
       }
       return exposed ? null : token;
     },
@@ -443,6 +452,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     access,
     events,
     credentials,
+    personal: configHome === null ? undefined : { configHome, uid, credentialsOf: createCredentialStores({ fs: options.fs, configHome, uid }) },
     isWorkspace: async (folder) => (await catalog.describe(folder))?.kind === "papersmith",
     titleOf: async (folder) => (await catalog.describe(folder))?.title,
     projects: {

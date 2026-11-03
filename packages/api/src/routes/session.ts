@@ -63,7 +63,8 @@ export function sessionRoutes(app: Hono, deps: ApiDeps): void {
     const user = userOf(c);
     return c.json({
       ...(papersmith === null ? {} : { papersmith }),
-      ...(user === null ? {} : { user }),
+      // A single-user server answers as it always did; the user is named only once collaborators can sign in.
+      ...(user === null || deps.collaboratorMode !== true ? {} : { user }),
       project: { name: deps.projectName, ...(deps.projectId === undefined ? {} : { id: deps.projectId }) },
       engine: await probe(deps.engine, "No LaTeX engine is configured."),
       sandbox: await probe(deps.sandbox),
@@ -76,6 +77,10 @@ export function sessionRoutes(app: Hono, deps: ApiDeps): void {
     if (!body.ok) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
     const parsed = parseSettingsPatch(body.value);
     if (!parsed.ok) return errorResponse(c, 400, "invalid_settings", parsed.message);
+    // Outside the sandbox the engine can read any file of the host's, so only the host decides.
+    if (userOf(c)?.role === "collaborator" && "sandboxedCompile" in parsed.patch) {
+      return errorResponse(c, 403, "host_only", "Only the host can change whether compiles run in the sandbox.");
+    }
     return c.json({ settings: settingsOf(await deps.state.update(parsed.patch)) });
   });
 

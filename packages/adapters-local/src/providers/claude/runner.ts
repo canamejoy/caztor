@@ -176,15 +176,15 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
     let env: Record<string, string>;
     let secrets: string[] = [];
     if (req.authMode === "api") {
-      const stored = await readStoredKey(options.credentials, "claude", "Claude");
+      const stored = await readStoredKey(req.credentials ?? options.credentials, "claude", "Claude");
       if ("stop" in stored) {
         yield* stored.stop;
         return;
       }
-      env = buildClaudeEnv(options.env, "api", stored.key);
+      env = buildClaudeEnv(req.env ?? options.env, "api", stored.key);
       secrets = [stored.key];
     } else {
-      env = buildClaudeEnv(options.env);
+      env = buildClaudeEnv(req.env ?? options.env);
     }
     yield* prepared.notices;
 

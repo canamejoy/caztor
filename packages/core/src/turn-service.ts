@@ -3,6 +3,8 @@ import { authModeOf, credentialSlot } from "./auth.ts";
 import { compactEvents, type ChatHistoryPort } from "./chat-history.ts";
 import { createReplayBuffer, validateAgentEvent, type ReplayBuffer } from "./turn-events.ts";
 import { buildPrompt } from "./prompt.ts";
+import { PROVIDER_IDS } from "./ports.ts";
+import { HOST_TURN_USER, type PeoplePort, type PersonalPorts, type TurnUser } from "./people.ts";
 import type {
   AgentDefinition,
   AgentRunnerPort,
@@ -18,6 +20,7 @@ import type {
   SnapshotPort,
   StatePort,
   TurnEvent,
+  TurnRequest,
   UserWrite,
 } from "./ports.ts";
 
@@ -36,7 +39,9 @@ export type StartRefusal =
   /** The provider is in api mode and no usable key is stored for it. */
   | { code: "api_key_missing"; message: string }
   /** The provider has no api mode, or Caztor has no key route for the model's vendor. */
-  | { code: "mode_unsupported"; message: string };
+  | { code: "mode_unsupported"; message: string }
+  /** The requesting collaborator's own state or private folder cannot be used. */
+  | { code: "person_unavailable"; message: string };
 
 export interface UserWriteRecording {
   /** Starts recording what the user saves through the file API. */
@@ -61,6 +66,8 @@ export interface TurnServiceDeps {
   history?: ChatHistoryPort;
   /** Tells whether an API key is stored; without it a turn in api mode is refused. The key itself never reaches the service. */
   credentials?: Pick<CredentialStorePort, "status">;
+  /** Each collaborator's own state, history, keys and run environment. Without it a collaborator's turn is refused. */
+  people?: PeoplePort;
   newId?: () => string;
   now?: () => number;
   keepTurns?: number;
@@ -87,20 +94,26 @@ export interface TurnSummary {
   turnId: string;
   provider: ProviderId;
   running: boolean;
+  /** Who started the turn. */
+  owner: { id: string; name: string };
 }
 
-export type UndoOutcome = RestoreResult | { status: "busy" };
+/** `not_yours`: someone else ran the turn; only they can undo it. */
+export type UndoOutcome = RestoreResult | { status: "busy" } | { status: "not_yours"; message: string };
 
 /** What the turns so far show about a provider's CLI login. It is kept in memory, because a login can end at any time. */
 export type ProviderLogin = "signed_in" | "signed_out" | "unknown";
 
 export interface TurnService {
-  /** What the account-mode turns since the server started show about the provider's CLI login. */
-  loginOf(provider: ProviderId): ProviderLogin;
-  /** Accepts the turn and runs it in the background; the answer comes before the agent starts. */
-  start(req: { provider: ProviderId; prompt: string }): Promise<Result<{ turnId: string }, StartRefusal>>;
-  /** Asks the running turn to stop. False when `turnId` is not the running turn. */
-  stop(turnId: string): boolean;
+  /** What the person's account-mode turns since the server started show about the provider's CLI login. The host when `user` is missing. */
+  loginOf(provider: ProviderId, user?: TurnUser): ProviderLogin;
+  /**
+   * Accepts the turn and runs it in the background; the answer comes before the agent starts. The turn uses the
+   * requesting person's history, session, choices and keys; the host when `user` is missing.
+   */
+  start(req: { provider: ProviderId; prompt: string; user?: TurnUser }): Promise<Result<{ turnId: string }, StartRefusal>>;
+  /** Asks the running turn to stop. False when `turnId` is not the running turn or `user` (the host when missing) did not start it. */
+  stop(turnId: string, user?: TurnUser): boolean;
   /**
    * Replays the events after `after` and then follows the turn. A dropped subscriber costs the turn nothing: it runs
    * on the server. Null when `turnId` is not the current or the last turn.
@@ -110,9 +123,10 @@ export interface TurnService {
   current(): TurnSummary | null;
   /** A turn is starting or running. */
   busy(): boolean;
-  undo(turnId: string, mode: "strict" | "skip_conflicts" | "force"): Promise<UndoOutcome>;
-  /** Starts a new chat for the provider. False while a turn runs. */
-  resetSession(provider: ProviderId): Promise<boolean>;
+  /** Undoes the turn's changes, when `user` (the host when missing) ran it. */
+  undo(turnId: string, mode: "strict" | "skip_conflicts" | "force", user?: TurnUser): Promise<UndoOutcome>;
+  /** Starts a new chat for the provider and the person (the host when missing). False while a turn runs. */
+  resetSession(provider: ProviderId, user?: TurnUser): Promise<boolean>;
   /** Writes Caztor's definition over the one the user changed. Refused while a turn runs. */
   replaceDefinition(provider: ProviderId): Promise<Result<{ outcomes: ProvisionOutcome[] }, { code: "busy" | "provision_failed"; message: string }>>;
   /** Resolves when no turn runs. */
@@ -124,6 +138,11 @@ export interface TurnService {
 interface Turn {
   id: string;
   provider: ProviderId;
+  user: TurnUser;
+  /** The person's state, history and keys this turn uses. */
+  person: PersonalPorts;
+  /** Set only for a collaborator: the environment and key reader handed to the runner. */
+  overrides: Pick<TurnRequest, "env" | "credentials">;
   prompt: string;
   /** The sign-in method this turn runs under, fixed when it started. */
   authMode: AuthMode;
@@ -164,14 +183,37 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   const now = deps.now ?? (() => Date.now());
   const keepTurns = deps.keepTurns ?? KEEP_TURNS;
   const startTimer = deps.setTimeout ?? platformTimer;
-  const logins = new Map<ProviderId, ProviderLogin>();
+  /** Per person id, then per provider. */
+  const logins = new Map<string, Map<ProviderId, ProviderLogin>>();
+  /** Who ran each turn since the server started; older turns are found in the person's history. */
+  const owners = new Map<string, TurnUser>();
 
-  let starting = false;
+  /** The host's ports are the service's own, so a single-user project works exactly as before. */
+  const hostPorts: PersonalPorts = {
+    state,
+    ...(history === undefined ? {} : { history }),
+    // The host's key is read by the runners themselves, so only `status` is ever used here.
+    ...(deps.credentials === undefined ? {} : { credentials: deps.credentials as NonNullable<PersonalPorts["credentials"]> }),
+  };
+  const personOf = (user: TurnUser): PersonalPorts | null => (user.role === "host" ? hostPorts : (deps.people?.(user) ?? null));
+  const sameUser = (a: TurnUser, b: TurnUser) => (a.role === "host" && b.role === "host") || a.id === b.id;
+  const setLogin = (user: TurnUser, provider: ProviderId, login: ProviderLogin) => {
+    const key = user.role === "host" ? HOST_TURN_USER.id : user.id;
+    if (!logins.has(key)) logins.set(key, new Map());
+    logins.get(key)!.set(provider, login);
+  };
+
+  let starting: TurnUser | null = null;
   let last: Turn | null = null;
   /** Files an undo reverted since the agent last worked; the next prompt names them. */
   let reverted: RelPath[] = [];
 
   const running = () => last !== null && !last.ended;
+  /** Why `user` cannot start, stop or undo now, naming whoever else runs a turn. */
+  const busyMessage = (user: TurnUser): string => {
+    const owner = running() ? last!.user : starting;
+    return owner !== null && !sameUser(owner, user) ? `${owner.name} has a turn running. Wait for it to finish.` : "A turn is already running. Wait for it to finish or stop it.";
+  };
 
   function emit(turn: Turn, event: TurnEvent): void {
     const seq = turn.buffer.push(event);
@@ -185,6 +227,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   }
 
   async function finish(turn: Turn): Promise<void> {
+    const history = turn.person.history;
     if (history !== undefined) {
       try {
         await history.append({
@@ -218,7 +261,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
 
   /** Chooses between resuming and starting over, and tells the chat when the conversation starts over. */
   async function chooseSession(turn: Turn, runner: AgentRunnerPort, agent: AgentDefinition): Promise<string | null> {
-    const record = (await state.load()).sessions[turn.provider];
+    const record = (await turn.person.state.load()).sessions[turn.provider];
     if (record === undefined) return null;
     if (record.agentHash !== agent.hash) {
       emit(turn, { type: "notice", level: "info", message: "New conversation started because the agent definition changed." });
@@ -237,8 +280,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   }
 
   async function rememberSession(turn: Turn, runner: AgentRunnerPort, agent: AgentDefinition, sessionId: string): Promise<void> {
-    const current = await state.load();
-    await state.update({
+    const current = await turn.person.state.load();
+    await turn.person.state.update({
       sessions: { ...current.sessions, [turn.provider]: { sessionId, agentHash: agent.hash, isolation: runner.isolation, authMode: turn.authMode } },
     });
   }
@@ -256,7 +299,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     const armGrace = () => void (cancelGrace = startTimer(cutOff, STOP_GRACE_MS));
     if (signal.aborted) armGrace();
     else signal.addEventListener("abort", armGrace, { once: true });
-    const iterator = runner.runTurn({ prompt, sessionId, model, agent, authMode: turn.authMode }, signal)[Symbol.asyncIterator]();
+    const iterator = runner.runTurn({ prompt, sessionId, model, agent, authMode: turn.authMode, ...turn.overrides }, signal)[Symbol.asyncIterator]();
     try {
       for (;;) {
         const next = await Promise.race([iterator.next(), cutOffSignal]);
@@ -284,8 +327,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         }
         if (event.type === "session") await rememberSession(turn, runner, agent, event.sessionId).catch(() => {});
         if (turn.authMode === "account") {
-          if (event.type === "error" && event.code === "auth") logins.set(turn.provider, "signed_out");
-          if (event.type === "done" && event.reason === "completed") logins.set(turn.provider, "signed_in");
+          if (event.type === "error" && event.code === "auth") setLogin(turn.user, turn.provider, "signed_out");
+          if (event.type === "done" && event.reason === "completed") setLogin(turn.user, turn.provider, "signed_in");
         }
         emit(turn, event);
         if (event.type === "done") {
@@ -347,16 +390,16 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   }
 
   /** Why a turn in api mode cannot start (no key route, no key, a store that refuses), or null when it can. */
-  async function apiRefusal(provider: ProviderId, model: string | null): Promise<StartRefusal | null> {
+  async function apiRefusal(provider: ProviderId, model: string | null, credentials: PersonalPorts["credentials"]): Promise<StartRefusal | null> {
     const slot = credentialSlot(provider, model);
     if (!slot.ok) {
       return { code: slot.error.code === "vendor_required" ? "model_required" : "mode_unsupported", message: slot.error.message };
     }
     const label = slot.value.startsWith("opencode:") ? `opencode (${slot.value.slice("opencode:".length)})` : provider;
     const missing: StartRefusal = { code: "api_key_missing", message: `No API key is stored for ${label}. Add one in the chat settings, or switch to account sign-in.` };
-    if (deps.credentials === undefined) return missing;
+    if (credentials === undefined) return missing;
     try {
-      const found = await deps.credentials.status(slot.value);
+      const found = await credentials.status(slot.value);
       if (!found.ok) return { code: "api_key_missing", message: found.error.message };
       return found.value.set ? null : missing;
     } catch {
@@ -435,15 +478,33 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     }
   }
 
+  /** Who ran the turn: known since the server started, else found in the person's own history; null when unknown. */
+  async function ranBy(turnId: string, user: TurnUser, person: PersonalPorts | null): Promise<boolean | null> {
+    const known = owners.get(turnId);
+    if (known !== undefined) return sameUser(known, user);
+    if (person?.history === undefined) return null;
+    for (const provider of PROVIDER_IDS) {
+      try {
+        if ((await person.history.load(provider)).some((record) => record.turnId === turnId)) return true;
+      } catch {
+        // An unreadable history proves nothing.
+      }
+    }
+    return null;
+  }
+
   return {
-    loginOf: (provider) => logins.get(provider) ?? "unknown",
-    busy: () => starting || running(),
-    async start({ provider, prompt }) {
-      if (starting || running()) return { ok: false, error: { code: "busy", message: "A turn is already running. Wait for it to finish or stop it." } };
-      starting = true;
+    loginOf: (provider, user = HOST_TURN_USER) => logins.get(user.role === "host" ? HOST_TURN_USER.id : user.id)?.get(provider) ?? "unknown",
+    busy: () => starting !== null || running(),
+    async start({ provider, prompt, user = HOST_TURN_USER }) {
+      if (starting !== null || running()) return { ok: false, error: { code: "busy", message: busyMessage(user) } };
+      const person = personOf(user);
+      if (person === null) return { ok: false, error: { code: "person_unavailable", message: "Collaborator turns are not set up in this server." } };
+      starting = user;
       let runner: AgentRunnerPort;
       let model: string | null;
       let authMode: AuthMode = "account";
+      let overrides: Turn["overrides"] = {};
       try {
         if (prompt.trim() === "") return { ok: false, error: { code: "invalid_prompt", message: "Write a message first." } };
         if (prompt.length > MAX_PROMPT_CHARS) {
@@ -461,23 +522,37 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         if (!status.installed) {
           return { ok: false, error: { code: "not_installed", message: status.unavailableReason ?? `${provider} is not installed.` } };
         }
-        const saved = await state.load();
+        const saved = await person.state.load();
         model = saved.models[provider] ?? null;
         if (status.requiresModel && model === null) {
           return { ok: false, error: { code: "model_required", message: `Choose a model for ${provider} before sending a message.` } };
         }
         authMode = authModeOf(saved.authModes, provider);
         if (authMode === "api") {
-          const refusal = await apiRefusal(provider, model);
+          const refusal = await apiRefusal(provider, model, person.credentials);
           if (refusal !== null) return { ok: false, error: refusal };
         }
+        if (user.role !== "host") {
+          if (person.runEnv === undefined) return { ok: false, error: { code: "person_unavailable", message: "Collaborator turns are not set up in this server." } };
+          let env;
+          try {
+            env = await person.runEnv(provider);
+          } catch (error) {
+            return { ok: false, error: { code: "person_unavailable", message: `Your private folder could not be prepared: ${errorText(error)}` } };
+          }
+          if (!env.ok) return { ok: false, error: { code: "person_unavailable", message: env.error.message } };
+          overrides = { env: env.value, ...(person.credentials === undefined ? {} : { credentials: person.credentials }) };
+        }
       } finally {
-        starting = false;
+        starting = null;
       }
 
       const turn: Turn = {
         id: newId(),
         provider,
+        user,
+        person,
+        overrides,
         prompt,
         authMode,
         startedAt: now(),
@@ -489,6 +564,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         finished: Promise.resolve(),
       };
       last = turn;
+      owners.set(turn.id, user);
       turn.finished = execute(turn, runner, model)
         .catch((error: unknown) => {
           // Anything unforeseen still ends the turn with an error and a done.
@@ -498,8 +574,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       return { ok: true, value: { turnId: turn.id } };
     },
 
-    stop(turnId) {
-      if (last === null || last.id !== turnId || last.ended || last.controller.signal.aborted) return false;
+    stop(turnId, user = HOST_TURN_USER) {
+      if (last === null || last.id !== turnId || last.ended || last.controller.signal.aborted || !sameUser(last.user, user)) return false;
       last.controller.abort();
       return true;
     },
@@ -516,10 +592,16 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       return () => void turn.subscribers.delete(subscriber);
     },
 
-    current: () => (last === null ? null : { turnId: last.id, provider: last.provider, running: !last.ended }),
+    current: () => (last === null ? null : { turnId: last.id, provider: last.provider, running: !last.ended, owner: { id: last.user.id, name: last.user.name } }),
 
-    async undo(turnId, mode) {
-      if (starting || running()) return { status: "busy" };
+    async undo(turnId, mode, user = HOST_TURN_USER) {
+      if (starting !== null || running()) return { status: "busy" };
+      const mine = await ranBy(turnId, user, personOf(user));
+      // The host keeps undoing a turn of unknown origin, as before people existed; a collaborator only their own.
+      if (mine === false || (mine === null && user.role !== "host")) {
+        const owner = owners.get(turnId);
+        return { status: "not_yours", message: owner === undefined ? "Only the person who ran this turn can undo it." : `${owner.name} ran this turn, so only ${owner.name} can undo it.` };
+      }
       const result = await snapshots.restore(turnId, mode);
       if (result.status === "restored") {
         for (const file of result.files) if (!reverted.includes(file)) reverted.push(file);
@@ -532,17 +614,19 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       return result;
     },
 
-    async resetSession(provider) {
-      if (starting || running()) return false;
-      const { sessions } = await state.load();
+    async resetSession(provider, user = HOST_TURN_USER) {
+      if (starting !== null || running()) return false;
+      const person = personOf(user);
+      if (person === null) return false;
+      const { sessions } = await person.state.load();
       const { [provider]: _forgotten, ...rest } = sessions;
-      await state.update({ sessions: rest });
-      await history?.clear(provider);
+      await person.state.update({ sessions: rest });
+      await person.history?.clear(provider);
       return true;
     },
 
     async replaceDefinition(provider) {
-      if (starting || running()) return { ok: false, error: { code: "busy", message: "A turn is running. Try again when it has finished." } };
+      if (starting !== null || running()) return { ok: false, error: { code: "busy", message: "A turn is running. Try again when it has finished." } };
       const result = await provisioner.ensure(provider, { replace: true });
       if (!result.ok) return { ok: false, error: { code: "provision_failed", message: result.error.message } };
       return { ok: true, value: { outcomes: result.value.outcomes } };

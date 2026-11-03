@@ -1,4 +1,4 @@
-import { lastFour, parseApiKey, parseCredentialSlot } from "@caztor/core";
+import { isSafeUserId, lastFour, parseApiKey, parseCredentialSlot } from "@caztor/core";
 import type { CredentialError, CredentialSlot, CredentialStatus, CredentialStorePort, Result } from "@caztor/core";
 import type { FileSystem, FsStats } from "./infra.ts";
 
@@ -15,6 +15,8 @@ export interface CredentialStoreOptions {
   configHome: string;
   /** The user id of this process. Null where the platform has none: the owner check is then skipped. */
   uid: number | null;
+  /** A collaborator's id: their store is `<configHome>/caztor/users/<userId>/credentials.json`. Missing for the host. */
+  userId?: string;
 }
 
 /** `$XDG_CONFIG_HOME` when it is absolute, else `$HOME/.config`; null when neither gives an absolute path. */
@@ -26,8 +28,11 @@ export function credentialConfigHome(env: Readonly<Record<string, string | undef
   return null;
 }
 
-export function credentialPaths(configHome: string): { dir: string; file: string } {
-  const dir = `${configHome.replace(/\/+$/, "")}/${STORE_DIR}`;
+/** Where the host's store is, or a collaborator's when `userId` is given. */
+export function credentialPaths(configHome: string, userId?: string): { dir: string; file: string } {
+  if (userId !== undefined && !isSafeUserId(userId)) throw new Error("The user id cannot name a folder.");
+  const base = `${configHome.replace(/\/+$/, "")}/${STORE_DIR}`;
+  const dir = userId === undefined ? base : `${base}/users/${userId}`;
   return { dir, file: `${dir}/${STORE_FILE}` };
 }
 
@@ -66,8 +71,10 @@ const statusOf = (slot: CredentialSlot, key: string | undefined): CredentialStat
  * Failures carry fixed messages, never the text of the system's error, so a key cannot travel with them.
  */
 export function createCredentialStore(options: CredentialStoreOptions): CredentialStorePort {
-  const { fs, configHome, uid } = options;
-  const { dir, file } = credentialPaths(configHome);
+  const { fs, configHome, uid, userId } = options;
+  const { dir, file } = credentialPaths(configHome, userId);
+  /** The folder of every collaborator's folder: checked like the store's own, since a link there would move it. */
+  const usersDir = userId === undefined ? null : `${credentialPaths(configHome).dir}/users`;
   let queue: Promise<unknown> = Promise.resolve();
 
   /** Runs one operation at a time, so two saves never lose each other's key. */
@@ -92,6 +99,16 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
 
   /** The stored keys, `null` when there is no store yet, or why they cannot be used. */
   async function load(): Promise<Result<Keys | null, CredentialError>> {
+    if (usersDir !== null) {
+      let users: FsStats;
+      try {
+        users = await fs.lstat(usersDir);
+      } catch (error) {
+        return isMissing(error) ? { ok: true, value: null } : ioProblem("The key folder could not be checked.");
+      }
+      const usersRefusal = refuse(users, "folder", usersDir);
+      if (usersRefusal !== null) return usersRefusal;
+    }
     let folder: FsStats;
     try {
       folder = await fs.lstat(dir);
@@ -121,11 +138,26 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
 
   /** Makes the folder when it is missing; its checks have already passed when it exists. */
   async function ensureDir(): Promise<Result<void, CredentialError>> {
+    const folders = usersDir === null ? [dir] : [credentialPaths(configHome).dir, usersDir, dir];
     try {
       await fs.mkdir(configHome, { recursive: true });
-      await fs.mkdir(dir, { mode: DIR_MODE });
-    } catch (error) {
-      if ((error as { code?: string }).code !== "EEXIST") return ioProblem("The key folder could not be created.");
+    } catch {
+      return ioProblem("The key folder could not be created.");
+    }
+    for (const folder of folders) {
+      try {
+        await fs.mkdir(folder, { mode: DIR_MODE });
+      } catch (error) {
+        if ((error as { code?: string }).code !== "EEXIST") return ioProblem("The key folder could not be created.");
+      }
+    }
+    if (usersDir !== null) {
+      try {
+        const refusal = refuse(await fs.lstat(usersDir), "folder", usersDir);
+        if (refusal !== null) return refusal;
+      } catch {
+        return ioProblem("The key folder could not be checked.");
+      }
     }
     try {
       const refusal = refuse(await fs.lstat(dir), "folder", dir);

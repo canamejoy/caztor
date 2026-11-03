@@ -427,3 +427,12 @@ describe("the Antigravity runner", () => {
     });
   });
 });
+
+describe("a collaborator's turn", () => {
+  it("builds the child's environment from the turn's environment, so no D-Bus of the host's reaches it", async () => {
+    const { runner, spawner } = await setup();
+    spawner.enqueue({ stdout: fixture("edit-turn.jsonl"), exit: ok });
+    await collect(runner.runTurn(request({ env: { PATH: "/usr/bin", HOME: "/cfg/u/home" } }), new AbortController().signal));
+    expect(spawner.calls[0]!.env).toEqual({ PATH: "/usr/bin", HOME: "/cfg/u/home", NO_COLOR: "1" });
+  });
+});

@@ -318,3 +318,12 @@ describe("the Pi runner", () => {
     });
   });
 });
+
+describe("a collaborator's turn", () => {
+  it("builds the child's environment from the turn's environment", async () => {
+    const env = { PATH: "/usr/bin", HOME: "/cfg/u/home", PI_CODING_AGENT_DIR: "/cfg/u/home/.pi/agent" };
+    const { call } = await turn({ stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok }, { env });
+    expect(call?.env).toMatchObject(env);
+    expect(Object.values(call!.env)).not.toContain(ENV.HOME);
+  });
+});

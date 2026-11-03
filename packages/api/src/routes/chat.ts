@@ -4,6 +4,7 @@ import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
 import { formatSseEvent, HEARTBEAT_FRAME, HEARTBEAT_MS } from "../sse.ts";
+import { PERSON_UNAVAILABLE, personOf, userOf, type RequestUser } from "../users.ts";
 
 const isProvider = (value: unknown): value is ProviderId => typeof value === "string" && (PROVIDER_IDS as readonly string[]).includes(value);
 const UNKNOWN_PROVIDER = "The provider must be claude, opencode, codex, antigravity or pi.";
@@ -17,7 +18,12 @@ const REFUSAL_STATUS: Record<StartRefusal["code"], 400 | 409> = {
   model_required: 409,
   api_key_missing: 409,
   mode_unsupported: 400,
+  person_unavailable: 409,
 };
+
+const HOST_REQUEST: RequestUser = { id: "host", name: "Host", role: "host" };
+const userIn = (c: Context): RequestUser => userOf(c) ?? HOST_REQUEST;
+const same = (a: { id: string }, b: RequestUser) => a.id === b.id || (a.id === "host" && b.role === "host");
 
 /** A non-negative whole number from a header or query value, else 0. */
 function sequence(value: string | undefined): number {
@@ -79,11 +85,18 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     });
   }
 
-  /** The provider named by the request, else the project's selected one. */
-  async function providerOf(requested: unknown): Promise<{ ok: true; provider: ProviderId } | { ok: false; code: "invalid_provider" | "no_provider" }> {
+  /** The provider named by the request, else the one the person selected. */
+  async function providerOf(c: Context, requested: unknown): Promise<{ ok: true; provider: ProviderId } | { ok: false; code: "invalid_provider" | "no_provider" }> {
     if (requested !== undefined && requested !== null) return isProvider(requested) ? { ok: true, provider: requested } : { ok: false, code: "invalid_provider" };
-    const selected = (await deps.state.load()).selectedProvider;
+    const selected = (await (personOf(c, deps)?.state ?? deps.state).load()).selectedProvider;
     return selected === null ? { ok: false, code: "no_provider" } : { ok: true, provider: selected };
+  }
+
+  /** Refuses following, stopping or undoing a turn someone else runs; null when it is the caller's or not running. */
+  function someoneElses(c: Context, turnId: string): Response | null {
+    const current = agents?.turns.current();
+    if (current == null || current.turnId !== turnId || !current.running || same(current.owner, userIn(c))) return null;
+    return errorResponse(c, 409, "not_your_turn", `${current.owner.name} has a turn running. Wait for it to finish.`);
   }
 
   const providerProblem = (c: Context, code: "invalid_provider" | "no_provider") =>
@@ -95,9 +108,10 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     if (!body.ok || !isRecord(body.value)) return errorResponse(c, 400, "invalid_json", "The request body is not valid JSON.");
     const { prompt } = body.value;
     if (typeof prompt !== "string") return errorResponse(c, 400, "invalid_prompt", "The message must be text.");
-    const chosen = await providerOf(body.value["provider"]);
+    const chosen = await providerOf(c, body.value["provider"]);
     if (!chosen.ok) return providerProblem(c, chosen.code);
-    const started = await agents.turns.start({ provider: chosen.provider, prompt });
+    const user = userOf(c);
+    const started = await agents.turns.start({ provider: chosen.provider, prompt, ...(user === null ? {} : { user }) });
     if (!started.ok) return errorResponse(c, REFUSAL_STATUS[started.error.code], started.error.code, started.error.message);
     return stream(c, agents.turns, started.value.turnId, 0);
   });
@@ -106,6 +120,8 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     if (agents === undefined) return unavailable(c);
     const current = agents.turns.current();
     if (current === null) return errorResponse(c, 404, "no_turn", "There is no turn to follow yet.");
+    const refused = someoneElses(c, current.turnId);
+    if (refused !== null) return refused;
     return stream(c, agents.turns, current.turnId, sequence(c.req.header("last-event-id") ?? c.req.query("after")));
   });
 
@@ -113,12 +129,16 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     if (agents === undefined) return unavailable(c);
     const id = c.req.param("id")!;
     if (agents.turns.current()?.turnId !== id) return errorResponse(c, 404, "unknown_turn", "Only the latest turn can be followed.");
+    const refused = someoneElses(c, id);
+    if (refused !== null) return refused;
     return stream(c, agents.turns, id, sequence(c.req.header("last-event-id") ?? c.req.query("after")));
   });
 
   app.post("/api/chat/turns/:id/stop", (c: Context) => {
     if (agents === undefined) return unavailable(c);
-    if (!agents.turns.stop(c.req.param("id")!)) return errorResponse(c, 404, "no_running_turn", "That turn is not running.");
+    const refused = someoneElses(c, c.req.param("id")!);
+    if (refused !== null) return refused;
+    if (!agents.turns.stop(c.req.param("id")!, userIn(c))) return errorResponse(c, 404, "no_running_turn", "That turn is not running.");
     return c.json({ stopped: true });
   });
 
@@ -129,7 +149,7 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     if (typeof mode !== "string" || !(MODES as readonly string[]).includes(mode)) {
       return errorResponse(c, 400, "invalid_mode", "The mode must be strict, skip_conflicts or force.");
     }
-    const result = await agents.turns.undo(c.req.param("id")!, mode as (typeof MODES)[number]);
+    const result = await agents.turns.undo(c.req.param("id")!, mode as (typeof MODES)[number], userIn(c));
     switch (result.status) {
       case "restored":
         return c.json(result);
@@ -143,6 +163,8 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
         return errorResponse(c, 409, "undo_unavailable", "This turn can no longer be undone.", { reason: result.reason });
       case "busy":
         return errorResponse(c, 409, "busy", "A turn is running. Undo when it has finished.");
+      case "not_yours":
+        return errorResponse(c, 409, "not_your_turn", result.message);
       case "failed":
         return errorResponse(c, 409, "undo_failed", result.message);
     }
@@ -160,17 +182,25 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
 
   app.get("/api/chat/history", async (c: Context) => {
     if (agents === undefined) return unavailable(c);
-    const chosen = await providerOf(c.req.query("provider"));
+    const person = personOf(c, deps);
+    if (person === null) return errorResponse(c, 409, "person_unavailable", PERSON_UNAVAILABLE);
+    const chosen = await providerOf(c, c.req.query("provider"));
     if (!chosen.ok) return providerProblem(c, chosen.code);
+    const user = userIn(c);
     const current = agents.turns.current();
     const undoable = await agents.undoable();
+    const turns = (await person.history?.load(chosen.provider)) ?? [];
+    // A collaborator is offered the undo only of a turn in their own conversation; the host as before.
+    const undoableTurnId = undoable.ok && (user.role === "host" || turns.some((turn) => turn.turnId === undoable.value)) ? undoable.value : null;
+    const mine = current === null || same(current.owner, user);
     return c.json({
       provider: chosen.provider,
-      turns: await agents.history.load(chosen.provider),
-      undoableTurnId: undoable.ok ? undoable.value : null,
+      turns,
+      undoableTurnId,
       undoProblem: undoable.ok ? null : undoable.error.message,
       running: current?.running === true,
-      currentTurnId: current?.running === true ? current.turnId : null,
+      currentTurnId: current?.running === true && mine ? current.turnId : null,
+      ...(current?.running === true && !mine ? { runningBy: current.owner.name } : {}),
     });
   });
 
@@ -179,7 +209,7 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     const body = await readJson(c);
     const provider = body.ok && isRecord(body.value) ? body.value["provider"] : undefined;
     if (!isProvider(provider)) return errorResponse(c, 400, "invalid_provider", UNKNOWN_PROVIDER);
-    if (!(await agents.turns.resetSession(provider))) return errorResponse(c, 409, "busy", "A turn is running. Start a new chat when it has finished.");
+    if (!(await agents.turns.resetSession(provider, userIn(c)))) return errorResponse(c, 409, "busy", "A turn is running. Start a new chat when it has finished.");
     return c.json({ reset: true });
   });
 }

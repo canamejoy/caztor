@@ -85,10 +85,12 @@ const MIN_ENV_SECRET_LENGTH = 16;
 const looksLikeKey = (value: string) => value.length >= MIN_ENV_SECRET_LENGTH && !value.startsWith("/") && !/\s/.test(value);
 
 /** The keys `agy` must not show in the chat. It receives none of them, so this only guards against what it finds and prints by itself. */
-async function knownSecrets(options: AntigravityRunnerOptions): Promise<string[]> {
+async function knownSecrets(options: AntigravityRunnerOptions, own?: CredentialReaderPort): Promise<string[]> {
   const fromEnv = Object.entries(options.env).flatMap(([name, value]) => (value !== undefined && SECRET_ENV_NAME.test(name) && looksLikeKey(value) ? [value] : []));
   const slots = PROVIDER_IDS.flatMap((provider) => providerSlots(provider));
-  const stored = await Promise.all(slots.map((slot) => options.credentials?.read(slot).catch(() => null) ?? null));
+  // A collaborator's turn masks their own keys as well as the host's, which it never receives either.
+  const readers = [options.credentials, own].filter((reader): reader is CredentialReaderPort => reader !== undefined);
+  const stored = await Promise.all(readers.flatMap((reader) => slots.map((slot) => reader.read(slot).catch(() => null))));
   return [...fromEnv, ...stored.flatMap((found) => (found?.ok === true && found.value !== null ? [found.value] : []))];
 }
 
@@ -183,7 +185,7 @@ export function createAntigravityRunner(options: AntigravityRunnerOptions): Agen
       message: ANTIGRAVITY_PARTIAL_ISOLATION_NOTICE,
     };
 
-    const env = buildAntigravityEnv(options.env);
+    const env = buildAntigravityEnv(req.env ?? options.env);
     const args = [
       "--output-format", "stream-json",
       "--mode", "accept-edits",
@@ -205,7 +207,7 @@ export function createAntigravityRunner(options: AntigravityRunnerOptions): Agen
       clock,
       spec: { file, args, cwd: root, env, stdin: "" },
       signal,
-      secrets: await knownSecrets(options),
+      secrets: await knownSecrets(options, req.credentials),
       mapper: createAntigravityMapper({ root }),
       notStarted: "agy could not be started. Is it installed?",
       tap: options.tap,

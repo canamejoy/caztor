@@ -66,8 +66,17 @@ export function compileRoutes(app: Hono, deps: ApiDeps): void {
     const state = await deps.state.load();
     const choice = await chooseMain(deps, body.main, state.mainFile);
     if (!choice.ok) return errorResponse(c, choice.status, choice.error, choice.message);
+    // The engine can read any file it is given a path to, and a collaborator can write the source, so once collaborators
+    // can reach the server every compile, the host's too, runs in the sandbox, which sees only the project.
+    const forced = deps.collaboratorMode === true;
+    if (forced) {
+      const sandbox = deps.sandbox === undefined ? { ok: false, reason: "This server has no sandbox." } : await deps.sandbox().catch(() => ({ ok: false, reason: "The sandbox could not be checked." }));
+      if (!sandbox.ok) {
+        return errorResponse(c, 409, "sandbox_required", `Collaborators can reach this server, so every compile runs in the sandbox, and the sandbox cannot be used: ${sandbox.reason ?? "the reason is unknown."}`);
+      }
+    }
     if (!(await compile.compiler.available()).ok) return errorResponse(c, 503, "engine_unavailable", ENGINE_MISSING);
-    const accepted = compile.coordinator.request({ main: choice.main, stopOnFirstError: state.stopOnFirstError, sandboxed: state.sandboxedCompile });
+    const accepted = compile.coordinator.request({ main: choice.main, stopOnFirstError: state.stopOnFirstError, sandboxed: forced || state.sandboxedCompile });
     return c.json(accepted, 202);
   });
 

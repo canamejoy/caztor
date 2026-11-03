@@ -224,3 +224,32 @@ The selector MUST show Claude Code, opencode, Codex and Antigravity as radio but
 - GIVEN Pi is active
 - WHEN the selector renders
 - THEN the dropdown shows Pi and no radio is checked
+
+### Requirement: Chat per person
+
+Each person MUST have their own chat history, agent sessions and provider and model choice in a shared project. The host's MUST stay where a single-user project keeps them (`.caztor/chat/<provider>.jsonl` and the top-level fields of `.caztor/state.json`), so a project only the host uses is unchanged on disk; a collaborator's MUST be in `.caztor/chat/<user id>/<provider>.jsonl` and under `users.<user id>` in the state file. A user id MUST be one plain segment wherever it names a path. A project MUST run one turn at a time, whoever runs it. Snapshots MUST stay shared, since the files are.
+
+#### Scenario: Separate conversations
+
+- GIVEN the host and two collaborators in one project
+- WHEN each sends a message
+- THEN each one's history and resumed session are only their own
+
+#### Scenario: Someone else's turn
+
+- GIVEN Ana's turn is running
+- WHEN another person sends a message, or stops or follows Ana's turn
+- THEN it is refused with "Ana has a turn running. Wait for it to finish."
+
+#### Scenario: Undo of someone else's turn
+
+- GIVEN Ana's turn ended and is the latest one
+- WHEN another person undoes it
+- THEN nothing is restored and the answer says that only Ana can undo it
+- AND the history of the others offers no undo for it
+
+#### Scenario: Old state file
+
+- GIVEN a state file written before collaborators existed
+- WHEN the project opens
+- THEN it loads unchanged, and saving the host's choices writes no `users` key
