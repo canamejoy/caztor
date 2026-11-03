@@ -5,6 +5,7 @@ import { compileRoutes } from "./routes/compile.ts";
 import { credentialRoutes } from "./routes/credentials.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
+import { loginRoutes } from "./routes/logins.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { sessionRoutes } from "./routes/session.ts";
@@ -35,6 +36,7 @@ export function createApp(deps: ApiDeps, security: SecurityConfig): Hono {
   compileRoutes(app, deps);
   providerRoutes(app, deps);
   credentialRoutes(app, deps);
+  loginRoutes(app, deps);
   chatRoutes(app, deps);
   projectRoutes(app, deps);
   return app;

@@ -26,6 +26,11 @@ import {
   createPiRunner,
   createCodexRunner,
   createUserStore,
+  createLoginRelay,
+  createTrustKey,
+  createTrustSeal,
+  ensureUserHome,
+  type TrustSeal,
   type UserStore,
 } from "@caztor/adapters-local";
 import {
@@ -131,6 +136,8 @@ interface Shared {
   /** Where collaborators' private folders and key stores live; undefined without a configuration folder. */
   personal: { configHome: string; uid: number | null; credentialsOf: (userId: string) => CredentialStorePort } | undefined;
   projects: NonNullable<ApiDeps["projects"]>;
+  /** The key of every project's trust seal, one per server. */
+  trustKey: () => Promise<Uint8Array | null>;
   isWorkspace(root: string): Promise<boolean>;
   titleOf(root: string): Promise<string | undefined>;
 }
@@ -175,6 +182,8 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     env: options.env,
     ...(shared.personal === undefined ? {} : { protectedFolders: [`${shared.personal.configHome.replace(/\/+$/, "")}/caztor`] }),
   });
+  // The host's confirmation of the project's CLI configuration, sealed with a key outside every project.
+  const trust: TrustSeal = createTrustSeal({ fs: options.fs, configHome: shared.personal?.configHome ?? null, uid: shared.personal?.uid ?? null, root, key: shared.trustKey });
   const people = shared.personal === undefined ? undefined : createPeople({ fs: options.fs, root, state, env: options.env, ...shared.personal });
   const agents = createAgentServices({
     fs: options.fs,
@@ -195,7 +204,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         env: options.env,
         sandbox: agentSandbox,
         ...(credentials === undefined ? {} : { credentials }),
-        projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.opencode === fingerprint,
+        projectConfigConfirmed: async (fingerprint) => trust.holds("opencode", fingerprint, (await state.load()).projectCliConfigTrusted.opencode),
       }),
       codex: createCodexRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, sandbox: agentSandbox, ...(credentials === undefined ? {} : { credentials }) }),
       claude: createClaudeRunner({
@@ -206,7 +215,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         env: options.env,
         sandbox: agentSandbox,
         ...(credentials === undefined ? {} : { credentials }),
-        projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.claude === fingerprint,
+        projectConfigConfirmed: async (fingerprint) => trust.holds("claude", fingerprint, (await state.load()).projectCliConfigTrusted.claude),
       }),
       antigravity: createAntigravityRunner({
         fs: options.fs,
@@ -216,12 +225,26 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         env: options.env,
         sandbox: agentSandbox,
         ...(credentials === undefined ? {} : { credentials }),
-        projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.antigravity === fingerprint,
+        projectConfigConfirmed: async (fingerprint) => trust.holds("antigravity", fingerprint, (await state.load()).projectCliConfigTrusted.antigravity),
       }),
       // Pi needs no trust gate: `-na` keeps it from loading the project's `.pi/`, which belongs to PaperSmith.
       pi: createPiRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, sandbox: agentSandbox, ...(credentials === undefined ? {} : { credentials }) }),
     },
     ...(options.agentsDir === undefined ? {} : { agentsDir: options.agentsDir }),
+  });
+  // Sign-ins from the browser: a collaborator's in the same sandbox as their turns, with their private home.
+  const logins = createLoginRelay({
+    fs: options.fs,
+    spawner,
+    clock: systemClock,
+    root,
+    env: options.env,
+    sandbox: agentSandbox,
+    homeOf: async (user) =>
+      shared.personal === undefined
+        ? { ok: false, error: { message: "This server has no configuration folder for private folders." } }
+        : ensureUserHome({ fs: options.fs, configHome: shared.personal.configHome, uid: shared.personal.uid, userId: user.id, projectRoot: root }),
+    onSignedIn: (user, provider) => agents.turns.noteLogin(provider, "signed_in", user),
   });
   const projectId = randomUUID();
   const built = createApp(
@@ -247,6 +270,8 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
       },
       ...(credentials === undefined ? {} : { credentials }),
       ...(people === undefined ? {} : { people }),
+      trust,
+      logins,
       users: access.users,
     },
     { token, allowedHosts: access.allowedHosts, allowedOrigins: access.allowedOrigins, projectId, sessions: access.sessions, failedSessions: access.failedSessions },
@@ -261,6 +286,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     turnRunning: () => agents.turns.busy(),
     close: async () => {
       stopWatching();
+      await logins.close();
       // A running turn is stopped (its process group killed) before the project goes away.
       await agents.turns.shutdown();
       // A running compile is stopped (its process group killed) before the project goes away.
@@ -468,6 +494,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     events,
     credentials,
     personal: configHome === null ? undefined : { configHome, uid, credentialsOf: createCredentialStores({ fs: options.fs, configHome, uid }) },
+    trustKey: createTrustKey({ fs: options.fs, configHome, uid }),
     isWorkspace: async (folder) => (await catalog.describe(folder))?.kind === "papersmith",
     titleOf: async (folder) => (await catalog.describe(folder))?.title,
     projects: {

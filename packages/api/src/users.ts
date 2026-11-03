@@ -100,23 +100,17 @@ export function createRateLimiter(options: { limit: number; windowMs: number; no
 /** Looks up a cookie session: its user and the per-session token its page carries, or null. */
 export type SessionLookup = (secret: string) => Promise<{ user: RequestUser; token: string } | null>;
 
-const COLLABORATOR_CHAT = "Collaborator chat is not available yet. Until it is, the chat, agents and keys stay with the host; files and compile work.";
-
 function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
 
 /**
- * What a collaborator may not reach yet. The user routes belong to the host. The chat, providers and keys still run
- * with the host's agents and logins until per-user state exists, so a collaborator is refused them.
+ * What a collaborator may not reach: the user routes belong to the host. The chat, providers, keys and sign-ins are
+ * their own (per-person state, turns and sign-ins in their sandbox with their private home).
  */
 export const collaboratorScope: MiddlewareHandler = async (c, next) => {
   if (userOf(c)?.role !== "collaborator") return next();
-  const path = c.req.path;
-  if (under(path, "/api/users")) return c.json({ error: "host_only", message: "Only the host can manage collaborators." }, 403);
-  if (under(path, "/api/chat") || under(path, "/api/providers") || under(path, "/api/credentials")) {
-    return c.json({ error: "collaborator_chat_unavailable", message: COLLABORATOR_CHAT }, 403);
-  }
+  if (under(c.req.path, "/api/users")) return c.json({ error: "host_only", message: "Only the host can manage collaborators." }, 403);
   return next();
 };
 

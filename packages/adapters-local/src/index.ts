@@ -46,3 +46,9 @@ export type { AgentSandbox, AgentSandboxProfile, AgentWrapperResult } from "./ag
 export type { UserHomeOptions } from "./user-home.ts";
 export { createUserStore, hashSecret, HOST_USER_ID, INVITE_TTL_MS, userStorePaths } from "./user-store.ts";
 export type { UserRole, UserStore, UserStoreError, UserStoreOptions, UserView } from "./user-store.ts";
+export { createTrustKey, createTrustSeal, trustKeyPath } from "./trust-seal.ts";
+export type { TrustSeal, TrustSealOptions } from "./trust-seal.ts";
+export { createLoginRelay } from "./login/relay.ts";
+export type { LoginRelayOptions } from "./login/relay.ts";
+export { createLoginSession, KILL_GRACE_MS as LOGIN_KILL_GRACE_MS, LOGIN_IDLE_MS, LOGIN_TIMEOUT_MS } from "./login/session.ts";
+export { terminalArgs } from "./agent-sandbox.ts";

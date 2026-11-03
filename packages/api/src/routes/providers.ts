@@ -74,6 +74,9 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     }
   }
 
+  const trusted = async (provider: ProviderId, fingerprint: string, stored: string | undefined) =>
+    deps.trust === undefined ? stored === fingerprint : deps.trust.holds(provider, fingerprint, stored);
+
   async function keyBook(credentials: ApiDeps["credentials"]): Promise<KeyBook> {
     if (credentials === undefined) return { stored: new Map(), problem: "This server cannot store API keys." };
     try {
@@ -94,6 +97,13 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
     const state = await person.state.load();
     const book = await keyBook(person.credentials);
     const configs = new Map(await Promise.all(found.map(async (status) => [status.provider, await projectConfigOf(status.provider)] as const)));
+    // Trust is the host's, kept in the shared project state; a collaborator sees whether the host confirmed it.
+    const { projectCliConfigTrusted } = await deps.state.load();
+    const confirmed = new Map(
+      await Promise.all(
+        [...configs].map(async ([provider, config]) => [provider, config !== null && (await trusted(provider, config.fingerprint, projectCliConfigTrusted[provider]))] as const),
+      ),
+    );
     return c.json({
       selected: state.selectedProvider,
       providers: found.map((status) => ({
@@ -113,7 +123,7 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
               projectConfig: {
                 files: configs.get(status.provider)!.files,
                 fingerprint: configs.get(status.provider)!.fingerprint,
-                confirmed: state.projectCliConfigTrusted[status.provider] === configs.get(status.provider)!.fingerprint,
+                confirmed: confirmed.get(status.provider) === true,
               },
             }),
         model: state.models[status.provider] ?? null,
@@ -138,6 +148,8 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
   });
 
   app.post("/api/providers/:id/project-config/trust", async (c: Context) => {
+    // The host's own turns run outside any sandbox with what is trusted here, so only the host may trust.
+    if (userOf(c)?.role === "collaborator") return errorResponse(c, 403, "host_only", "Only the host can trust the project's CLI configuration.");
     const id = c.req.param("id");
     if (!isProvider(id)) return errorResponse(c, 404, "unknown_provider", UNKNOWN_PROVIDER);
     const body = await readJson(c);
@@ -151,7 +163,8 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
       return errorResponse(c, 409, "project_config_changed", "The project's CLI configuration changed since it was shown. Review it again.");
     }
     const { projectCliConfigTrusted } = await deps.state.load();
-    await deps.state.update({ projectCliConfigTrusted: { ...projectCliConfigTrusted, [id]: current.fingerprint } });
+    const record = deps.trust === undefined ? current.fingerprint : await deps.trust.seal(id, current.fingerprint);
+    await deps.state.update({ projectCliConfigTrusted: { ...projectCliConfigTrusted, [id]: record } });
     return listing(c);
   });
 

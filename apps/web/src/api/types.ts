@@ -1,6 +1,12 @@
-import type { ChatTurnRecord, CompileResult, Diagnostic, FileEntry, ProviderId, TurnEvent } from "@caztor/core";
+import type { ChatTurnRecord, CompileResult, Diagnostic, FileEntry, LoginKey, LoginMethod, LoginView, ProviderId, TurnEvent } from "@caztor/core";
 
-export type { ChatTurnRecord, CompileResult, Diagnostic, FileEntry, ProviderId, TurnEvent };
+export type { ChatTurnRecord, CompileResult, Diagnostic, FileEntry, LoginKey, LoginMethod, LoginView, ProviderId, TurnEvent };
+
+/** The person's own sign-in to a provider's CLI, and the ways to sign in to it. */
+export interface LoginListing {
+  login: LoginView | null;
+  methods: LoginMethod[];
+}
 
 export interface Settings {
   stopOnFirstError: boolean;
@@ -230,6 +236,13 @@ export interface ApiClient {
   /** Stores a key. The answer holds only whether it is set and its last four characters. */
   saveCredential(slot: string, key: string): Promise<KeyStatus>;
   deleteCredential(slot: string): Promise<KeyStatus>;
+  /** Starts signing in to the provider's CLI from the browser, ending any other sign-in of this person. */
+  startLogin(provider: ProviderId, method?: string): Promise<LoginListing>;
+  /** The person's sign-in to the provider, with the CLI's text so far. */
+  followLogin(provider: ProviderId): Promise<LoginListing>;
+  /** Sends a line (a pasted code) or a key to the sign-in. */
+  sendLogin(provider: ProviderId, input: { line: string } | { key: LoginKey }): Promise<LoginView>;
+  cancelLogin(provider: ProviderId): Promise<void>;
   /** Starts a new conversation with the provider. Refused with `busy` while a turn runs. */
   resetChat(provider: ProviderId): Promise<void>;
   /**

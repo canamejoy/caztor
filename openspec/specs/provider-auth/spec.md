@@ -183,3 +183,54 @@ The host's API keys MUST stay in `<config>/caztor/credentials.json`; a collabora
 - GIVEN a user id such as `../x`, `a/b` or `host`
 - WHEN it would name a history, key or private folder
 - THEN it is refused and nothing is created
+
+### Requirement: Browser sign-in per person
+
+In account mode a person MUST be able to sign in to a provider's CLI from the browser. The server runs the CLI's own login and relays its text: for a collaborator inside their sandbox with their private folder as `HOME` and every CLI's config folder, for the host without a sandbox and with the server's environment. The commands are `claude auth login --claudeai` (no terminal, pasted code on stdin), `codex login --device-auth` (no terminal, device code), `opencode auth login -p openai -m "ChatGPT Pro/Plus (headless)"` (no terminal, device code) or opencode's own menu in a terminal, `pi` in a terminal made by util-linux `script` with `/login` typed once it is quiet, and `agy` in a terminal (signed out it starts with its login menu). Each person MUST have at most one sign-in at a time; starting another MUST end the first. Only its owner MUST see, feed or cancel it. A sign-in MUST end after 10 minutes, and when nobody follows it for a minute. An input line MUST be at most 2048 characters with no control characters. A pasted line MUST never be shown back, and known token and key shapes MUST be masked. When the CLI exits 0 (Pi: when it writes its `auth.json`; agy: when `agy models` succeeds in the same sandbox) the login state of that person and provider MUST become `signed_in`.
+
+#### Scenario: Collaborator signs in to Claude
+
+- GIVEN a collaborator in account mode for `claude`
+- WHEN they choose Sign in, open the relayed link and paste the code
+- THEN `claude auth login --claudeai` runs in bubblewrap with their private home, the code reaches its stdin, the code is not shown back, and on exit 0 their login is `signed_in` while the host's is unchanged
+
+#### Scenario: Device code shown
+
+- GIVEN a collaborator signs in to `codex`
+- WHEN the CLI prints its one-time code
+- THEN the dialog shows the code with a copy button and the link opens in a new tab with `rel="noopener"`
+
+#### Scenario: One sign-in per person, owner only
+
+- GIVEN Ana has a sign-in running
+- WHEN Bo or the host asks for it, sends to it or cancels it
+- THEN they get nothing of it (no sign-in, or 404)
+- AND when Ana starts another sign-in, the first one's process group is signalled
+
+#### Scenario: Unattended sign-in ends
+
+- GIVEN a sign-in nobody answers
+- WHEN 10 minutes pass, or a minute passes with nobody following it
+- THEN the process group gets SIGTERM, then SIGKILL, and the login state does not change
+
+#### Scenario: No sandbox
+
+- GIVEN the server cannot sandbox a collaborator (no bwrap, or the probe fails)
+- WHEN the collaborator starts a sign-in
+- THEN it is refused with `isolation_failed` and nothing runs
+
+#### Scenario: Host sign-in
+
+- GIVEN the host chooses Sign in
+- WHEN the sign-in starts
+- THEN the CLI runs without a sandbox, in the project folder, with the server's environment, and the terminal hint stays shown as a fallback
+
+### Requirement: Trust of a project's CLI configuration is the host's
+
+The record of the host's confirmation of a project's CLI configuration MUST be an HMAC of the provider, the project path and the files' fingerprint with a key kept in `<config>/caztor/trust.key` (600, outside every project, never mounted). A plain fingerprint, a record of the old format or one sealed for another project MUST NOT count. Only the host MAY confirm; a collaborator MUST get 403 `host_only`.
+
+#### Scenario: Forged trust record
+
+- GIVEN a project whose `opencode.json` can run programs
+- WHEN someone who can write the project stores the files' plain fingerprint in `.caztor/state.json`
+- THEN the configuration is still shown as not confirmed and the host's turn is refused with `isolation_failed`

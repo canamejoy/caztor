@@ -3,23 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { nodeFileSystem, userChatFolder } from "@caztor/adapters-local";
-import type { MiddlewareHandler } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchHandler, Listener, ListenFn } from "../src/listen.ts";
 import { startServer } from "../src/server.ts";
 import { parseFrames } from "./routes/chat-support.ts";
 import { createFakeRunner } from "./support/fake-runner.ts";
-
-// Collaborator chat stays refused until the sandbox (T3) exists. These tests lift that one refusal to check that the
-// state behind it is already each person's own; the user routes stay the host's.
-vi.mock("../../../packages/api/src/users.ts", async (original) => {
-  const actual = await original<typeof import("../../../packages/api/src/users.ts")>();
-  const lifted: MiddlewareHandler = async (c, next) => {
-    if (actual.userOf(c)?.role === "collaborator" && c.req.path.startsWith("/api/users")) return c.json({ error: "host_only" }, 403);
-    return next();
-  };
-  return { ...actual, collaboratorScope: lifted };
-});
 
 const webRoot = fileURLToPath(new URL("./fixtures/web", import.meta.url));
 const PUBLIC = "box.tail1234.ts.net";

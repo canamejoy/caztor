@@ -8,6 +8,8 @@ export interface SpawnSpec {
   env: Readonly<Record<string, string>>;
   /** Written to the child's stdin, which is then closed. */
   stdin?: string;
+  /** Keeps stdin open for `ChildHandle.write` (a sign-in that waits for a pasted code). */
+  interactive?: boolean;
 }
 
 export interface ChildHandle {
@@ -17,6 +19,8 @@ export interface ChildHandle {
   exit: Promise<{ code: number | null; signal: string | null }>;
   /** Signals the whole process group of the child. Never throws when the group is already gone and does nothing once the child has exited. */
   killGroup(signal: "SIGINT" | "SIGTERM" | "SIGKILL"): void;
+  /** Writes to the stdin of a child started with `interactive`; does nothing otherwise or once it has exited. */
+  write?(text: string): void;
 }
 
 export interface ProcessSpawner {

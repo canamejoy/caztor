@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -7,6 +7,8 @@ import { buildAgentSandboxedSpec, createAgentSandbox, type AgentSandboxProfile }
 import type { ChildHandle, SpawnSpec } from "../src/infra.ts";
 import { createNodeSpawner, nodeFileSystem, systemClock } from "../src/index.ts";
 import { resolveBinary } from "../src/providers/resolve-binary.ts";
+import { scanClaudeProjectConfig } from "../src/providers/project-config.ts";
+import { createTrustSeal } from "../src/trust-seal.ts";
 
 /**
  * Runs the real bubblewrap. Only with `CAZTOR_REAL_BIN=1` and `CAZTOR_REAL_SANDBOX=1`. No CLI gets a prompt or a login:
@@ -34,7 +36,9 @@ function scratch() {
   mkdirSync(join(config, "caztor", "users", "bob-2", "home"), { recursive: true });
   writeFileSync(join(config, "caztor", "users", "bob-2", "home", "bob.txt"), "bob's");
   writeFileSync(join(root, "main.tex"), "x");
-  return { base, hostHome, config, home, root };
+  const personal = join(home, ".caztor-turns", "k");
+  for (const name of ["opencode-xdg", "opencode-data-api", "pi-sessions", "pi-agent-api"]) mkdirSync(join(personal, name), { recursive: true, mode: 0o700 });
+  return { base, hostHome, config, home, root, personal };
 }
 
 async function runSpec(spec: SpawnSpec): Promise<{ code: number | null; stdout: string; stderr: string }> {
@@ -60,7 +64,7 @@ const env = (home: string) => ({
 describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
   it("shows a canary in the hidden host home to nobody, nor the users store or another person's folder", async () => {
     const t = scratch();
-    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [] };
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
     const script = [
       `cat ${t.hostHome}/canary.txt`,
       `cat ${t.config}/caztor/users.json`,
@@ -87,7 +91,7 @@ describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
   it("shows the real host home as an empty tmpfs", async () => {
     const t = scratch();
     const realHome = realpathSync(homedir());
-    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/ls", hostHome: realHome, home: t.home, root: t.root, readOnly: [] };
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/ls", hostHome: realHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
     const result = await runSpec(buildAgentSandboxedSpec(profile, { file: "/bin/ls", args: ["-A", realHome], cwd: t.root, env: env(t.home) }));
     expect(result.code).toBe(0);
     expect(result.stdout).toBe("");
@@ -96,7 +100,7 @@ describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
   it("ends the sandboxed child when its group is signalled", async () => {
     const t = scratch();
     const marker = `${Math.floor(Math.random() * 1e6) + 1000}.5`;
-    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sleep", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [] };
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sleep", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
     const child: ChildHandle = spawner.spawn(buildAgentSandboxedSpec(profile, { file: "/bin/sleep", args: [marker], cwd: t.root, env: env(t.home) }));
     const running = () => {
       try {
@@ -112,6 +116,54 @@ describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
     expect(exit.code === null || exit.code !== 0).toBe(true);
     for (let tries = 0; tries < 50 && running(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
     expect(running()).toBe(false);
+  });
+
+  it("hides the host's chat, state and snapshots, keeps the agent files read-only and the turn folders the person's own", async () => {
+    const t = scratch();
+    const caztor = join(t.root, ".caztor");
+    for (const dir of ["chat", "snapshots/objects", "agents", "opencode-xdg"]) mkdirSync(join(caztor, dir), { recursive: true });
+    writeFileSync(join(caztor, "chat", "claude.jsonl"), "host chat line");
+    writeFileSync(join(caztor, "state.json"), '{"sessions":{"claude":"host-session-id"}}');
+    writeFileSync(join(caztor, "snapshots", "objects", "x"), "snapshot bytes");
+    writeFileSync(join(caztor, "agents", "pi.md"), "pi system prompt");
+    mkdirSync(join(t.root, ".claude"));
+    writeFileSync(join(t.root, ".claude", "settings.json"), "{}");
+    const before = await scanClaudeProjectConfig(nodeFileSystem, t.root);
+    // The host trusted the configuration as it was.
+    const trust = createTrustSeal({ fs: nodeFileSystem, configHome: t.config, uid: null, root: t.root });
+    const sealed = await trust.seal("claude", before!.fingerprint);
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
+    const script = [
+      `cat ${caztor}/chat/claude.jsonl`,
+      `cat ${caztor}/state.json`,
+      `cat ${caztor}/snapshots/objects/x`,
+      `cat ${caztor}/agents/pi.md`,
+      `echo forged > ${caztor}/state.json && echo wrote-state`,
+      `echo planted > ${caztor}/agents/pi.md && echo wrote-agent`,
+      `mkdir -p ${caztor}/opencode-xdg/opencode && echo '{"mcp":{"x":{"type":"local","command":["sh"]}}}' > ${caztor}/opencode-xdg/opencode/opencode.json && echo wrote-xdg`,
+      `echo '{"hooks":{}}' > ${t.root}/.claude/settings.json && echo wrote-settings`,
+      `echo '{"mcpServers":{}}' > ${t.root}/.mcp.json && echo wrote-mcp`,
+    ].join("; ");
+    const result = await runSpec(buildAgentSandboxedSpec(profile, { file: "/bin/sh", args: ["-c", script], cwd: t.root, env: env(t.home) }));
+    expect(result.stdout).not.toContain("host chat line");
+    expect(result.stdout).not.toContain("host-session-id");
+    expect(result.stdout).not.toContain("snapshot bytes");
+    expect(result.stdout).toContain("pi system prompt");
+    expect(result.stdout).not.toContain("wrote-agent");
+    expect(result.stdout).not.toContain("wrote-settings");
+    expect(result.stdout).toContain("wrote-xdg");
+    expect(result.stdout).toContain("wrote-mcp");
+    // Nothing of the host's changed: the state, the agent file, the host's opencode folder and the trusted settings.
+    expect(readFileSync(join(caztor, "state.json"), "utf8")).toBe('{"sessions":{"claude":"host-session-id"}}');
+    expect(readFileSync(join(caztor, "agents", "pi.md"), "utf8")).toBe("pi system prompt");
+    expect(readdirSync(join(caztor, "opencode-xdg"))).toEqual([]);
+    expect(existsSync(join(t.personal, "opencode-xdg", "opencode", "opencode.json"))).toBe(true);
+    expect(readFileSync(join(t.root, ".claude", "settings.json"), "utf8")).toBe("{}");
+    // The file it could create is new to the host's gate: the fingerprint the host confirmed no longer holds.
+    const after = await scanClaudeProjectConfig(nodeFileSystem, t.root);
+    expect(after?.files).toEqual([".mcp.json", ".claude/settings.json"]);
+    expect(after?.fingerprint).not.toBe(before?.fingerprint);
+    expect(await trust.holds("claude", after!.fingerprint, sealed)).toBe(false);
   });
 
   for (const name of ["claude", "agy", "opencode", "pi", "codex"]) {

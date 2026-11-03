@@ -64,6 +64,8 @@ function toBytes(chunk: string | Uint8Array): Uint8Array {
 export class FakeSpawner implements ProcessSpawner {
   readonly calls: SpawnSpec[] = [];
   readonly signals: Signal[] = [];
+  /** Everything written to an interactive child's stdin, in order. */
+  readonly written: string[] = [];
   private scripts: ChildScript[] = [];
   private latest: { stdout: Channel; stderr: Channel } | undefined;
 
@@ -121,6 +123,9 @@ export class FakeSpawner implements ProcessSpawner {
       stdout,
       stderr,
       exit,
+      write: (text) => {
+        if (spec.interactive === true) this.written.push(text);
+      },
       killGroup: (signal) => {
         this.signals.push(signal);
         if (script.ignores?.includes(signal) && signal !== "SIGKILL") return;

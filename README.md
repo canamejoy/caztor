@@ -128,7 +128,7 @@ The assistant's instructions live in the repository's `agents/` folder (`claude.
 | Codex | `AGENTS.md` | Only a block between `<!-- caztor:agent:begin -->` and `<!-- caztor:agent:end -->`; the rest of your file is untouched |
 | Pi | `.caztor/agents/pi.md` | The whole file. Pi has no agent files, so this is passed as its system prompt (`--system-prompt`) |
 
-A file you edited yourself is never overwritten (the chat offers a "Replace" action). Deleting the files, or the marked block, removes Caztor's instructions again. These folders are hidden from the file tree and left out of snapshots. opencode also installs its own plugin package (about 62 MB) into `.caztor/opencode-xdg` and into the project's `.opencode/`; both stay hidden and outside snapshots, and neither is a reason to ask for trust (see below). Caztor creates `.caztor/opencode-xdg` itself, readable only by you, and refuses to start opencode if it or `.caztor` is a symbolic link.
+A file you edited yourself is never overwritten (the chat offers a "Replace" action). Deleting the files, or the marked block, removes Caztor's instructions again. These folders are hidden from the file tree and left out of snapshots. opencode also installs its own plugin package (about 62 MB) into `.caztor/opencode-xdg` and into the project's `.opencode/`; both stay hidden and outside snapshots, and neither is a reason to ask for trust (see below). Caztor creates `.caztor/opencode-xdg` itself, readable only by you, and refuses to start opencode if it or `.caztor` is a symbolic link. Before each turn it checks that the folder holds only what opencode writes there (`opencode/opencode.json[c]` with display settings only, `.gitignore`, `node_modules`) and empties it otherwise, so a configuration planted there cannot run with your turn.
 
 ### Writing guides
 
@@ -148,7 +148,7 @@ A project folder can carry configuration that makes the assistant's program star
 | Claude Code | `.mcp.json`, `.claude/settings.json`, `.claude/settings.local.json` |
 | opencode | `opencode.json` or `opencode.jsonc` (in the project, or in a parent folder up to the repository root) and `.opencode/opencode.json[c]`, unless they hold only display settings; and non-empty `.opencode/plugins/`, `tools/` or `commands/` folders |
 
-If any exist, the turn is refused with an "isolation failed" message and the chat lists the files. **Review project configuration** opens a dialog; the default button is Cancel, and **Trust this project's CLI configuration** records your choice in `.caztor/state.json` together with a hash of the files, so a later change to any of them asks again. opencode's own checks (its version and model list) never run inside the project folder: opencode is started with `--pure` in a private temporary folder that is deleted afterwards. Codex has no such check, because its project configuration could not be tested here.
+If any exist, the turn is refused with an "isolation failed" message and the chat lists the files. **Review project configuration** opens a dialog; the default button is Cancel, and **Trust this project's CLI configuration** records your choice in `.caztor/state.json` as a seal of the files' hash: an HMAC with a key kept outside every project, in `<config>/caztor/trust.key` (600, never mounted in any sandbox), so a later change to any of the files asks again, and a record someone else writes into the project does not count. A confirmation made before this seal existed is asked for once more. Without a configuration folder the key lives only in memory, and a confirmation lasts until Caztor stops. Only you, the host, can trust; a collaborator gets 403. opencode's own checks (its version and model list) never run inside the project folder: opencode is started with `--pure` in a private temporary folder that is deleted afterwards. Codex has no such check, because its project configuration could not be tested here.
 
 ## Snapshots and undo
 
@@ -227,16 +227,38 @@ The commands change the users store directly (under a lock); the running server 
 - Shared: the projects in the navigator, files, compile and project settings, and the undo snapshots, because the files are shared. A collaborator cannot open a folder that is not in the project list.
 - Per person: the chat history (a collaborator's in `<config>/caztor/users/<user id>/chat/<project key>/<provider>.jsonl`, outside the project, where no agent turn sees it; yours stays in `.caztor/chat/<provider>.jsonl`), agent sessions, the chosen provider and model, auth modes (kept under `users` in `.caztor/state.json`; yours stay where they were, and a project only you use never gets the key), API keys (`<config>/caztor/users/<user id>/credentials.json`, 600 in a 700 folder; yours stay in `<config>/caztor/credentials.json`) and what turns show about the CLI login. Each collaborator also has a private folder, `<config>/caztor/users/<user id>/home` (700, outside every project), that their turns use as `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, the `XDG_*` folders and `PI_CODING_AGENT_DIR`; agy gets only `HOME` and no D-Bus, so its login is written to a file there.
 - One turn at a time per project, whoever runs it. Someone else's send, stop or undo is refused with "<name> has a turn running. Wait for it to finish." Only the person who ran a turn can follow it, running or finished; anyone else gets 404 with nothing of it. Only the person who ran a turn can undo it, you included, also after a restart: a collaborator's turn is known from their kept history. A turn nobody else ran stays yours to undo, as before.
-- Not built yet: signing in to subscriptions from the browser. Until it exists, **collaborator chat turns are refused** ("Collaborator chat is not available yet"), as are the provider and key routes. Only you chat.
+- Each person chats with their own subscription or key: collaborators sign in from the browser (below), and their turns run sandboxed.
 
 **Collaborator turns run sandboxed.** Every agent turn of a collaborator, with any of the five CLIs, runs inside [bubblewrap](https://github.com/containers/bubblewrap); yours never do. Inside, the CLI sees:
 
-- the project, read-write;
+- the project, read-write, except its `.caztor/` folder, which is an empty tmpfs: your chat, the project state (with the trust records and your sessions), the snapshots and your CLI folders do not exist there. Back come, read-only, `.caztor/agents`, `.caztor/guides` and `.caztor/build`, and, writable, the per-turn folders the runners use (`opencode-xdg`, `opencode-data-api`, `pi-sessions`, `pi-agent-api`), each one the person's own, from `<private home>/.caztor-turns/<project key>/`;
+- the project files your own turns load only after you trusted them, read-only when they exist: `.claude/`, `.opencode/`, `.agents/`, `.mcp.json`, `opencode.json[c]`. One a collaborator's turn creates is new to the trust check, so your next turn asks you again;
 - the person's private folder, read-write, as `HOME` (every CLI's config folder is in it);
-- read-only: `/usr`, `/lib*`, `/bin`, `/sbin`, the network and certificate files of `/etc`, `/etc/passwd` and `/etc/group`, and the CLI's own install folder found from its real path (the file itself, such as `~/.local/share/claude/versions/<v>` or `~/.local/bin/agy`, or the whole package prefix, such as the Homebrew prefix for opencode, pi and codex together with the `node` their first line names);
+- read-only: `/usr`, `/lib*`, `/bin`, `/sbin`, the network and certificate files of `/etc`, `/etc/passwd` and `/etc/group`, and the CLI's own install folder found from its real path (the file itself, such as `~/.local/share/claude/versions/<v>` or `~/.local/bin/agy`, or the whole package prefix, such as the Homebrew prefix for opencode, pi and codex together with the `node` their first line names). A prefix inside your home (npm's `~/.local`) is never mounted: only the package's own folder (`~/.local/lib/node_modules/<package>`); a broad folder of your home (`~/.local`, `~/.config` and the like) is refused;
 - an empty tmpfs over your home, so nothing else of it shows; a private `/tmp`; the network.
 
 There is no D-Bus socket and no `XDG_RUNTIME_DIR`, new namespaces except the network's, a new session, and the sandbox ends with Caztor. Caztor's config folder is never mounted beyond the person's own home: no one sees the users store, the key stores, their own chat history or anyone else's private folder. The first turn of each CLI and person runs `<cli> --version` inside the sandbox; if bwrap is missing or that fails, the turn is refused with the reason (`isolation_failed`), never run without the sandbox.
+
+**Signing collaborators in to their subscriptions.** In account mode the chat's sign-in panel has a **Sign in** button. It runs the provider's own login on your machine, for that person: inside their sandbox, with their private folder as `HOME`, so the login lands there and never mixes with yours or anyone else's. A dialog relays the CLI's text (links open in a new tab), shows a device code with a copy button, and has a box for the code a web page gives back. Your own **Sign in** runs the same command without a sandbox, as a terminal of yours would; the terminal hint stays as a fallback.
+
+| Provider | What runs | What the person does |
+|---|---|---|
+| Claude Code | `claude auth login --claudeai` | opens the link, signs in, pastes the code the page shows |
+| Codex | `codex login --device-auth` | opens the link and enters the device code shown |
+| opencode | `opencode auth login -p openai -m "ChatGPT Pro/Plus (headless)"`, or opencode's own menu in a terminal for other providers | enters the device code, or follows the menu with the arrow keys |
+| Pi | `pi` in a terminal (`script`), with `/login` typed for them | picks a provider with the arrow keys, then follows its link or code |
+| Antigravity | `agy` in a terminal (`script`): signed out, it starts with its login menu | picks Google OAuth, opens the link, pastes the code |
+
+One sign-in at a time per person; starting another ends the first. It ends after 10 minutes, or a minute after the dialog stops asking for it. Only that person sees it. A pasted line is never shown back, and known token and key shapes are masked. When the CLI exits successfully (for Pi: when it writes its `auth.json`; for agy: when `agy models` succeeds in the same sandbox) the provider shows as signed in for that person.
+
+**What the host installs.** The CLIs collaborators will use (`claude`, `codex`, `opencode`, `pi`, `agy`), on the `PATH` Caztor starts with; [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), with unprivileged user namespaces allowed; and util-linux `script` in `/usr/bin` for Pi and agy. Collaborators install nothing.
+
+**Tailscale, step by step.**
+
+1. Install Tailscale on the host and sign in (`tailscale up`); turn on MagicDNS and HTTPS certificates in the admin console.
+2. Share the machine with each collaborator from the admin console (or add them to your tailnet); they install Tailscale and sign in too.
+3. Start Caztor on loopback behind `tailscale serve`, as above: `tailscale serve --bg 4317` and `npm start -- path/to/project --public-name <machine>.<tailnet>.ts.net --secure`.
+4. Open the printed host link once, then invite each person and send them their link.
 
 ## Tests
 

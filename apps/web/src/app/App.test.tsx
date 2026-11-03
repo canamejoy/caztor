@@ -516,13 +516,13 @@ describe("App and who is signed in", () => {
     expect(fake.calls).toContain("listCollaborators");
   });
 
-  it("shows a collaborator's name, no Collaborators button, and no chat yet", async () => {
+  it("shows a collaborator's name, no Collaborators button, and their own chat", async () => {
     const fake = createFakeApi({ user: { id: "u1", name: "Ana", role: "collaborator" }, settings: { disclosureAcknowledged: true } });
     render(<App api={fake.api} layoutStore={layoutStore()} />);
     expect(await screen.findByText("Ana", { selector: ".app__user" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Collaborators" })).toBeNull();
-    expect(await screen.findByText(/Collaborator chat is not available yet/)).toBeInTheDocument();
-    expect(fake.calls).not.toContain("listProviders");
+    await waitFor(() => expect(fake.calls).toContain("listProviders"));
+    expect(screen.queryByText(/Collaborator chat is not available yet/)).toBeNull();
   });
 
   it("keeps the header as before when the server names no user", async () => {

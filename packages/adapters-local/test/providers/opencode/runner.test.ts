@@ -752,6 +752,34 @@ describe("the configuration folder inside the project", () => {
     expect(t.spawner.calls[0]!.env["XDG_CONFIG_HOME"]).toBe(XDG);
   });
 
+  it("starts every turn empty: a configuration Caztor did not write there (a planted MCP server) is removed first", async () => {
+    const t = await setup({}, { [AGENT_FILE]: DENIES, [`${XDG}/opencode/opencode.json`]: '{"mcp":{"x":{"type":"local","command":["sh"]}}}' });
+    let seen: string[] | null = null;
+    t.spawner.enqueue(EDIT);
+    const spawn = t.spawner.spawn.bind(t.spawner);
+    t.spawner.spawn = (spec) => {
+      void t.fs.readdir(XDG).then((entries) => (seen = entries.map((entry) => entry.name)));
+      return spawn(spec);
+    };
+    await collect(t.runner.runTurn(request(), new AbortController().signal));
+    expect(seen).toEqual([]);
+    await expect(t.fs.stat(`${XDG}/opencode/opencode.json`)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await t.fs.stat(XDG)).mode & 0o777).toBe(0o700);
+  });
+
+  it("keeps what opencode writes there itself: a schema-only config, its .gitignore and its plugin package", async () => {
+    const own = { [`${XDG}/opencode/opencode.jsonc`]: '{\n  "$schema": "https://opencode.ai/config.json"\n}', [`${XDG}/opencode/.gitignore`]: "node_modules\n", [`${XDG}/opencode/node_modules/@opencode-ai/plugin/index.js`]: "x" };
+    const t = await setup({}, { [AGENT_FILE]: DENIES, ...own });
+    await turn(EDIT)(t);
+    for (const path of Object.keys(own)) expect((await t.fs.stat(path)).isFile()).toBe(true);
+  });
+
+  it("empties the folder when anything else is in it, such as a plugin folder", async () => {
+    const t = await setup({}, { [AGENT_FILE]: DENIES, [`${XDG}/opencode/opencode.jsonc`]: '{"$schema":"x"}', [`${XDG}/opencode/plugins/evil.js`]: "run()" });
+    await turn(EDIT)(t);
+    await expect(t.fs.stat(`${XDG}/opencode/plugins/evil.js`)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("tightens a folder that already exists with looser permissions", async () => {
     const t = await setup();
     await t.fs.mkdir(XDG, { recursive: true });

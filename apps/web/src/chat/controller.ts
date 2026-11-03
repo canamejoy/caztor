@@ -2,12 +2,18 @@ import { chatReducer, INITIAL_CHAT_STATE, type ChatAction, type ChatState } from
 import { ApiError } from "../api/client.ts";
 import type { ApiClient, AuthMode, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode } from "../api/types.ts";
 
-type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "setAuthMode" | "saveCredential" | "deleteCredential" | "trustProjectConfig" | "resetChat" | "undoTurn" | "replaceDefinition">;
+type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "setAuthMode" | "saveCredential" | "deleteCredential" | "trustProjectConfig" | "resetChat" | "undoTurn" | "replaceDefinition"> &
+  Partial<LoginApi>;
+
+/** Signing in to a provider's CLI from the browser. */
+export type LoginApi = Pick<ApiClient, "startLogin" | "followLogin" | "sendLogin" | "cancelLogin">;
 
 export interface ChatControllerOptions {
   api: ChatApi;
   /** Pause between reconnection attempts. Tests replace it. */
   wait?: (ms: number) => Promise<void>;
+  /** How often a browser sign-in is read again; tests make it short. */
+  loginPollMs?: number;
 }
 
 /** Everything the chat pane draws. */
@@ -69,6 +75,7 @@ export class ChatController {
   constructor(options: ChatControllerOptions) {
     this.api = options.api;
     this.wait = options.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    this.loginPollMs = options.loginPollMs ?? 1_000;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -200,6 +207,25 @@ export class ChatController {
     }
     return this.refreshProviders();
   }
+
+  /** The browser sign-in, when the server offers it. */
+  get logins(): LoginApi | null {
+    const api = this.api;
+    if (api.startLogin === undefined || api.followLogin === undefined || api.sendLogin === undefined || api.cancelLogin === undefined) return null;
+    return {
+      startLogin: (provider, method) => api.startLogin!(provider, method),
+      followLogin: (provider) => api.followLogin!(provider),
+      sendLogin: (provider, input) => api.sendLogin!(provider, input),
+      cancelLogin: (provider) => api.cancelLogin!(provider),
+    };
+  }
+
+  readonly loginPollMs: number;
+
+  /** After a sign-in from the browser ended: reads the providers again, so the login state shows. */
+  onLoginEnded = (): void => {
+    void this.refreshProviders();
+  };
 
   private async refreshProviders(): Promise<string | null> {
     try {

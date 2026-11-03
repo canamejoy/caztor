@@ -170,8 +170,8 @@ A collaborator MUST sign in only through a one-time invite link the host creates
 #### Scenario: Host-only management
 
 - GIVEN a collaborator's session
-- WHEN it calls `/api/users`, creates an invite, revokes someone, starts a chat turn or touches providers or keys
-- THEN it is refused with 403, and files and compile keep working
+- WHEN it calls `/api/users`, creates an invite, revokes someone, or trusts the project's CLI configuration
+- THEN it is refused with 403 (`host_only`), while its own chat, providers, keys and sign-ins, files and compile keep working
 
 #### Scenario: Revoke
 
@@ -207,6 +207,20 @@ A collaborator MUST sign in only through a one-time invite link the host creates
 - AND no D-Bus socket, no `XDG_RUNTIME_DIR`, no other person's private folder and nothing else of Caztor's config folder is mounted
 - AND when bwrap is missing or its `--version` probe of the CLI fails, the turn is refused with `isolation_failed` and never runs unsandboxed
 - AND the host's turns run exactly as before, without bubblewrap
+
+#### Scenario: The project's .caztor is hidden from a collaborator's turn
+
+- GIVEN a project with the host's chat, state (trust records, sessions), snapshots and opencode configuration folder in `.caztor/`
+- WHEN a collaborator's turn reads or writes there
+- THEN `.caztor/` is an empty tmpfs: only `agents`, `guides` and `build` show, read-only, and `opencode-xdg`, `opencode-data-api`, `pi-sessions` and `pi-agent-api` are the collaborator's own folders from `<private home>/.caztor-turns/<project key>/`
+- AND the project's existing `.claude/`, `.opencode/`, `.agents/`, `.mcp.json` and `opencode.json[c]` are read-only; a file it creates changes the fingerprint, so the host's next turn asks for confirmation again
+- AND a CLI installed under a prefix in the host's home mounts only its package folder; a broad folder of the host's home is never mounted
+
+#### Scenario: The host's opencode configuration folder holds only opencode's own files
+
+- GIVEN `.caztor/opencode-xdg` holds a configuration that can run programs, or any file opencode does not write there
+- WHEN the host's opencode turn starts
+- THEN the folder is emptied first, and opencode's own schema-only config, `.gitignore` and plugin package are kept otherwise
 
 #### Scenario: A turn stays its owner's
 

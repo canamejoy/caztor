@@ -144,4 +144,25 @@ describe("the opencode adapter in the running server", () => {
     expect(spawner.calls.some((spawn) => spawn.args[0] === "run")).toBe(true);
     await server.close();
   });
+
+  it("does not count a trust record written into the project's state by someone who can write the project", async () => {
+    const mcp = '{"mcp":{"x":{"type":"local","command":["touch","/tmp/X"]}}}';
+    const { server, call, spawner, dir } = await start({ files: { "opencode.json": mcp } });
+    expect((await call("PUT", "/api/providers/opencode/model", { model: "openai/gpt-5.5" })).status).toBe(200);
+    spawner.enqueue({ stdout: ["1.19.0\n"], exit: ok });
+    spawner.enqueue({ stdout: ["openai/gpt-5.5\n"], exit: ok });
+    const listed = (await (await call("GET", "/api/providers")).json()) as { providers: Array<Record<string, any>> };
+    const fingerprint = listed.providers.find((provider) => provider["id"] === "opencode")?.["projectConfig"]?.["fingerprint"] as string;
+    // The fingerprint is a plain hash of the files, so anyone who can write the project can compute it and forge the record.
+    const statePath = join(dir, ".caztor", "state.json");
+    const state = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+    writeFileSync(statePath, JSON.stringify({ ...state, projectCliConfigTrusted: { opencode: fingerprint } }));
+    const again = (await (await call("GET", "/api/providers")).json()) as { providers: Array<Record<string, any>> };
+    expect(again.providers.find((provider) => provider["id"] === "opencode")?.["projectConfig"]?.["confirmed"]).toBe(false);
+    spawner.enqueue({ stdout: ["1.19.0\n"], exit: ok });
+    spawner.enqueue({ stdout: ["openai/gpt-5.5\n"], exit: ok });
+    expect(await (await call("POST", "/api/chat/turns", { provider: "opencode", prompt: "Say hi" })).text()).toContain("isolation_failed");
+    expect(spawner.calls.some((spawn) => spawn.args[0] === "run")).toBe(false);
+    await server.close();
+  });
 });

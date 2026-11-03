@@ -1,6 +1,6 @@
 import type { RelPath } from "@caztor/core";
 import { ApiError } from "../api/client.ts";
-import type { ApiClient, Collaborator, SessionUser, ProjectEntry, ChatHistory, CompileResult, CompileStatusReport, FileEntry, KeyStatus, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
+import type { ApiClient, Collaborator, SessionUser, ProjectEntry, ChatHistory, CompileResult, CompileStatusReport, FileEntry, KeyStatus, LoginMethod, LoginView, ProviderId, ProviderInfo, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, UndoOutcome } from "../api/types.ts";
 
 export interface FakeApiInit {
   projectName?: string;
@@ -100,6 +100,8 @@ export interface FakeApi {
   subscribers(): number;
   compile: FakeCompile;
   chat: FakeChat;
+  /** The browser sign-in: what `followLogin` answers next. Tests change `view` to move it on. */
+  login: { view: LoginView | null; methods: LoginMethod[] };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -247,6 +249,8 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
 
   let collaborators = [...(init.collaborators ?? [])];
   let invites = 0;
+
+  const login: FakeApi["login"] = { view: null, methods: [{ id: "default", label: "Account" }] };
 
   const api: ApiClient = {
     async listCollaborators() {
@@ -449,6 +453,24 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       setKey(slot, status);
       return status;
     },
+    async startLogin(provider, method) {
+      await begin(`startLogin ${provider}${method === undefined ? "" : ` ${method}`}`);
+      login.view = { provider, method: method ?? login.methods[0]?.id ?? "default", state: "running", text: "", terminal: false };
+      return { login: { ...login.view }, methods: [...login.methods] };
+    },
+    async followLogin(provider) {
+      calls.push(`followLogin ${provider}`);
+      return { login: login.view === null ? null : { ...login.view }, methods: [...login.methods] };
+    },
+    async sendLogin(provider, input) {
+      await begin(`sendLogin ${provider} ${"line" in input ? `line:${input.line}` : `key:${input.key}`}`);
+      if (login.view === null) throw apiError("not_found", "There is no sign-in of yours to this provider.", 404);
+      return { ...login.view };
+    },
+    async cancelLogin(provider) {
+      await begin(`cancelLogin ${provider}`);
+      if (login.view !== null) login.view = { ...login.view, state: "cancelled" };
+    },
     async deleteCredential(slot) {
       await begin(`deleteCredential ${slot}`);
       const status: KeyStatus = { slot, set: false };
@@ -525,5 +547,6 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
     subscribers: () => listeners.size,
     compile,
     chat,
+    login,
   };
 }

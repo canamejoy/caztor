@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { buildAgentSandboxedSpec, createAgentSandbox, type AgentSandboxProfile } from "../src/agent-sandbox.ts";
 import type { SpawnSpec } from "../src/infra.ts";
@@ -11,7 +12,25 @@ const ROOT = "/home/u/proj";
 const CLAUDE_REAL = "/home/u/.local/share/claude/versions/2.1.317";
 const SYSTEM_FILES = ["/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ld.so.cache", "/etc/localtime", "/etc/ssl/certs", "/etc/ca-certificates", "/etc/pki", "/etc/fonts"];
 
-const profile: AgentSandboxProfile = { bwrap: "/usr/bin/bwrap", tool: CLAUDE_REAL, hostHome: HOST_HOME, home: HOME, root: ROOT, readOnly: [CLAUDE_REAL] };
+const PERSONAL = `${HOME}/.caztor-turns/${createHash("sha256").update(ROOT).digest("hex").slice(0, 32)}`;
+const profile: AgentSandboxProfile = { bwrap: "/usr/bin/bwrap", tool: CLAUDE_REAL, hostHome: HOST_HOME, home: HOME, root: ROOT, readOnly: [CLAUDE_REAL], personal: PERSONAL };
+/** What every collaborator turn gets after the project: `.caztor/` emptied, then only what a turn needs. */
+const PROJECT_GUARDS = [
+  "--tmpfs", `${ROOT}/.caztor`,
+  "--ro-bind-try", `${ROOT}/.caztor/agents`, `${ROOT}/.caztor/agents`,
+  "--ro-bind-try", `${ROOT}/.caztor/guides`, `${ROOT}/.caztor/guides`,
+  "--ro-bind-try", `${ROOT}/.caztor/build`, `${ROOT}/.caztor/build`,
+  "--bind", `${PERSONAL}/opencode-xdg`, `${ROOT}/.caztor/opencode-xdg`,
+  "--bind", `${PERSONAL}/opencode-data-api`, `${ROOT}/.caztor/opencode-data-api`,
+  "--bind", `${PERSONAL}/pi-sessions`, `${ROOT}/.caztor/pi-sessions`,
+  "--bind", `${PERSONAL}/pi-agent-api`, `${ROOT}/.caztor/pi-agent-api`,
+  "--ro-bind-try", `${ROOT}/.claude`, `${ROOT}/.claude`,
+  "--ro-bind-try", `${ROOT}/.opencode`, `${ROOT}/.opencode`,
+  "--ro-bind-try", `${ROOT}/.agents`, `${ROOT}/.agents`,
+  "--ro-bind-try", `${ROOT}/.mcp.json`, `${ROOT}/.mcp.json`,
+  "--ro-bind-try", `${ROOT}/opencode.json`, `${ROOT}/opencode.json`,
+  "--ro-bind-try", `${ROOT}/opencode.jsonc`, `${ROOT}/opencode.jsonc`,
+];
 const spec: SpawnSpec = {
   file: "/home/u/.local/bin/claude",
   args: ["-p", "--output-format", "stream-json"],
@@ -41,6 +60,7 @@ describe("buildAgentSandboxedSpec", () => {
         "--ro-bind", CLAUDE_REAL, CLAUDE_REAL,
         "--bind", HOME, HOME,
         "--bind", ROOT, ROOT,
+        ...PROJECT_GUARDS,
         "--chdir", ROOT, "--", CLAUDE_REAL, "-p", "--output-format", "stream-json",
       ],
     });
@@ -54,6 +74,27 @@ describe("buildAgentSandboxedSpec", () => {
       if (arg.startsWith(`${HOST_HOME}/`)) expect(index).toBeGreaterThan(tmpfs);
     });
     expect(sources(args)).not.toContain(HOST_HOME);
+  });
+
+  it("hides the project's .caztor/ (chat, state, snapshots) and gives the turn's own folders from the private home", () => {
+    const { args } = buildAgentSandboxedSpec(profile, spec);
+    const project = args.indexOf("--bind", args.indexOf(HOME) + 1);
+    const hidden = args.indexOf(`${ROOT}/.caztor`);
+    expect(args[hidden - 1]).toBe("--tmpfs");
+    expect(hidden).toBeGreaterThan(project);
+    const writable = args.flatMap((arg, index) => (arg === "--bind" ? [args[index + 2]!] : []));
+    expect(writable.filter((target) => target.startsWith(`${ROOT}/.caztor`))).toEqual(["opencode-xdg", "opencode-data-api", "pi-sessions", "pi-agent-api"].map((name) => `${ROOT}/.caztor/${name}`));
+    for (const target of writable.filter((target) => target.startsWith(`${ROOT}/.caztor`))) {
+      expect(args[args.indexOf(target) - 1]!.startsWith(`${PERSONAL}/`)).toBe(true);
+    }
+    expect(args).not.toContain(`${ROOT}/.caztor/chat`);
+    expect(args).not.toContain(`${ROOT}/.caztor/state.json`);
+  });
+
+  it("runs the command in a terminal through script when asked, with a wide screen", () => {
+    const wrapped = buildAgentSandboxedSpec(profile, { ...spec, args: ["auth", "it's"] }, { terminal: "/usr/bin/script" });
+    expect(wrapped.args.slice(-7)).toEqual(["--", "/usr/bin/script", "-q", "-e", "-c", `stty cols 300 rows 50 2>/dev/null; exec '${CLAUDE_REAL}' 'auth' 'it'\\''s'`, "/dev/null"]);
+    expect(wrapped.env["SHELL"]).toBe("/bin/sh");
   });
 
   it("passes no D-Bus socket and no runtime folder", () => {
@@ -209,7 +250,8 @@ describe("createAgentSandbox", () => {
     spawner.enqueue({ stdout: ["2.1.317\n"], exit: ok });
     expect((await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: own })).ok).toBe(true);
     const bound = sources(spawner.calls[1]!.args);
-    expect(bound.filter((source) => source.startsWith(outside))).toEqual([own]);
+    expect(bound.filter((source) => source.startsWith(outside)).every((source) => source === own || source.startsWith(`${own}/`))).toBe(true);
+    expect(bound).toContain(own);
   });
 
   it("refuses a project folder inside the protected folder", async () => {
@@ -217,5 +259,52 @@ describe("createAgentSandbox", () => {
     void fs;
     expect((await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME })).ok).toBe(false);
     expect(spawner.calls).toEqual([]);
+  });
+
+  it("makes the person's own turn folders for this project in their private home, closed to others", async () => {
+    const { fs, spawner, sandbox } = await setup("claude");
+    spawner.enqueue({ stdout: [""], exit: ok });
+    spawner.enqueue({ stdout: ["2.1.317\n"], exit: ok });
+    expect((await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME })).ok).toBe(true);
+    const args = spawner.calls[1]!.args;
+    const source = args[args.indexOf(`${ROOT}/.caztor/pi-sessions`) - 1]!;
+    expect(source).toMatch(new RegExp(`^${HOME}/\\.caztor-turns/[0-9a-f]{32}/pi-sessions$`));
+    expect((await fs.stat(source)).isDirectory()).toBe(true);
+    expect((await fs.stat(source)).mode & 0o077).toBe(0);
+  });
+
+  it("refuses a project whose .caztor is a link, since the hiding would land elsewhere", async () => {
+    const { fs, spawner, sandbox } = await setup("claude");
+    await fs.mkdir("/home/u/elsewhere", { recursive: true });
+    fs.symlink("/home/u/elsewhere", `${ROOT}/.caztor`);
+    expect(await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME })).toEqual({ ok: false, reason: expect.stringMatching(/\.caztor/) });
+    expect(spawner.calls).toEqual([]);
+  });
+
+  it("mounts only the package folder of a CLI installed with an npm prefix in the host's home, never the prefix", async () => {
+    const { fs, spawner, sandbox } = await setup("claude");
+    const pkg = "/home/u/.local/lib/node_modules/@acme/cli";
+    await fs.mkdir(`${pkg}/dist`, { recursive: true });
+    await fs.writeFile(`${pkg}/dist/cli.js`, new TextEncoder().encode("#!/usr/bin/node\nconsole.log(1)\n"));
+    await fs.chmod(`${pkg}/dist/cli.js`, 0o755);
+    await fs.mkdir("/home/u/.local/share/opencode", { recursive: true });
+    await fs.writeFile("/usr/bin/node", new TextEncoder().encode("node"));
+    spawner.enqueue({ stdout: ["1.0.0\n"], exit: ok });
+    expect((await sandbox.wrapper({ binary: `${pkg}/dist/cli.js`, home: HOME })).ok).toBe(true);
+    const bound = sources(spawner.calls.at(-1)!.args);
+    expect(bound).toContain(pkg);
+    expect(bound).not.toContain("/home/u/.local");
+    expect(bound.filter((path) => path.startsWith("/home/u/.local"))).toEqual([pkg]);
+  });
+
+  it("mounts only the formula folder of a CLI kept in a package cellar inside the host's home", async () => {
+    const { fs, spawner, sandbox } = await setup("claude");
+    const formula = "/home/u/.brew/Cellar/tool/2.0";
+    await fs.mkdir(`${formula}/bin`, { recursive: true });
+    await fs.writeFile(`${formula}/bin/tool`, new TextEncoder().encode("plain"));
+    await fs.chmod(`${formula}/bin/tool`, 0o755);
+    spawner.enqueue({ stdout: ["2.0\n"], exit: ok });
+    expect((await sandbox.wrapper({ binary: `${formula}/bin/tool`, home: HOME })).ok).toBe(true);
+    expect(sources(spawner.calls.at(-1)!.args).filter((path) => path.startsWith("/home/u/.brew"))).toEqual([formula]);
   });
 });

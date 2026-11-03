@@ -46,11 +46,6 @@
   align-self: center;
 }
 
-.app__notice {
-  padding: var(--space-4);
-  color: var(--color-text-muted);
-}
-
 .app__body {
   display: flex;
   flex: 1 1 auto;

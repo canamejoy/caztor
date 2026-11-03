@@ -80,6 +80,22 @@ describe("createNodeSpawner launch options", () => {
   });
 });
 
+describe("an interactive child", () => {
+  it("keeps stdin open and writes each line as it is sent, and never for a child that is not interactive", async () => {
+    const open = harness();
+    const handle = open.spawner.spawn({ ...spec, interactive: true });
+    expect(open.child.stdin.writableEnded).toBe(false);
+    handle.write?.("CODE-1234\n");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(open.child.stdinText).toBe("CODE-1234\n");
+
+    const closed = harness();
+    closed.spawner.spawn(spec).write?.("ignored\n");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed.child.stdinText).toBe("");
+  });
+});
+
 describe("createNodeSpawner child handle", () => {
   it("exposes the output streams as async iterables of bytes", async () => {
     const { spawner, child } = harness();

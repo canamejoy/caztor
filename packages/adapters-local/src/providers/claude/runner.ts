@@ -87,9 +87,9 @@ export interface ClaudeRunnerOptions {
   tier?: ClaudeIsolationTier;
   /** Whether the user trusted the project's own Claude Code configuration, as it is now (its fingerprint). Without it nothing is trusted. */
   projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
-  /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
   /** Runs collaborators' turns inside bubblewrap. Without it a collaborator's turn is refused. */
   sandbox?: AgentSandbox;
+  /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
   tap?: (line: string) => void;
 }
 

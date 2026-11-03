@@ -112,6 +112,8 @@ export type ProviderLogin = "signed_in" | "signed_out" | "unknown";
 export interface TurnService {
   /** What the person's account-mode turns since the server started show about the provider's CLI login. The host when `user` is missing. */
   loginOf(provider: ProviderId, user?: TurnUser): ProviderLogin;
+  /** Records what a sign-in outside a turn (the browser login relay) showed about the person's (the host when missing) CLI login. */
+  noteLogin(provider: ProviderId, login: ProviderLogin, user?: TurnUser): void;
   /**
    * Accepts the turn and runs it in the background; the answer comes before the agent starts. The turn uses the
    * requesting person's history, session, choices and keys; the host when `user` is missing.
@@ -517,6 +519,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   const allowed = (mine: boolean | null, user: TurnUser) => mine === true || (mine === null && user.role === "host");
 
   return {
+    noteLogin: (provider, login, user = HOST_TURN_USER) => setLogin(user, provider, login),
     loginOf: (provider, user = HOST_TURN_USER) => logins.get(user.role === "host" ? HOST_TURN_USER.id : user.id)?.get(provider) ?? "unknown",
     busy: () => starting !== null || running(),
     async start({ provider, prompt, user = HOST_TURN_USER }) {

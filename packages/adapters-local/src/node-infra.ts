@@ -47,7 +47,7 @@ export function createNodeSpawner(deps: NodeSpawnerDeps = {}): ProcessSpawner {
       // The child may exit before reading its input; that is reported through `exit`, not here.
       child.stdin.on("error", () => {});
       if (spec.stdin !== undefined) child.stdin.write(spec.stdin);
-      child.stdin.end();
+      if (spec.interactive !== true) child.stdin.end();
 
       const exit = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
         child.once("error", reject);
@@ -64,6 +64,9 @@ export function createNodeSpawner(deps: NodeSpawnerDeps = {}): ProcessSpawner {
         stdout: child.stdout,
         stderr: child.stderr,
         exit,
+        write(text) {
+          if (spec.interactive === true && !exited && child.stdin.writable) child.stdin.write(text);
+        },
         killGroup(signal) {
           if (child.pid === undefined || exited) return;
           try {

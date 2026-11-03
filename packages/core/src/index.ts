@@ -15,3 +15,4 @@ export * from "./model.ts";
 export * from "./turn-events.ts";
 export * from "./chat-reducer.ts";
 export * from "./paper-markers.ts";
+export * from "./login.ts";

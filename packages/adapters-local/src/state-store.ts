@@ -91,7 +91,8 @@ function sanitize(raw: unknown): ProjectState {
   const trusted: ProjectState["projectCliConfigTrusted"] = {};
   if (isRecord(raw["projectCliConfigTrusted"])) {
     for (const [provider, fingerprint] of Object.entries(raw["projectCliConfigTrusted"])) {
-      if (isProvider(provider) && isHash(fingerprint)) trusted[provider] = fingerprint;
+      // A sealed record (`hmac1:`), or a plain fingerprint of an older version, which no longer counts but is kept.
+      if (isProvider(provider) && (isHash(fingerprint) || (typeof fingerprint === "string" && /^hmac1:[A-Za-z0-9_-]{43}$/.test(fingerprint)))) trusted[provider] = fingerprint;
     }
   }
   if (isRecord(raw["provisioned"])) {

@@ -123,13 +123,12 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
     [api, session, compiler],
   );
   useEffect(() => void compiler.refresh(), [compiler]);
-  // A collaborator has no chat yet: it would run with the host's agents and logins, so the server refuses it.
+  // A collaborator's chat is their own: their history, choices, keys and sign-ins, and turns in their sandbox on the host.
   const user = projectSession.user;
-  const collaborator = user?.role === "collaborator";
   const [showingCollaborators, setShowingCollaborators] = useState(false);
   useEffect(() => {
-    if (!collaborator) void chat.load();
-  }, [chat, collaborator]);
+    void chat.load();
+  }, [chat]);
 
   // Compile shortly after each successful save while the switch is on.
   const current = useRef({ autoCompile: settings.autoCompile, engine: projectSession.engine.available });
@@ -273,13 +272,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
                   onOpenDiagnostic={openAt}
                 />
               ),
-              chat: collaborator ? (
-                <p className="app__notice" role="note">
-                  Collaborator chat is not available yet. Until it is, the chat, agents and logins stay with the host; files and compile work.
-                </p>
-              ) : (
-                <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} onCompile={() => void compiler.start()} />
-              ),
+              chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} onCompile={() => void compiler.start()} />,
               ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
             }}
           />

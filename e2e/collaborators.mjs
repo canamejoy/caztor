@@ -16,11 +16,11 @@ const started = await new Promise((done, fail) => {
   const timer = setTimeout(() => fail(new Error(`The server did not start: ${output}`)), 15000);
   const onData = (chunk) => {
     output += chunk;
-    const link = /Host link (\S+) config (\S+)/.exec(output);
+    const link = /Host link (\S+) config (\S+) bin (\S+)/.exec(output);
     const url = /Caztor is running at (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
     if (link === null || url === null) return;
     clearTimeout(timer);
-    done({ hostLink: link[1], config: link[2], url: url[1] });
+    done({ hostLink: link[1], config: link[2], bin: link[3], url: url[1] });
   };
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
@@ -85,7 +85,29 @@ try {
   const guestToken = await metaToken(guest);
   check("the collaborator's page carries their own token, not the host's", guestToken !== null && guestToken !== hostToken);
   check("the collaborator has no Collaborators button", (await guest.getByRole("button", { name: "Collaborators" }).count()) === 0);
-  check("the collaborator sees that chat is not available yet", (await guest.getByText("Collaborator chat is not available yet").count()) > 0);
+  check("the collaborator has the chat now", (await guest.getByText("Collaborator chat is not available yet").count()) === 0);
+  // A scripted sign-in: the server's PATH has only a fake claude, run inside the collaborator's sandbox.
+  const signIn = guest.getByRole("button", { name: "Sign in", exact: true });
+  await signIn.waitFor({ timeout: 10000 });
+  await signIn.click();
+  const dialog = guest.getByRole("dialog", { name: /Sign in to Claude/ });
+  await dialog.waitFor();
+  const authLink = dialog.getByRole("link", { name: /claude\.com\/cai\/oauth/ });
+  await authLink.waitFor({ timeout: 15000 });
+  check("the sign-in dialog shows the CLI's link, opening in a new tab", (await authLink.getAttribute("target")) === "_blank" && (await authLink.getAttribute("rel"))?.includes("noopener") === true);
+  await dialog.getByPlaceholder("Paste the code here").fill("e2e-pasted-code-123");
+  await dialog.getByRole("button", { name: "Send" }).click();
+  await dialog
+    .getByText("You are signed in.")
+    .waitFor({ timeout: 15000 })
+    .catch(async (error) => {
+      throw new Error(`${error.message}\nDialog: ${await dialog.textContent()}`);
+    });
+  check("the pasted code finishes the sign-in", true);
+  check("the pasted code is never shown back", (await dialog.locator("pre").textContent())?.includes("e2e-pasted-code-123") === false);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "detached" });
+  check("the collaborator is signed in to claude afterwards", (await guest.getByRole("button", { name: "Sign in", exact: true }).count()) === 0);
   await guest.getByRole("treeitem", { name: /main\.tex/ }).first().waitFor({ timeout: 5000 }).catch(() => {});
   check("the collaborator sees the project files", (await guest.getByText("main.tex").count()) > 0);
   const cookies = await guestContext.cookies();
@@ -112,6 +134,7 @@ try {
   });
   rmSync(project, { recursive: true, force: true });
   rmSync(started.config, { recursive: true, force: true });
+  rmSync(started.bin, { recursive: true, force: true });
 }
 console.log(failed ? "\nSOME CHECKS FAILED" : "\nALL CHECKS PASSED");
 process.exit(failed ? 1 : 0);

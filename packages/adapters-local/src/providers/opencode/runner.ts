@@ -1,10 +1,10 @@
 import type { AgentEvent, AgentRunnerPort, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
 import { credentialSlot, parseModel, type OPENCODE_API_VENDORS } from "@caztor/core";
 import { AGENT_NAME, parseOpencodePermissions } from "../../agent-definition.ts";
-import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
+import type { ChildHandle, Clock, FileSystem, FsDirent, ProcessSpawner } from "../../infra.ts";
 import { placeTurn, type AgentSandbox } from "../../agent-sandbox.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
-import { configRefusal, scanOpencodeProjectConfig } from "../project-config.ts";
+import { configRefusal, runsSomething, scanOpencodeProjectConfig } from "../project-config.ts";
 import { resolveBinary } from "../resolve-binary.ts";
 import { readStoredKey } from "../stored-key.ts";
 import { isOlder, versionOf } from "../version.ts";
@@ -103,10 +103,36 @@ export interface OpencodeRunnerOptions {
   credentials?: CredentialReaderPort;
   /** Whether the user trusted the project's own opencode configuration, as it is now (its fingerprint). Without it nothing is trusted. */
   projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
-  /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
   /** Runs collaborators' turns inside bubblewrap. Without it a collaborator's turn is refused. */
   sandbox?: AgentSandbox;
+  /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
   tap?: (line: string) => void;
+}
+
+/** What opencode itself writes in its configuration folder: the folder, its `.gitignore`, its plugin package and a config file. */
+const OWN_XDG_ENTRIES = new Set([".gitignore", "node_modules", "opencode.json", "opencode.jsonc"]);
+
+/**
+ * Whether the configuration folder holds only what opencode writes there itself: `opencode/` with a config that only
+ * changes the display, its `.gitignore` and its `node_modules`. A missing folder counts as clean.
+ */
+async function opencodeOwnConfigIn(fs: FileSystem, xdg: string): Promise<boolean> {
+  let top: FsDirent[];
+  try {
+    top = await fs.readdir(xdg);
+  } catch {
+    return true;
+  }
+  if (top.some((entry) => entry.name !== "opencode" || !entry.isDirectory())) return top.length === 0;
+  if (top.length === 0) return true;
+  const inner = await fs.readdir(`${xdg}/opencode`).catch(() => null);
+  if (inner === null) return false;
+  for (const entry of inner) {
+    if (!OWN_XDG_ENTRIES.has(entry.name) || entry.isSymbolicLink()) return false;
+    if (entry.name === "node_modules" ? !entry.isDirectory() : !entry.isFile()) return false;
+    if (entry.name.startsWith("opencode.json") && runsSomething(await fs.readFile(`${xdg}/opencode/${entry.name}`).catch(() => new Uint8Array([0x7b])))) return false;
+  }
+  return true;
 }
 
 /** Listing the models takes seconds and a turn detects first, so the list is kept this long. */
@@ -143,7 +169,9 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
    * Makes a private folder the CLI is pointed at, below `.caztor`: created here, readable only by this user. Null when it
    * is ready, else why it is not (a symbolic link in `.caztor` could send the CLI's files outside the project).
    */
-  async function prepareHome(name: string, what: string): Promise<string | null> {
+  const opencodeOwnConfig = (xdg: string) => opencodeOwnConfigIn(fs, xdg);
+
+  async function prepareHome(name: string, what: string, empty = false): Promise<string | null> {
     const base = root.replace(/\/+$/, "");
     for (const folder of [`${base}/.caztor`, `${base}/.caztor/${name}`]) {
       try {
@@ -155,6 +183,10 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
       }
     }
     try {
+      // The configuration folder holds only what opencode writes itself (a schema-only config and its plugin package).
+      // Anything else was planted (an MCP server, a plugin), so the folder is emptied before the turn. `rm` removes
+      // links inside without following them.
+      if (empty && !(await opencodeOwnConfig(`${base}/.caztor/${name}`))) await fs.rm(`${base}/.caztor/${name}`, { recursive: true, force: true });
       await fs.mkdir(`${base}/.caztor/${name}`, { recursive: true });
       await fs.chmod(`${base}/.caztor/${name}`, 0o700);
     } catch (error) {
@@ -224,7 +256,7 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
       yield* failed("isolation_failed", configRefusal("opencode", found.files));
       return;
     }
-    const refused = await prepareHome("opencode-xdg", "configuration");
+    const refused = await prepareHome("opencode-xdg", "configuration", true);
     if (refused !== null) {
       yield* failed("isolation_failed", refused);
       return;

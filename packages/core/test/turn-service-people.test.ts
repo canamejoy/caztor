@@ -236,6 +236,16 @@ describe("turns per person", () => {
     expect(t.service.loginOf("claude", ALICE)).toBe("unknown");
   });
 
+  it("takes a login the person finished outside a turn, for that person only", () => {
+    const t = setup();
+    t.service.noteLogin("codex", "signed_in", ALICE);
+    expect(t.service.loginOf("codex", ALICE)).toBe("signed_in");
+    expect(t.service.loginOf("codex", BOB)).toBe("unknown");
+    expect(t.service.loginOf("codex")).toBe("unknown");
+    t.service.noteLogin("codex", "signed_in");
+    expect(t.service.loginOf("codex", HOST)).toBe("signed_in");
+  });
+
   it("starts a new chat for one person only", async () => {
     const t = setup();
     t.runner.script = async function* () {

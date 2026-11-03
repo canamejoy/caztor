@@ -8,6 +8,7 @@ import type {
   ContentHash,
   CredentialStorePort,
   FileEntry,
+  LoginRelayPort,
   PeoplePort,
   ProjectEntry,
   ProviderId,
@@ -98,6 +99,14 @@ export interface ApiDeps {
   };
   /** The sandbox probe. Until a sandbox is wired it is reported as unavailable. */
   sandbox?: Probe;
+  /**
+   * Seals the host's confirmation of a project's CLI configuration, so a record written into the project by anyone
+   * else does not count. Without it the fingerprint itself is stored, as a single-user server once did.
+   */
+  trust?: {
+    seal(provider: ProviderId, fingerprint: string): Promise<string>;
+    holds(provider: ProviderId, fingerprint: string, stored: string | undefined): Promise<boolean>;
+  };
   /** The people who may use this server. Until it is wired, the user routes answer 503 and the one-time links are refused. */
   users?: {
     list(): Promise<Result<UserSummary[], UsersError>>;
@@ -116,6 +125,8 @@ export interface ApiDeps {
    * `credentials`. Without it a collaborator's chat, provider and key requests are refused.
    */
   people?: PeoplePort;
+  /** Signing in to a provider's CLI from the browser. Until it is wired, the login routes answer 503. */
+  logins?: LoginRelayPort;
   /** The provider agents and the chat. Until they are wired, providers are listed as unavailable and chat requests are refused. */
   agents?: {
     turns: TurnService;

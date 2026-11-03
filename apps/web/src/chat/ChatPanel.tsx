@@ -120,6 +120,7 @@ export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps)
           onSaveKey={(slot, key) => controller.saveKey(slot, key)}
           onDeleteKey={(slot) => controller.deleteKey(slot)}
           onNewChat={() => setConfirmingNewChat(true)}
+          login={controller.logins === null ? undefined : { api: controller.logins, pollMs: controller.loginPollMs, onEnded: controller.onLoginEnded }}
         />
       )}
       {provider === "antigravity" ? (

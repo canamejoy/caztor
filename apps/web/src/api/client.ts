@@ -1,5 +1,5 @@
 import { createSseParser } from "./sse-parser.ts";
-import type { ApiClient, Collaborator, ProjectEntry, ChatHistory, FileContent, FileEntry, KeyStatus, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
+import type { ApiClient, Collaborator, ProjectEntry, ChatHistory, FileContent, FileEntry, KeyStatus, LoginListing, LoginView, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
 
 export const TOKEN_HEADER = "X-Caztor-Token";
 
@@ -230,6 +230,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     setAuthMode: (provider, mode) => request<ProvidersListing>("PUT", `/api/providers/${encodeURIComponent(provider)}/auth-mode`, json({ mode })),
     saveCredential: (slot, key) => request<KeyStatus>("PUT", `/api/credentials/${encodeURIComponent(slot)}`, json({ key })),
     deleteCredential: (slot) => request<KeyStatus>("DELETE", `/api/credentials/${encodeURIComponent(slot)}`),
+    startLogin: (provider, method) => request<LoginListing>("POST", `/api/logins/${encodeURIComponent(provider)}`, json(method === undefined ? {} : { method })),
+    followLogin: (provider) => request<LoginListing>("GET", `/api/logins/${encodeURIComponent(provider)}`),
+    async sendLogin(provider, input) {
+      return (await request<{ login: LoginView }>("POST", `/api/logins/${encodeURIComponent(provider)}/input`, json(input))).login;
+    },
+    async cancelLogin(provider) {
+      await request("DELETE", `/api/logins/${encodeURIComponent(provider)}`);
+    },
     async resetChat(provider) {
       await request("POST", "/api/chat/sessions/reset", json({ provider }));
     },

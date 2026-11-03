@@ -100,7 +100,7 @@ const OPENCODE_CONFIG_FILES = ["opencode.json", "opencode.jsonc", ".opencode/ope
 const OPENCODE_CODE_FOLDERS = ["plugins", "plugin", "tools", "tool", "commands", "command"];
 
 /** Whether an opencode configuration file would do more than change how the interface looks. */
-function runsSomething(bytes: Uint8Array): boolean {
+export function runsSomething(bytes: Uint8Array): boolean {
   const parsed = parseJsonc(new TextDecoder().decode(bytes));
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return true;
   return Object.keys(parsed).some((key) => !HARMLESS_KEYS.has(key));

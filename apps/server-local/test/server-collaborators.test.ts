@@ -247,18 +247,18 @@ describe("invites", () => {
 });
 
 describe("what a collaborator may do", () => {
-  it("is refused the user routes and chat turns, and keeps files and compile", async () => {
+  it("is refused the user routes only: the chat, providers and keys are their own, and files and compile stay", async () => {
     const setup = await boot({ publicNames: [PUBLIC] });
     const ana = await collaborator(setup);
     expect((await ana.call("/api/users")).status).toBe(403);
     expect((await ana.call("/api/users/invites", { method: "POST", body: { name: "Eve" } })).status).toBe(403);
     expect((await ana.call(`/api/users/${ana.id}`, { method: "DELETE" })).status).toBe(403);
     const turn = await ana.call("/api/chat/turns", { method: "POST", body: { provider: "claude", prompt: "hi" } });
-    expect(turn.status).toBe(403);
-    expect(await turn.json()).toMatchObject({ error: "collaborator_chat_unavailable", message: expect.stringContaining("Collaborator chat is not available yet") });
-    expect((await ana.call("/api/chat/history")).status).toBe(403);
-    expect((await ana.call("/api/credentials")).status).toBe(403);
-    expect((await ana.call("/api/providers/claude/auth-mode", { method: "PUT", body: { mode: "api" } })).status).toBe(403);
+    expect(JSON.stringify(await turn.text())).not.toContain("collaborator_chat_unavailable");
+    for (const path of ["/api/chat/history?provider=claude", "/api/credentials", "/api/providers"]) {
+      const response = await ana.call(path);
+      expect(response.status, path).not.toBe(403);
+    }
     expect((await ana.call("/api/files")).status).toBe(200);
     expect((await ana.call("/api/compile/status")).status).toBe(200);
     // Any folder on the host's machine stays the host's choice; a collaborator moves only between listed projects.
