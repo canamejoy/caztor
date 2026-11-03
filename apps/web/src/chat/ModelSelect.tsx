@@ -26,6 +26,8 @@ export function ModelSelect({ provider, disabled, onChange }: ModelSelectProps) 
 
   const missing = provider.requiresModel && provider.model === null;
   const listed = provider.models !== undefined && provider.models.length > 0;
+  // A provider that names its default shows that model instead of a separate "Default" entry.
+  const shown = provider.model ?? provider.defaultModel ?? null;
   const hint = missing ? `${provider.id} needs a model before it can start a turn.` : null;
 
   return (
@@ -36,11 +38,11 @@ export function ModelSelect({ provider, disabled, onChange }: ModelSelectProps) 
           aria-label="Model"
           aria-describedby={hint === null ? undefined : hintId}
           disabled={disabled}
-          value={provider.model ?? ""}
+          value={shown ?? ""}
           onChange={(event) => void save(event.target.value === "" ? null : event.target.value)}
         >
-          <option value="">{provider.requiresModel ? "Choose a model" : "Default"}</option>
-          {provider.model !== null && !provider.models!.includes(provider.model) ? <option value={provider.model}>{provider.model}</option> : null}
+          {provider.defaultModel === undefined ? <option value="">{provider.requiresModel ? "Choose a model" : "Default"}</option> : null}
+          {shown !== null && !provider.models!.includes(shown) ? <option value={shown}>{shown}</option> : null}
           {provider.models!.map((model) => (
             <option key={model} value={model}>
               {model}

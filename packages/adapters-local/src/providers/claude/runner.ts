@@ -47,15 +47,17 @@ export const CLAUDE_ACCOUNT_NAMES: readonly string[] = ["CLAUDE_CODE_OAUTH_TOKEN
  * and neither the OAuth token nor the server's Anthropic variables.
  */
 /**
- * Claude Code has no command that lists its models. The list is the aliases its `--help` names, each always the latest
- * model of its family, then the full names of the current and recent models, as Claude Code 2.1.317 knows them. A model
- * the account cannot use fails its turn as an unavailable model; any other name can still be set with `/model <name>`.
+ * Claude Code has no command that lists its models. The list is the full names of the current and recent models, as
+ * Claude Code 2.1.317 knows them. A model the account cannot use fails its turn as an unavailable model; any other name
+ * can still be set with `/model <name>`.
  */
 export const CLAUDE_MODELS = [
-  "fable", "opus", "sonnet",
   "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
   "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5",
 ] as const;
+
+/** The model a turn uses when the user chose none, so it does not depend on the account's own default. */
+export const CLAUDE_DEFAULT_MODEL = "claude-sonnet-5-5";
 
 export function buildClaudeEnv(parent: Readonly<Record<string, string | undefined>>, mode: AuthMode = "account", key?: string): Record<string, string> {
   const env: Record<string, string> = {};
@@ -142,7 +144,7 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
         message: "Isolation from your Claude Code configuration is unavailable here, so your hooks and servers may run and a turn costs more.",
       });
     }
-    if (model.value !== null) args.push("--model", model.value);
+    args.push("--model", model.value ?? CLAUDE_DEFAULT_MODEL);
     if (req.sessionId !== null && SESSION_ID.test(req.sessionId)) args.push("--resume", req.sessionId);
     return { args, notices };
   }
@@ -223,6 +225,7 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
         version: version.join("."),
         requiresModel: false,
         models: [...CLAUDE_MODELS],
+        defaultModel: CLAUDE_DEFAULT_MODEL,
         ...(isOlder(version, CLAUDE_TESTED_VERSION) ? { versionWarning: `Caztor was tested with Claude Code ${CLAUDE_TESTED_VERSION} or newer; this version may behave differently.` } : {}),
       };
     },

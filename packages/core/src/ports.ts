@@ -154,6 +154,8 @@ export interface ProviderStatus {
   version?: string;
   versionWarning?: string;
   models?: string[];
+  /** The model a turn uses when none is chosen. When set, the browser offers no separate "Default" entry. */
+  defaultModel?: string;
   requiresModel: boolean;
   /** False when the CLI offers no way to choose a model; the chat then hides the model setting. Default true. */
   supportsModel?: boolean;

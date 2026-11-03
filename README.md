@@ -60,7 +60,7 @@ Pick a provider in the chat header. Caztor starts the assistant's own command-li
 
 | Provider | Notes |
 |---|---|
-| Claude Code (`claude`) | Tested with 2.1.296. The model is optional; the CLI default is used. |
+| Claude Code (`claude`) | Tested with 2.1.296. The model list holds the current and recent `claude-` models known to Claude Code 2.1.317, since the CLI cannot list them; without a choice Caztor uses `claude-sonnet-5-5`. Another model name can be set with `/model <name>`. |
 | opencode (`opencode`) | Tested with 1.19.0. A model is **required**, written `provider/model`, for example `openai/gpt-5.6-terra`. Some models are rejected for ChatGPT-account sign-ins; the chat then says the model is not available and asks you to choose another. |
 | Codex (`codex`) | **Built from documentation and untested**: `codex` was not installed during development, so its command line and output parsing come from published documentation and fixtures that are labelled as such. It runs without a model flag. Run the opt-in check below before relying on it. |
 | Antigravity (`agy`) | Tested with 1.4.12 and Gemini 3.8 Flash. Signs in with your Google account only. The model is optional and the list comes from `agy models`. Runs with [partial isolation](#antigravity-partial-isolation). |

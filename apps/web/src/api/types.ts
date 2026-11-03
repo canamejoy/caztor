@@ -98,6 +98,8 @@ export interface ProviderInfo {
   versionWarning?: string;
   /** Models the CLI offers, when it can list them. */
   models?: string[];
+  /** The model a turn uses when none is chosen; the list then has no "Default" entry. */
+  defaultModel?: string;
   requiresModel: boolean;
   /** False when the CLI offers no way to choose a model, so the model setting is not shown. */
   supportsModel?: boolean;

@@ -9,6 +9,7 @@ import {
   createClaudeRunner,
   STOP_ESCALATION_MS,
   type ClaudeRunnerOptions,
+  CLAUDE_DEFAULT_MODEL,
   CLAUDE_MODELS,
 } from "../../../src/providers/claude/runner.ts";
 import { resolveBinary } from "../../../src/providers/resolve-binary.ts";
@@ -88,6 +89,7 @@ describe("the command line", () => {
       "--tools", "Read,Edit,Write,Glob,Grep",
       "--agents", agents,
       "--agent", "caztor",
+      "--model", CLAUDE_DEFAULT_MODEL,
     ]);
     expect(JSON.parse(agents)).toEqual({ caztor: { description: "LaTeX assistant", prompt: "You edit LaTeX.", tools: ["Read", "Edit", "Write", "Glob", "Grep"] } });
     expect(call.args).not.toContain("--bare");
@@ -218,6 +220,7 @@ describe("the fallback tiers", () => {
     expect(args).toEqual([
       "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "acceptEdits",
       "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands", "--agent", "caztor",
+      "--model", CLAUDE_DEFAULT_MODEL,
     ]);
     expect(t.runner.isolation).toBe("I2");
   });
@@ -398,8 +401,8 @@ describe("detection", () => {
 
   it("reports the version from claude --version", async () => {
     const { t, status } = await probe({ stdout: ["2.1.304 (Claude Code)\n"], exit: ok });
-    expect(status).toEqual({ provider: "claude", installed: true, version: "2.1.304", requiresModel: false, models: [...CLAUDE_MODELS] });
-    expect(CLAUDE_MODELS).toEqual(["fable", "opus", "sonnet", "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5"]);
+    expect(status).toEqual({ provider: "claude", installed: true, version: "2.1.304", requiresModel: false, models: [...CLAUDE_MODELS], defaultModel: "claude-sonnet-5-5" });
+    expect(CLAUDE_MODELS).toEqual(["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5"]);
     expect(t.spawner.calls[0]).toMatchObject({ file: BINARY, args: ["--version"], cwd: ROOT });
     expect(CLAUDE_TESTED_VERSION).toBe("2.1.296");
   });
@@ -589,5 +592,23 @@ describe("isolation does not depend on the sign-in mode", () => {
     expect(events).toContainEqual({ type: "error", code: "isolation_failed", message: expect.stringContaining("Bash") });
     expect(JSON.stringify(events)).not.toContain(STORED);
     expect(t.spawner.signals).toEqual(["SIGTERM"]);
+  });
+});
+
+describe("the default model", () => {
+  it("is claude-sonnet-5-5 when none is chosen, and a chosen one replaces it", async () => {
+    const plain = await setup();
+    plain.spawner.enqueue({ stdout: [], exit: ok });
+    await collect(plain.runner.runTurn(request(), new AbortController().signal));
+    const args = plain.spawner.calls.at(-1)?.args ?? [];
+    expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", CLAUDE_DEFAULT_MODEL]);
+    expect(CLAUDE_DEFAULT_MODEL).toBe("claude-sonnet-5-5");
+
+    const chosen = await setup();
+    chosen.spawner.enqueue({ stdout: [], exit: ok });
+    await collect(chosen.runner.runTurn(request({ model: "claude-opus-5-5" }), new AbortController().signal));
+    const chosenArgs = chosen.spawner.calls.at(-1)?.args ?? [];
+    expect(chosenArgs.filter((arg) => arg === "--model")).toHaveLength(1);
+    expect(chosenArgs[chosenArgs.indexOf("--model") + 1]).toBe("claude-opus-5-5");
   });
 });

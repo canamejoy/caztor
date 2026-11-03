@@ -61,7 +61,7 @@ export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps)
 
   const commands: SlashCommand[] = [
     { name: "new", hint: "Start a new chat" },
-    { name: "model", argument: "[name]", hint: "Set the model; no name goes back to the default" },
+    { name: "model", argument: "[name]", hint: "Set the model; with no name, the provider's default" },
     { name: "provider", argument: PROVIDER_IDS.join("|"), hint: "Change the provider" },
     { name: "login", hint: "How to sign in to this provider" },
     { name: "recheck", hint: "Look for the installed providers again" },

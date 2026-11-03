@@ -13,6 +13,15 @@ function setup(provider: ProviderInfo, props: Partial<Parameters<typeof ModelSel
 }
 
 describe("ModelSelect", () => {
+  it("has no Default entry when the provider names its default model, and shows that model until another is chosen", async () => {
+    const { onChange } = setup({ ...base, models: ["claude-opus-5-5", "claude-sonnet-5-5"], defaultModel: "claude-sonnet-5-5" });
+    const select = screen.getByRole("combobox", { name: "Model" });
+    expect(select).toHaveValue("claude-sonnet-5-5");
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
+    await userEvent.selectOptions(select, "claude-opus-5-5");
+    expect(onChange).toHaveBeenCalledWith("claude-opus-5-5");
+  });
+
   it("is a list when the CLI offers models, with the default first, and reports a choice", async () => {
     const { onChange } = setup({ ...base, models: ["sonnet", "opus"], model: "sonnet" });
     const select = screen.getByRole("combobox", { name: "Model" });
