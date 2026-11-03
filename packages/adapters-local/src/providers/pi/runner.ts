@@ -230,12 +230,12 @@ export function createPiRunner(options: PiRunnerOptions): AgentRunnerPort {
       "--session-dir", `${trimmed(root)}/${PI_SESSIONS_DIR}`,
     ];
     if (chosen.model !== null) args.push("--model", chosen.model);
-    args.push("--", req.prompt);
+    // The prompt goes on stdin: Pi reads a positional argument that starts with `@` as a file to include, even after `--`.
 
     yield* drive({
       spawner,
       clock,
-      spec: { file, args, cwd: root, env, stdin: "" },
+      spec: { file, args, cwd: root, env, stdin: req.prompt },
       signal,
       secrets: await knownSecrets(options),
       mapper: createPiMapper({ root }),

@@ -88,23 +88,26 @@ describe("the Pi runner", () => {
       const { events, call } = await turn({ stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok }, { prompt: "Change cat to dog" });
       expect(call?.file).toBe(BINARY);
       expect(call?.cwd).toBe(ROOT);
-      expect(call?.args).toEqual([...ARGS_BEFORE_SESSION, "--session-id", NEW_SESSION, "--session-dir", SESSION_DIR, "--", "Change cat to dog"]);
-      expect(call?.stdin).toBe("");
+      expect(call?.args).toEqual([...ARGS_BEFORE_SESSION, "--session-id", NEW_SESSION, "--session-dir", SESSION_DIR]);
+      expect(call?.stdin).toBe("Change cat to dog");
       expect(events[0]).toEqual({ type: "notice", level: "info", message: PI_PARTIAL_ISOLATION_NOTICE });
       expect(events).toContainEqual({ type: "session", sessionId: SESSION_1 });
       expect(events.filter((event) => event.type === "tool_start").map((event) => event.type === "tool_start" && event.name)).toEqual(["read", "edit"]);
       expect(events.at(-1)).toEqual({ type: "done", reason: "completed", usage: { inputTokens: 3900, outputTokens: 105 } });
     });
 
-    it("puts a prompt that starts with a dash after --, so it is never an option", async () => {
-      const { call } = await turn({ stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok }, { prompt: "--tools bash" });
-      expect(call?.args.slice(-2)).toEqual(["--", "--tools bash"]);
+    it.each([["--tools bash"], ["@main.tex fix the intro"], ["@/etc/hosts"]])("sends the prompt %j on stdin, so Pi never reads it as an option or a file", async (prompt) => {
+      const { call } = await turn({ stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok }, { prompt });
+      expect(call?.stdin).toBe(prompt);
+      expect(call?.args).not.toContain(prompt);
+      expect(call?.args).not.toContain("--");
       expect(call?.args.filter((arg) => arg === "--tools")).toHaveLength(1);
     });
 
     it("passes a chosen model, and refuses a hostile one without spawning", async () => {
       const chosen = await turn({ stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok }, { model: "anthropic/claude-sonnet-4-5" });
-      expect(chosen.call?.args.slice(-4)).toEqual(["--model", "anthropic/claude-sonnet-4-5", "--", "Fix the typo"]);
+      expect(chosen.call?.args.slice(-2)).toEqual(["--model", "anthropic/claude-sonnet-4-5"]);
+      expect(chosen.call?.stdin).toBe("Fix the typo");
       const hostile = await turn({}, { model: "--api-key=x" });
       expect(hostile.events).toEqual([{ type: "error", code: "model_unavailable", message: "The model name cannot start with a dash." }, { type: "done", reason: "failed" }]);
       expect(hostile.spawner.calls).toHaveLength(0);

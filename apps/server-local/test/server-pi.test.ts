@@ -90,7 +90,8 @@ describe("the Pi adapter in the running server", () => {
     const run = spawner.calls.find((spawn) => spawn.args.includes("--mode"))!;
     const promptFile = join(dir, ".caztor", "agents", "pi.md");
     expect(run.args.slice(0, 20)).toEqual(["-p", "--mode", "json", "-na", "-ne", "--no-mcp", "-ns", "-np", "--no-themes", "-nc", "--offline", "--tools", "read,edit,write,grep,find,ls", "-xt", "mcp__*", "--system-prompt", promptFile, "--append-system-prompt", "", "--session-id"]);
-    expect(run.args.slice(-4)).toEqual(["--session-dir", join(dir, ".caztor", "pi-sessions"), "--", "Change cat to dog"]);
+    expect(run.args.slice(-2)).toEqual(["--session-dir", join(dir, ".caztor", "pi-sessions")]);
+    expect(run.stdin).toBe("Change cat to dog");
     expect(Object.keys(run.env)).not.toContain("ANTHROPIC_API_KEY");
     expect(readFileSync(promptFile, "utf8")).toContain("This definition is used when the selected provider is Pi.");
     expect(existsSync(join(dir, ".pi"))).toBe(false);
