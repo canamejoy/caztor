@@ -92,10 +92,15 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     return selected === null ? { ok: false, code: "no_provider" } : { ok: true, provider: selected };
   }
 
-  /** Refuses following, stopping or undoing a turn someone else runs; null when it is the caller's or not running. */
-  function someoneElses(c: Context, turnId: string): Response | null {
+  /**
+   * Refuses following or stopping a turn someone else ran: while it runs with a 409 naming them, once it ended with
+   * `gone` as if there were no such turn, so nothing of it (prompt, answer, session) reaches anyone else. Null when the
+   * turn is the caller's or is not the latest.
+   */
+  function someoneElses(c: Context, turnId: string, gone: () => Response): Response | null {
     const current = agents?.turns.current();
-    if (current == null || current.turnId !== turnId || !current.running || same(current.owner, userIn(c))) return null;
+    if (current == null || current.turnId !== turnId || same(current.owner, userIn(c))) return null;
+    if (!current.running) return gone();
     return errorResponse(c, 409, "not_your_turn", `${current.owner.name} has a turn running. Wait for it to finish.`);
   }
 
@@ -120,7 +125,7 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     if (agents === undefined) return unavailable(c);
     const current = agents.turns.current();
     if (current === null) return errorResponse(c, 404, "no_turn", "There is no turn to follow yet.");
-    const refused = someoneElses(c, current.turnId);
+    const refused = someoneElses(c, current.turnId, () => errorResponse(c, 404, "no_turn", "There is no turn to follow yet."));
     if (refused !== null) return refused;
     return stream(c, agents.turns, current.turnId, sequence(c.req.header("last-event-id") ?? c.req.query("after")));
   });
@@ -129,14 +134,14 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     if (agents === undefined) return unavailable(c);
     const id = c.req.param("id")!;
     if (agents.turns.current()?.turnId !== id) return errorResponse(c, 404, "unknown_turn", "Only the latest turn can be followed.");
-    const refused = someoneElses(c, id);
+    const refused = someoneElses(c, id, () => errorResponse(c, 404, "unknown_turn", "Only the latest turn can be followed."));
     if (refused !== null) return refused;
     return stream(c, agents.turns, id, sequence(c.req.header("last-event-id") ?? c.req.query("after")));
   });
 
   app.post("/api/chat/turns/:id/stop", (c: Context) => {
     if (agents === undefined) return unavailable(c);
-    const refused = someoneElses(c, c.req.param("id")!);
+    const refused = someoneElses(c, c.req.param("id")!, () => errorResponse(c, 404, "no_running_turn", "That turn is not running."));
     if (refused !== null) return refused;
     if (!agents.turns.stop(c.req.param("id")!, userIn(c))) return errorResponse(c, 404, "no_running_turn", "That turn is not running.");
     return c.json({ stopped: true });
@@ -190,8 +195,8 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     const current = agents.turns.current();
     const undoable = await agents.undoable();
     const turns = (await person.history?.load(chosen.provider)) ?? [];
-    // A collaborator is offered the undo only of a turn in their own conversation; the host as before.
-    const undoableTurnId = undoable.ok && (user.role === "host" || turns.some((turn) => turn.turnId === undoable.value)) ? undoable.value : null;
+    // Each person is offered the undo only of a turn they may undo: their own, or for the host one of unknown origin.
+    const undoableTurnId = undoable.ok && undoable.value !== null && (await agents.turns.mayUndo(undoable.value, user)) ? undoable.value : null;
     const mine = current === null || same(current.owner, user);
     return c.json({
       provider: chosen.provider,

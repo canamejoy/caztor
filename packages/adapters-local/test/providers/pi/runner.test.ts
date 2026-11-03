@@ -13,6 +13,8 @@ import {
 import { FakeClock } from "../../fakes/fake-clock.ts";
 import { FakeSpawner, type ChildScript } from "../../fakes/fake-spawner.ts";
 import { MemoryFileSystem } from "../../fakes/memory-fs.ts";
+import { describeSandboxedTurns } from "../../support/sandboxed-turns.ts";
+import { fakeAgentSandbox } from "../../fakes/fake-agent-sandbox.ts";
 
 const fixture = (name: string): string[] => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").split("\n").filter((line) => line !== "").map((line) => `${line}\n`);
 const ROOT = "/work/project";
@@ -322,8 +324,15 @@ describe("the Pi runner", () => {
 describe("a collaborator's turn", () => {
   it("builds the child's environment from the turn's environment", async () => {
     const env = { PATH: "/usr/bin", HOME: "/cfg/u/home", PI_CODING_AGENT_DIR: "/cfg/u/home/.pi/agent" };
-    const { call } = await turn({ stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok }, { env });
+    const { call } = await turn({ stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok }, { env, sandbox: { home: env.HOME } }, { sandbox: fakeAgentSandbox().sandbox });
     expect(call?.env).toMatchObject(env);
     expect(Object.values(call!.env)).not.toContain(ENV.HOME);
   });
+});
+
+describeSandboxedTurns({
+  setup: async (options) => setup(options),
+  request,
+  script: { stdout: fixture("synthetic-edit-turn.jsonl"), exit: ok },
+  binary: BINARY,
 });

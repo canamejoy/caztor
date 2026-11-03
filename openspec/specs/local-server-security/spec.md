@@ -198,3 +198,20 @@ A collaborator MUST sign in only through a one-time invite link the host creates
 - WHEN anyone, the host included, starts a compile
 - THEN it runs in the bubblewrap sandbox whatever `sandboxedCompile` says, or is refused with `sandbox_required` and a readable message when the sandbox cannot be used
 - AND only the host can change `sandboxedCompile`; a collaborator gets 403
+
+#### Scenario: Collaborator turns run in bubblewrap
+
+- GIVEN a collaborator's agent turn with any provider
+- WHEN the runner starts the CLI
+- THEN it runs inside bubblewrap with new namespaces except the network, a new session and `--die-with-parent`, the system tree and the CLI's install folder read-only, an empty tmpfs over the host's home, and only the project and the collaborator's private home (as `HOME`) writable
+- AND no D-Bus socket, no `XDG_RUNTIME_DIR`, no other person's private folder and nothing else of Caztor's config folder is mounted
+- AND when bwrap is missing or its `--version` probe of the CLI fails, the turn is refused with `isolation_failed` and never runs unsandboxed
+- AND the host's turns run exactly as before, without bubblewrap
+
+#### Scenario: A turn stays its owner's
+
+- GIVEN a turn a collaborator ran, running or finished, before or after a restart
+- WHEN anyone else, the host included, follows it, or undoes it
+- THEN following answers 409 while it runs and 404 once it ended, with nothing of the turn, and undo answers `not_your_turn`
+- AND `/api/chat/history` offers its undo only to its owner
+- AND a project only the host uses writes nothing new and the host undoes as before

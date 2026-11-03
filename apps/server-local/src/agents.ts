@@ -28,6 +28,8 @@ export interface AgentServicesOptions {
   credentials?: Pick<CredentialStorePort, "status">;
   /** Each collaborator's own state, history, keys and run environment. */
   people?: PeoplePort;
+  /** The collaborator who ran a turn, from their kept conversation; keeps undo theirs after a restart. */
+  turnOwner?: (turnId: string) => Promise<{ id: string; name?: string } | null>;
   /** Where the shipped agent definitions are; defaults to the repository's `agents` folder. */
   agentsDir?: string;
   /** A different source for the writing guides, tried first; the built-in guides stay the fallback. */
@@ -60,6 +62,7 @@ export function createAgentServices(options: AgentServicesOptions): NonNullable<
     history,
     ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
     ...(options.people === undefined ? {} : { people: options.people }),
+    ...(options.turnOwner === undefined ? {} : { turnOwner: options.turnOwner }),
   });
   return { turns, history, runners, undoable: () => snapshots.undoable() };
 }

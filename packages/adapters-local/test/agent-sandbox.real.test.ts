@@ -1,0 +1,141 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { buildAgentSandboxedSpec, createAgentSandbox, type AgentSandboxProfile } from "../src/agent-sandbox.ts";
+import type { ChildHandle, SpawnSpec } from "../src/infra.ts";
+import { createNodeSpawner, nodeFileSystem, systemClock } from "../src/index.ts";
+import { resolveBinary } from "../src/providers/resolve-binary.ts";
+
+/**
+ * Runs the real bubblewrap. Only with `CAZTOR_REAL_BIN=1` and `CAZTOR_REAL_SANDBOX=1`. No CLI gets a prompt or a login:
+ * each runs `--version` only, with HOME and every XDG folder in a scratch folder.
+ */
+const enabled = process.env["CAZTOR_REAL_BIN"] === "1" && process.env["CAZTOR_REAL_SANDBOX"] === "1";
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const spawner = createNodeSpawner();
+const PATH = process.env["PATH"] ?? "/usr/bin:/bin";
+
+function scratch() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "caztor-agent-sandbox-")));
+  dirs.push(base);
+  const hostHome = join(base, "host");
+  const config = join(hostHome, ".config");
+  const home = join(config, "caztor", "users", "alice-1", "home");
+  const root = join(hostHome, "papers", "paper");
+  for (const dir of [home, root]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(hostHome, "canary.txt"), "host secret");
+  writeFileSync(join(config, "caztor", "users.json"), "{}");
+  mkdirSync(join(config, "caztor", "users", "bob-2", "home"), { recursive: true });
+  writeFileSync(join(config, "caztor", "users", "bob-2", "home", "bob.txt"), "bob's");
+  writeFileSync(join(root, "main.tex"), "x");
+  return { base, hostHome, config, home, root };
+}
+
+async function runSpec(spec: SpawnSpec): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const child = spawner.spawn(spec);
+  const read = async (stream: AsyncIterable<Uint8Array>) => {
+    let text = "";
+    for await (const chunk of stream) text += new TextDecoder().decode(chunk);
+    return text;
+  };
+  const [stdout, stderr] = await Promise.all([read(child.stdout), read(child.stderr)]);
+  return { code: (await child.exit).code, stdout, stderr };
+}
+
+const env = (home: string) => ({
+  PATH,
+  HOME: home,
+  XDG_CONFIG_HOME: `${home}/.config`,
+  XDG_DATA_HOME: `${home}/.local/share`,
+  XDG_STATE_HOME: `${home}/.local/state`,
+  XDG_CACHE_HOME: `${home}/.cache`,
+});
+
+describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
+  it("shows a canary in the hidden host home to nobody, nor the users store or another person's folder", async () => {
+    const t = scratch();
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [] };
+    const script = [
+      `cat ${t.hostHome}/canary.txt`,
+      `cat ${t.config}/caztor/users.json`,
+      `cat ${t.config}/caztor/users/bob-2/home/bob.txt`,
+      `ls -A ${t.hostHome}`,
+      `ls -A ${t.config}/caztor/users`,
+      `echo ok > ${t.home}/written && echo ok > ${t.root}/written && echo HOME=$HOME TMPDIR=$TMPDIR DBUS=\${DBUS_SESSION_BUS_ADDRESS-none} RUNTIME=\${XDG_RUNTIME_DIR-none}`,
+    ].join("; ");
+    const result = await runSpec(buildAgentSandboxedSpec(profile, { file: "/bin/sh", args: ["-c", script], cwd: t.root, env: { ...env(t.home), DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus", XDG_RUNTIME_DIR: "/run/user/1000" } }));
+    expect(result.stdout).not.toContain("host secret");
+    expect(result.stdout).not.toContain("bob's");
+    expect(result.stdout).not.toContain("{}");
+    const lines = result.stdout.trim().split("\n");
+    // Only the folders bwrap made to mount the private home and the project on the tmpfs.
+    expect(lines).toContain(".config");
+    expect(lines).toContain("papers");
+    expect(lines).not.toContain("canary.txt");
+    expect(lines).toContain("alice-1");
+    expect(lines).not.toContain("bob-2");
+    expect(lines.at(-1)).toBe(`HOME=${t.home} TMPDIR=/tmp DBUS=none RUNTIME=none`);
+    expect(result.stderr).toMatch(/canary\.txt: No such file/);
+  });
+
+  it("shows the real host home as an empty tmpfs", async () => {
+    const t = scratch();
+    const realHome = realpathSync(homedir());
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/ls", hostHome: realHome, home: t.home, root: t.root, readOnly: [] };
+    const result = await runSpec(buildAgentSandboxedSpec(profile, { file: "/bin/ls", args: ["-A", realHome], cwd: t.root, env: env(t.home) }));
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("ends the sandboxed child when its group is signalled", async () => {
+    const t = scratch();
+    const marker = `${Math.floor(Math.random() * 1e6) + 1000}.5`;
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sleep", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [] };
+    const child: ChildHandle = spawner.spawn(buildAgentSandboxedSpec(profile, { file: "/bin/sleep", args: [marker], cwd: t.root, env: env(t.home) }));
+    const running = () => {
+      try {
+        return execFileSync("pgrep", ["-f", `sleep ${marker}`], { encoding: "utf8" }).trim() !== "";
+      } catch {
+        return false;
+      }
+    };
+    for (let tries = 0; tries < 50 && !running(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(running()).toBe(true);
+    child.killGroup("SIGINT");
+    const exit = await child.exit;
+    expect(exit.code === null || exit.code !== 0).toBe(true);
+    for (let tries = 0; tries < 50 && running(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(running()).toBe(false);
+  });
+
+  for (const name of ["claude", "agy", "opencode", "pi", "codex"]) {
+    it(`runs ${name} --version inside the sandbox, when it is installed`, async () => {
+      const binary = await resolveBinary(nodeFileSystem, name, PATH);
+      if (binary === null) return;
+      const t = scratch();
+      const sandbox = createAgentSandbox({
+        fs: nodeFileSystem,
+        spawner,
+        clock: systemClock,
+        root: t.root,
+        // The real home is the one hidden, as on the host; the CLI's own HOME and XDG folders are the scratch home.
+        env: { PATH, HOME: realpathSync(homedir()) },
+        protectedFolders: [join(t.config, "caztor")],
+      });
+      const wrapper = await sandbox.wrapper({ binary, home: t.home });
+      if (!wrapper.ok) throw new Error(wrapper.reason);
+      const spec = wrapper.value({ file: binary, args: ["--version"], cwd: t.root, env: env(t.home) });
+      const mounted = spec.args.flatMap((arg, index) => (arg === "--ro-bind" ? [spec.args[index + 1]!] : []));
+      console.log(`${name}: ${binary} -> read-only ${JSON.stringify(mounted.filter((path) => !path.startsWith("/usr")))}`);
+      const result = await runSpec(spec);
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout.trim()).not.toBe("");
+    }, 60_000);
+  }
+});

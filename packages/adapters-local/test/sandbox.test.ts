@@ -162,6 +162,31 @@ describe("createSandbox", () => {
   });
 });
 
+describe("the Tectonic spec, byte for byte", () => {
+  it("keeps the exact argument list, environment, file and folder", () => {
+    const systemFiles = ["/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ld.so.cache", "/etc/localtime", "/etc/ssl/certs", "/etc/ca-certificates", "/etc/pki", "/etc/fonts"];
+    expect(buildSandboxedSpec(profile, { ...spec, stdin: "in" })).toEqual({
+      file: "/usr/bin/bwrap",
+      cwd: "/work/proj",
+      stdin: "in",
+      env: { PATH: "/usr/bin", HOME: "/home/u", TMPDIR: "/tmp" },
+      args: [
+        "--unshare-all", "--share-net", "--die-with-parent",
+        "--ro-bind", "/usr", "/usr",
+        "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/sbin", "/sbin",
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+        ...systemFiles.flatMap((file) => ["--ro-bind-try", file, file]),
+        "--ro-bind-try", "/opt/brew/opt/gcc/lib/libstdc++.so.6", "/opt/brew/opt/gcc/lib/libstdc++.so.6",
+        "--ro-bind-try", "/opt/brew/lib/ld.so", "/opt/brew/lib/ld.so",
+        "--ro-bind", "/opt/brew/bin/tectonic", "/opt/brew/bin/tectonic",
+        "--ro-bind", "/work/proj", "/work/proj", "--bind", "/work/proj/.caztor/build", "/work/proj/.caztor/build",
+        "--bind", "/home/u/.cache/tectonic", "/home/u/.cache/tectonic",
+        "--chdir", "/work/proj", "--", "/opt/brew/bin/tectonic", "-X", "compile", "./main.tex",
+      ],
+    });
+  });
+});
+
 describe("what the sandbox binds", () => {
   it("binds neither the home folder nor the configuration folder that holds keys and collaborators", () => {
     const wrapped = buildSandboxedSpec(profile, spec);

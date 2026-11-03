@@ -6,6 +6,7 @@ import {
   createProjectStore,
   createUserWriteLog,
   createStateStore,
+  createAgentSandbox,
   createSandbox,
   createTectonicCompiler,
   nodeDirectoryWatcher,
@@ -43,7 +44,7 @@ import {
 import type { Context } from "hono";
 import { createCompileCoordinator, PAPERSMITH_MAIN, type AgentRunnerPort, type CredentialStorePort, type ProjectEntry, type ProviderId, type RelPath, type Result } from "@caztor/core";
 import { createAgentServices } from "./agents.ts";
-import { createCredentialStores, createPeople } from "./people.ts";
+import { createCredentialStores, createPeople, createTurnOwners } from "./people.ts";
 import { bindWithFallback, DEFAULT_PORT, LOOPBACK, type ListenFn } from "./listen.ts";
 import { registerStatic } from "./static.ts";
 
@@ -164,6 +165,16 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     parentEnv: options.env,
   });
   const coordinator = createCompileCoordinator({ compiler });
+  // Every collaborator's agent turn runs inside bubblewrap; the host's turns never do. Probed per CLI and person on first use.
+  // Caztor's config folder (every person's private folder and the users store) is never mounted, beyond the person's own home.
+  const agentSandbox = createAgentSandbox({
+    spawner,
+    clock: systemClock,
+    fs: options.fs,
+    root,
+    env: options.env,
+    ...(shared.personal === undefined ? {} : { protectedFolders: [`${shared.personal.configHome.replace(/\/+$/, "")}/caztor`] }),
+  });
   const people = shared.personal === undefined ? undefined : createPeople({ fs: options.fs, root, state, env: options.env, ...shared.personal });
   const agents = createAgentServices({
     fs: options.fs,
@@ -174,6 +185,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     userWrites,
     ...(credentials === undefined ? {} : { credentials }),
     ...(people === undefined ? {} : { people }),
+    ...(shared.personal === undefined ? {} : { turnOwner: createTurnOwners({ fs: options.fs, root, configHome: shared.personal.configHome }) }),
     runners: options.runners ?? {
       opencode: createOpencodeRunner({
         fs: options.fs,
@@ -181,16 +193,18 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         clock: systemClock,
         root,
         env: options.env,
+        sandbox: agentSandbox,
         ...(credentials === undefined ? {} : { credentials }),
         projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.opencode === fingerprint,
       }),
-      codex: createCodexRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, ...(credentials === undefined ? {} : { credentials }) }),
+      codex: createCodexRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, sandbox: agentSandbox, ...(credentials === undefined ? {} : { credentials }) }),
       claude: createClaudeRunner({
         fs: options.fs,
         spawner,
         clock: systemClock,
         root,
         env: options.env,
+        sandbox: agentSandbox,
         ...(credentials === undefined ? {} : { credentials }),
         projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.claude === fingerprint,
       }),
@@ -200,11 +214,12 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         clock: systemClock,
         root,
         env: options.env,
+        sandbox: agentSandbox,
         ...(credentials === undefined ? {} : { credentials }),
         projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.antigravity === fingerprint,
       }),
       // Pi needs no trust gate: `-na` keeps it from loading the project's `.pi/`, which belongs to PaperSmith.
-      pi: createPiRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, ...(credentials === undefined ? {} : { credentials }) }),
+      pi: createPiRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, sandbox: agentSandbox, ...(credentials === undefined ? {} : { credentials }) }),
     },
     ...(options.agentsDir === undefined ? {} : { agentsDir: options.agentsDir }),
   });

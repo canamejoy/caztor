@@ -1,6 +1,7 @@
 import type { AgentEvent, AgentRunnerPort, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
 import { parseModel, PROVIDER_IDS, providerSlots } from "@caztor/core";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
+import { placeTurn, type AgentSandbox } from "../../agent-sandbox.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { configRefusal, scanAntigravityProjectConfig, antigravityDefinitionProblem } from "../project-config.ts";
 import { resolveBinary } from "../resolve-binary.ts";
@@ -61,6 +62,8 @@ export interface AntigravityRunnerOptions {
   env: Readonly<Record<string, string | undefined>>;
   credentials?: CredentialReaderPort;
   projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
+  /** Runs collaborators' turns inside bubblewrap. Without it a collaborator's turn is refused. */
+  sandbox?: AgentSandbox;
   tap?: (line: string) => void;
 }
 
@@ -202,10 +205,15 @@ export function createAntigravityRunner(options: AntigravityRunnerOptions): Agen
 
     args.push(`-p=${req.prompt}`);
 
+    const placed = await placeTurn(options.sandbox, req, { file, args, cwd: root, env, stdin: "" });
+    if ("stop" in placed) {
+      yield* placed.stop;
+      return;
+    }
     yield* drive({
       spawner,
       clock,
-      spec: { file, args, cwd: root, env, stdin: "" },
+      spec: placed.spec,
       signal,
       secrets: await knownSecrets(options, req.credentials),
       mapper: createAntigravityMapper({ root }),

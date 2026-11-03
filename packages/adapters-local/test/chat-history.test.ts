@@ -1,5 +1,6 @@
 import type { ChatTurnRecord, ProviderId, TurnEvent } from "@caztor/core";
 import { describe, expect, it } from "vitest";
+import { userChatFolder } from "../src/user-home.ts";
 import { createChatHistory, MAX_HISTORY_BYTES, MAX_HISTORY_TURNS, MAX_STORED_LINE_BYTES, MAX_TURN_EVENTS } from "../src/chat-history.ts";
 import { cleanupSandboxes, implementations } from "./support/fs-sandbox.ts";
 
@@ -229,33 +230,50 @@ describe.each(implementations)("chat history: %s", (_name, create) => {
   });
 
   describe("each person's conversation", () => {
-    it("keeps a collaborator's turns in their own folder and leaves the host's file where it was", async () => {
+    it("keeps a collaborator's turns in their private folder, outside the project, and leaves the host's file where it was", async () => {
       const t = await setup();
-      const alice = createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1" });
+      const configHome = `${t.root}/config`;
+      const alice = createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1", configHome });
       await t.history.append(record("h1"));
       await alice.append(record("a1"));
       expect((await t.history.load("claude")).map((turn) => turn.turnId)).toEqual(["h1"]);
       expect((await alice.load("claude")).map((turn) => turn.turnId)).toEqual(["a1"]);
       expect(decode(await t.fs.readFile(t.file("claude")))).toContain('"turnId":"h1"');
-      expect(decode(await t.fs.readFile(`${t.project}/.caztor/chat/alice-1/claude.jsonl`))).toContain('"turnId":"a1"');
+      const folder = userChatFolder(configHome, "alice-1", t.project);
+      expect(folder).toMatch(new RegExp(`^${configHome}/caztor/users/alice-1/chat/[0-9a-f]{32}$`));
+      expect(decode(await t.fs.readFile(`${folder}/claude.jsonl`))).toContain('"turnId":"a1"');
+      expect(await t.fs.readdir(`${t.project}/.caztor/chat`).then((entries) => entries.map((entry) => entry.name))).toEqual(["claude.jsonl"]);
+      // Another project of the same person gets its own conversation.
+      expect(userChatFolder(configHome, "alice-1", `${t.project}-2`)).not.toBe(folder);
       await alice.clear("claude");
       expect(await alice.load("claude")).toEqual([]);
       expect(await t.history.load("claude")).toHaveLength(1);
     });
 
-    it("refuses a hostile user id", async () => {
+    it("refuses a hostile user id, and a collaborator without a configuration folder", async () => {
       const t = await setup();
-      for (const userId of ["..", "a/b", "host", ""]) expect(() => createChatHistory({ fs: t.fs, root: t.project, userId })).toThrow(/user id/i);
+      for (const userId of ["..", "a/b", "host", ""]) expect(() => createChatHistory({ fs: t.fs, root: t.project, userId, configHome: `${t.root}/config` })).toThrow(/user id/i);
+      expect(() => createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1" })).toThrow(/configuration folder/i);
     });
 
-    it("refuses a person's folder that is a link", async () => {
+    it("refuses a person's chat folder that is a link", async () => {
       const t = await setup();
-      await t.fs.mkdir(`${t.project}/.caztor/chat`, { recursive: true });
+      const configHome = `${t.root}/config`;
+      await t.fs.mkdir(`${configHome}/caztor/users/alice-1`, { recursive: true });
       await t.fs.mkdir(`${t.root}/elsewhere`);
-      t.symlink(`${t.root}/elsewhere`, `${t.project}/.caztor/chat/alice-1`);
-      const alice = createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1" });
-      await expect(alice.append(record("a1"))).rejects.toThrow(".caztor/chat/alice-1 is a link");
+      t.symlink(`${t.root}/elsewhere`, `${configHome}/caztor/users/alice-1/chat`);
+      const alice = createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1", configHome });
+      await expect(alice.append(record("a1"))).rejects.toThrow("Your chat folder is a link");
       expect(await t.fs.readdir(`${t.root}/elsewhere`)).toEqual([]);
+    });
+
+    it("writes a collaborator's folders closed to everyone else", async () => {
+      const t = await setup();
+      const configHome = `${t.root}/config`;
+      const alice = createChatHistory({ fs: t.fs, root: t.project, userId: "alice-1", configHome });
+      await alice.append(record("a1"));
+      const folder = userChatFolder(configHome, "alice-1", t.project);
+      for (const path of [`${configHome}/caztor/users/alice-1/chat`, folder]) expect((await t.fs.stat(path)).mode & 0o077).toBe(0);
     });
   });
 });

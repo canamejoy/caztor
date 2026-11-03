@@ -59,6 +59,20 @@ const SYSTEM_FILES = [
 ];
 const SYSTEM_PREFIXES = ["/usr/", "/lib/", "/lib64/", "/bin/", "/sbin/"];
 
+/** Whether `path` lies in the system tree that every sandbox already mounts read-only. */
+export function isSystemPath(path: string): boolean {
+  return SYSTEM_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+/** What every sandbox mounts: the system tree read-only, `/proc`, `/dev`, a private `/tmp` and the network files. */
+export function systemMountArgs(): string[] {
+  const args = ["--ro-bind", "/usr", "/usr"];
+  for (const tree of SYSTEM_TREES) args.push("--ro-bind-try", tree, tree);
+  args.push("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp");
+  for (const file of SYSTEM_FILES) args.push("--ro-bind-try", file, file);
+  return args;
+}
+
 /** The paths in `ldd` output: resolved libraries and the loader. Names it could not resolve are skipped. */
 export function parseLddPaths(output: string): string[] {
   const found: string[] = [];
@@ -86,12 +100,9 @@ export function sandboxStartFailure(stderr: string): string | null {
 
 /** The spec that runs `spec` inside bubblewrap. Pure: it builds an argument array and never a shell string. */
 export function buildSandboxedSpec(profile: SandboxProfile, spec: SpawnSpec): SpawnSpec {
-  const own = (path: string) => !SYSTEM_PREFIXES.some((prefix) => path.startsWith(prefix));
+  const own = (path: string) => !isSystemPath(path);
   const build = `${profile.root}/${BUILD_FOLDER}`;
-  const args = ["--unshare-all", "--share-net", "--die-with-parent", "--ro-bind", "/usr", "/usr"];
-  for (const tree of SYSTEM_TREES) args.push("--ro-bind-try", tree, tree);
-  args.push("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp");
-  for (const file of SYSTEM_FILES) args.push("--ro-bind-try", file, file);
+  const args = ["--unshare-all", "--share-net", "--die-with-parent", ...systemMountArgs()];
   for (const library of profile.libraries.filter(own)) args.push("--ro-bind-try", library, library);
   if (own(profile.tool)) args.push("--ro-bind", profile.tool, profile.tool);
   args.push("--ro-bind", profile.root, profile.root, "--bind", build, build);
@@ -100,14 +111,15 @@ export function buildSandboxedSpec(profile: SandboxProfile, spec: SpawnSpec): Sp
   return { ...spec, file: profile.bwrap, args, env: { ...spec.env, TMPDIR: "/tmp" } };
 }
 
-interface Run {
+export interface Run {
   code: number | null;
   stdout: string;
   stderr: string;
   error?: unknown;
 }
 
-async function run(spawner: ProcessSpawner, clock: Clock, spec: SpawnSpec, limitMs: number): Promise<Run> {
+/** Runs `spec` to read its output, ending it after `limitMs`. Never throws. */
+export async function run(spawner: ProcessSpawner, clock: Clock, spec: SpawnSpec, limitMs: number): Promise<Run> {
   const child: ChildHandle = spawner.spawn(spec);
   const read = async (stream: AsyncIterable<Uint8Array>) => {
     const decoder = new TextDecoder();
@@ -131,7 +143,7 @@ async function run(spawner: ProcessSpawner, clock: Clock, spec: SpawnSpec, limit
   }
 }
 
-const USERNS_HINT = /namespace|uid map|Operation not permitted|Permission denied/i;
+export const USERNS_HINT = /namespace|uid map|Operation not permitted|Permission denied/i;
 
 function unavailable(reason: string): Error {
   return new Error(reason);

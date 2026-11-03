@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nodeFileSystem } from "@caztor/adapters-local";
+import { nodeFileSystem, userChatFolder } from "@caztor/adapters-local";
 import type { MiddlewareHandler } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchHandler, Listener, ListenFn } from "../src/listen.ts";
@@ -33,12 +33,12 @@ interface Call {
   body?: unknown;
 }
 
-async function boot() {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "caztor-people-")));
-  dirs.push(home);
+async function boot(again?: { home: string }) {
+  const home = again?.home ?? realpathSync(mkdtempSync(join(tmpdir(), "caztor-people-")));
+  if (again === undefined) dirs.push(home);
   const project = join(home, "papers", "paper");
   await nodeFileSystem.mkdir(project, { recursive: true });
-  writeFileSync(join(project, "main.tex"), "x");
+  if (again === undefined) writeFileSync(join(project, "main.tex"), "x");
   const claude = createFakeRunner(project, "claude");
   claude.status = { ...claude.status, models: ["m-host", "m-ana", "m-bo"] };
   claude.script = async function* ({ req }) {
@@ -116,8 +116,11 @@ describe("each person's chat state through the running server", () => {
     // On disk: the host's files where a single-user project keeps them, each collaborator's apart.
     const chat = join(t.project, ".caztor", "chat");
     expect(readFileSync(join(chat, "claude.jsonl"), "utf8")).toContain("host prompt");
-    expect(readFileSync(join(chat, ana.id, "claude.jsonl"), "utf8")).toContain("ana prompt");
-    expect(readFileSync(join(chat, bo.id, "claude.jsonl"), "utf8")).toContain("bo prompt");
+    // A collaborator's conversation is kept in their private folder, outside the shared project that agents see.
+    expect(readdirSync(chat)).toEqual(["claude.jsonl"]);
+    expect(readFileSync(join(userChatFolder(join(t.home, ".config"), ana.id, t.project), "claude.jsonl"), "utf8")).toContain("ana prompt");
+    expect(readFileSync(join(userChatFolder(join(t.home, ".config"), bo.id, t.project), "claude.jsonl"), "utf8")).toContain("bo prompt");
+    expect(userChatFolder(join(t.home, ".config"), ana.id, t.project).startsWith(join(t.config, "users", ana.id, "chat"))).toBe(true);
     const state = JSON.parse(readFileSync(join(t.project, ".caztor", "state.json"), "utf8")) as Record<string, any>;
     expect(state["models"]).toEqual({ claude: "m-host" });
     expect(state["sessions"].claude.sessionId).toBe("session-m-host");
@@ -177,5 +180,48 @@ describe("each person's chat state through the running server", () => {
     expect(undone.status).toBe(200);
     expect(readFileSync(join(t.project, "main.tex"), "utf8")).toBe("x");
     await t.server.close();
+  });
+
+  it("lets only the person who ran a turn follow it, also once it has finished (B4)", async () => {
+    const t = await boot();
+    const ana = await t.invite("Ana");
+    const bo = await t.invite("Bo");
+    await turnOf(ana.call, "ana secret prompt");
+    const id = ((await (await ana.call("/api/chat/history?provider=claude")).json()) as { turns: Array<{ turnId: string }> }).turns[0]!.turnId;
+    for (const call of [bo.call, t.host]) {
+      for (const path of ["/api/chat/turns/current", `/api/chat/turns/${id}/events`]) {
+        const refused = await call(path);
+        expect(refused.status).toBe(404);
+        const text = await refused.text();
+        for (const secret of ["ana secret prompt", "answer to", "session-", id]) expect(text).not.toContain(secret);
+      }
+    }
+    for (const path of ["/api/chat/turns/current", `/api/chat/turns/${id}/events`]) {
+      const own = await ana.call(path);
+      expect(own.status).toBe(200);
+      expect(await own.text()).toContain("answer to ana secret prompt");
+    }
+    await t.server.close();
+  });
+
+  it("keeps who ran a turn across a restart: nobody else, the host included, can undo it (B5)", async () => {
+    const t = await boot();
+    const ana = await t.invite("Ana");
+    t.claude.script = async function* ({ write }) {
+      write("main.tex", "changed by Ana's agent");
+      yield { type: "done", reason: "completed" };
+    };
+    await turnOf(ana.call, "go");
+    const turnId = ((await (await ana.call("/api/chat/history?provider=claude")).json()) as { undoableTurnId: string }).undoableTurnId;
+    expect(turnId).toEqual(expect.any(String));
+    await t.server.close();
+
+    const again = await boot({ home: t.home });
+    expect(((await (await again.host("/api/chat/history?provider=claude")).json()) as { undoableTurnId: unknown }).undoableTurnId).toBeNull();
+    const refused = await again.host(`/api/chat/turns/${turnId}/undo`, { method: "POST", body: { mode: "strict" } });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: "not_your_turn" });
+    expect(readFileSync(join(again.project, "main.tex"), "utf8")).toBe("changed by Ana's agent");
+    await again.server.close();
   });
 });

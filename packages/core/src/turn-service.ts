@@ -68,6 +68,11 @@ export interface TurnServiceDeps {
   credentials?: Pick<CredentialStorePort, "status">;
   /** Each collaborator's own state, history, keys and run environment. Without it a collaborator's turn is refused. */
   people?: PeoplePort;
+  /**
+   * The collaborator who ran a turn, as their own kept history shows it, or null when no collaborator did. It is what
+   * keeps the turn theirs after a restart, when the memory of who ran what is gone.
+   */
+  turnOwner?: (turnId: string) => Promise<{ id: string; name?: string } | null>;
   newId?: () => string;
   now?: () => number;
   keepTurns?: number;
@@ -123,6 +128,8 @@ export interface TurnService {
   current(): TurnSummary | null;
   /** A turn is starting or running. */
   busy(): boolean;
+  /** Whether `user` (the host when missing) may undo the turn: they ran it, or it is of unknown origin and they are the host. */
+  mayUndo(turnId: string, user?: TurnUser): Promise<boolean>;
   /** Undoes the turn's changes, when `user` (the host when missing) ran it. */
   undo(turnId: string, mode: "strict" | "skip_conflicts" | "force", user?: TurnUser): Promise<UndoOutcome>;
   /** Starts a new chat for the provider and the person (the host when missing). False while a turn runs. */
@@ -142,7 +149,7 @@ interface Turn {
   /** The person's state, history and keys this turn uses. */
   person: PersonalPorts;
   /** Set only for a collaborator: the environment and key reader handed to the runner. */
-  overrides: Pick<TurnRequest, "env" | "credentials">;
+  overrides: Pick<TurnRequest, "env" | "credentials" | "sandbox">;
   prompt: string;
   /** The sign-in method this turn runs under, fixed when it started. */
   authMode: AuthMode;
@@ -478,20 +485,36 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
     }
   }
 
-  /** Who ran the turn: known since the server started, else found in the person's own history; null when unknown. */
-  async function ranBy(turnId: string, user: TurnUser, person: PersonalPorts | null): Promise<boolean | null> {
+  /**
+   * Who ran the turn: known since the server started, else found in the person's own history, else in a
+   * collaborator's kept history (`turnOwner`); null when unknown.
+   */
+  async function ranBy(turnId: string, user: TurnUser, person: PersonalPorts | null): Promise<{ mine: boolean | null; name?: string }> {
     const known = owners.get(turnId);
-    if (known !== undefined) return sameUser(known, user);
-    if (person?.history === undefined) return null;
-    for (const provider of PROVIDER_IDS) {
-      try {
-        if ((await person.history.load(provider)).some((record) => record.turnId === turnId)) return true;
-      } catch {
-        // An unreadable history proves nothing.
+    if (known !== undefined) return { mine: sameUser(known, user), name: known.name };
+    if (person?.history !== undefined) {
+      for (const provider of PROVIDER_IDS) {
+        try {
+          if ((await person.history.load(provider)).some((record) => record.turnId === turnId)) return { mine: true };
+        } catch {
+          // An unreadable history proves nothing.
+        }
       }
     }
-    return null;
+    if (deps.turnOwner === undefined) return { mine: null };
+    let owner: { id: string; name?: string } | null;
+    try {
+      owner = await deps.turnOwner(turnId);
+    } catch {
+      // Without an answer the turn may be anyone's: nobody but a proven owner may undo it.
+      return { mine: false };
+    }
+    if (owner === null) return { mine: null };
+    return { mine: user.role !== "host" && owner.id === user.id, ...(owner.name === undefined ? {} : { name: owner.name }) };
   }
+
+  /** The host keeps undoing a turn of unknown origin, as before people existed; a collaborator only their own. */
+  const allowed = (mine: boolean | null, user: TurnUser) => mine === true || (mine === null && user.role === "host");
 
   return {
     loginOf: (provider, user = HOST_TURN_USER) => logins.get(user.role === "host" ? HOST_TURN_USER.id : user.id)?.get(provider) ?? "unknown",
@@ -541,7 +564,11 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
             return { ok: false, error: { code: "person_unavailable", message: `Your private folder could not be prepared: ${errorText(error)}` } };
           }
           if (!env.ok) return { ok: false, error: { code: "person_unavailable", message: env.error.message } };
-          overrides = { env: env.value, ...(person.credentials === undefined ? {} : { credentials: person.credentials }) };
+          const home = env.value["HOME"];
+          if (home === undefined || !home.startsWith("/")) {
+            return { ok: false, error: { code: "person_unavailable", message: "Your private folder could not be located, so your turn cannot run sandboxed." } };
+          }
+          overrides = { env: env.value, sandbox: { home }, ...(person.credentials === undefined ? {} : { credentials: person.credentials }) };
         }
       } finally {
         starting = null;
@@ -594,13 +621,15 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
 
     current: () => (last === null ? null : { turnId: last.id, provider: last.provider, running: !last.ended, owner: { id: last.user.id, name: last.user.name } }),
 
+    async mayUndo(turnId, user = HOST_TURN_USER) {
+      return allowed((await ranBy(turnId, user, personOf(user))).mine, user);
+    },
+
     async undo(turnId, mode, user = HOST_TURN_USER) {
       if (starting !== null || running()) return { status: "busy" };
-      const mine = await ranBy(turnId, user, personOf(user));
-      // The host keeps undoing a turn of unknown origin, as before people existed; a collaborator only their own.
-      if (mine === false || (mine === null && user.role !== "host")) {
-        const owner = owners.get(turnId);
-        return { status: "not_yours", message: owner === undefined ? "Only the person who ran this turn can undo it." : `${owner.name} ran this turn, so only ${owner.name} can undo it.` };
+      const owner = await ranBy(turnId, user, personOf(user));
+      if (!allowed(owner.mine, user)) {
+        return { status: "not_yours", message: owner.name === undefined ? "Only the person who ran this turn can undo it." : `${owner.name} ran this turn, so only ${owner.name} can undo it.` };
       }
       const result = await snapshots.restore(turnId, mode);
       if (result.status === "restored") {

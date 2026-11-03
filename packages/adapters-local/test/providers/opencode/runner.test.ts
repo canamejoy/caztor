@@ -13,6 +13,8 @@ import {
 import { FakeClock } from "../../fakes/fake-clock.ts";
 import { FakeSpawner, type ChildScript } from "../../fakes/fake-spawner.ts";
 import { MemoryFileSystem } from "../../fakes/memory-fs.ts";
+import { describeSandboxedTurns } from "../../support/sandboxed-turns.ts";
+import { fakeAgentSandbox } from "../../fakes/fake-agent-sandbox.ts";
 import { fakeReader } from "../../support/credentials.ts";
 
 const fixture = (name: string): string[] => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").split("\n").filter((line) => line !== "");
@@ -816,12 +818,19 @@ describe("isolation does not depend on the sign-in mode", () => {
 
 describe("a collaborator's turn", () => {
   it("builds the child's environment from the turn's environment", async () => {
-    const t = await setup();
+    const t = await setup({ sandbox: fakeAgentSandbox().sandbox });
     const env = { PATH: "/usr/bin", HOME: "/cfg/u/home", XDG_DATA_HOME: "/cfg/u/home/.local/share", XDG_STATE_HOME: "/cfg/u/home/.local/state", XDG_CACHE_HOME: "/cfg/u/home/.cache" };
-    await turn(EDIT, request({ env }))(t);
+    await turn(EDIT, request({ env, sandbox: { home: env.HOME } }))(t);
     const child = t.spawner.calls[0]!.env;
     expect(child).toMatchObject(env);
     expect(child["XDG_CONFIG_HOME"]).toBe(`${ROOT}/.caztor/opencode-xdg`);
     expect(Object.values(child)).not.toContain(ENV.HOME);
   });
+});
+
+describeSandboxedTurns({
+  setup: async (options) => setup(options),
+  request,
+  script: EDIT,
+  binary: BINARY,
 });

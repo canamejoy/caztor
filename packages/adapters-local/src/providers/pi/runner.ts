@@ -1,6 +1,7 @@
 import type { AgentEvent, AgentRunnerPort, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
 import { AGENT_TARGETS, credentialSlot, parseModel, PROVIDER_IDS, providerSlots, type PI_API_VENDORS } from "@caztor/core";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
+import { placeTurn, type AgentSandbox } from "../../agent-sandbox.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { resolveBinary } from "../resolve-binary.ts";
 import { readStoredKey } from "../stored-key.ts";
@@ -86,6 +87,8 @@ export interface PiRunnerOptions {
   /** Makes the id of a new conversation; Pi creates the session under it. */
   newSessionId?: () => string;
   /** Receives every raw line of the CLI's output (keys masked). */
+  /** Runs collaborators' turns inside bubblewrap. Without it a collaborator's turn is refused. */
+  sandbox?: AgentSandbox;
   tap?: (line: string) => void;
 }
 
@@ -234,10 +237,15 @@ export function createPiRunner(options: PiRunnerOptions): AgentRunnerPort {
     if (chosen.model !== null) args.push("--model", chosen.model);
     // The prompt goes on stdin: Pi reads a positional argument that starts with `@` as a file to include, even after `--`.
 
+    const placed = await placeTurn(options.sandbox, req, { file, args, cwd: root, env, stdin: req.prompt });
+    if ("stop" in placed) {
+      yield* placed.stop;
+      return;
+    }
     yield* drive({
       spawner,
       clock,
-      spec: { file, args, cwd: root, env, stdin: req.prompt },
+      spec: placed.spec,
       signal,
       secrets: await knownSecrets(options, req.credentials),
       mapper: createPiMapper({ root }),

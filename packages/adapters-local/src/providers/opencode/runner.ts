@@ -2,6 +2,7 @@ import type { AgentEvent, AgentRunnerPort, CredentialReaderPort, ProviderStatus,
 import { credentialSlot, parseModel, type OPENCODE_API_VENDORS } from "@caztor/core";
 import { AGENT_NAME, parseOpencodePermissions } from "../../agent-definition.ts";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
+import { placeTurn, type AgentSandbox } from "../../agent-sandbox.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { configRefusal, scanOpencodeProjectConfig } from "../project-config.ts";
 import { resolveBinary } from "../resolve-binary.ts";
@@ -103,6 +104,8 @@ export interface OpencodeRunnerOptions {
   /** Whether the user trusted the project's own opencode configuration, as it is now (its fingerprint). Without it nothing is trusted. */
   projectConfigConfirmed?: (fingerprint: string) => Promise<boolean>;
   /** Receives every raw line of the CLI's output; for diagnostics and the opt-in real-CLI test. */
+  /** Runs collaborators' turns inside bubblewrap. Without it a collaborator's turn is refused. */
+  sandbox?: AgentSandbox;
   tap?: (line: string) => void;
 }
 
@@ -250,10 +253,15 @@ export function createOpencodeRunner(options: OpencodeRunnerOptions): AgentRunne
 
     const args = ["run", "--format", "json", "--agent", AGENT_NAME, "--pure", "-m", chosen.model, "--dir", root];
     if (req.sessionId !== null && SESSION_ID.test(req.sessionId)) args.push("-s", req.sessionId);
+    const placed = await placeTurn(options.sandbox, req, { file, args, cwd: root, env, stdin: req.prompt });
+    if ("stop" in placed) {
+      yield* placed.stop;
+      return;
+    }
     yield* drive({
       spawner,
       clock,
-      spec: { file, args, cwd: root, env, stdin: req.prompt },
+      spec: placed.spec,
       signal,
       mapper: createOpencodeMapper({ root }),
       notStarted: "opencode could not be started. Is it installed?",

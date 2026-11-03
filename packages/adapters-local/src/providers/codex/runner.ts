@@ -1,5 +1,6 @@
 import type { AgentEvent, AgentRunnerPort, AuthMode, CredentialReaderPort, ProviderStatus, TurnRequest } from "@caztor/core";
 import type { ChildHandle, Clock, FileSystem, ProcessSpawner } from "../../infra.ts";
+import { placeTurn, type AgentSandbox } from "../../agent-sandbox.ts";
 import { drive, failed, probe, STOP_ESCALATION_MS } from "../drive.ts";
 import { resolveBinary } from "../resolve-binary.ts";
 import { readStoredKey } from "../stored-key.ts";
@@ -59,6 +60,8 @@ export interface CodexRunnerOptions {
   /** Where a stored API key is read from, only for a turn in api mode. */
   credentials?: CredentialReaderPort;
   /** Receives every raw line of the CLI's output; for diagnostics. */
+  /** Runs collaborators' turns inside bubblewrap. Without it a collaborator's turn is refused. */
+  sandbox?: AgentSandbox;
   tap?: (line: string) => void;
 }
 
@@ -102,10 +105,15 @@ export function createCodexRunner(options: CodexRunnerOptions): AgentRunnerPort 
       env = buildCodexEnv(req.env ?? options.env);
     }
     const resume = req.sessionId !== null && THREAD_ID.test(req.sessionId) ? ["resume", req.sessionId] : [];
+    const placed = await placeTurn(options.sandbox, req, { file, args: [...FLAGS, ...resume, "-"], cwd: root, env, stdin: req.prompt });
+    if ("stop" in placed) {
+      yield* placed.stop;
+      return;
+    }
     yield* drive({
       spawner,
       clock,
-      spec: { file, args: [...FLAGS, ...resume, "-"], cwd: root, env, stdin: req.prompt },
+      spec: placed.spec,
       signal,
       mapper: createCodexMapper({ root }),
       notStarted: "Codex could not be started. Is it installed?",

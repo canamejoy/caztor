@@ -13,6 +13,8 @@ import {
 import { FakeClock } from "../../fakes/fake-clock.ts";
 import { FakeSpawner } from "../../fakes/fake-spawner.ts";
 import { MemoryFileSystem } from "../../fakes/memory-fs.ts";
+import { describeSandboxedTurns } from "../../support/sandboxed-turns.ts";
+import { fakeAgentSandbox } from "../../fakes/fake-agent-sandbox.ts";
 
 const fixture = (name: string): string[] => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").split("\n").filter((line) => line !== "").map((line) => `${line}\n`);
 const ROOT = "/work/project";
@@ -430,9 +432,16 @@ describe("the Antigravity runner", () => {
 
 describe("a collaborator's turn", () => {
   it("builds the child's environment from the turn's environment, so no D-Bus of the host's reaches it", async () => {
-    const { runner, spawner } = await setup();
+    const { runner, spawner } = await setup({ sandbox: fakeAgentSandbox().sandbox });
     spawner.enqueue({ stdout: fixture("edit-turn.jsonl"), exit: ok });
-    await collect(runner.runTurn(request({ env: { PATH: "/usr/bin", HOME: "/cfg/u/home" } }), new AbortController().signal));
+    await collect(runner.runTurn(request({ env: { PATH: "/usr/bin", HOME: "/cfg/u/home" }, sandbox: { home: "/cfg/u/home" } }), new AbortController().signal));
     expect(spawner.calls[0]!.env).toEqual({ PATH: "/usr/bin", HOME: "/cfg/u/home", NO_COLOR: "1" });
   });
+});
+
+describeSandboxedTurns({
+  setup: async (options) => setup(options),
+  request,
+  script: { stdout: fixture("edit-turn.jsonl"), exit: ok },
+  binary: BINARY,
 });

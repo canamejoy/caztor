@@ -159,6 +159,30 @@ describe("turns per person", () => {
     expect(await alice?.credentials?.read("claude")).toEqual({ ok: true, value: "sk-alice-key-0001" });
   });
 
+  it("marks only a collaborator's turn to run sandboxed, with their private folder as its home", async () => {
+    const t = setup();
+    await t.turn(HOST);
+    await t.turn(ALICE);
+    const [host, alice] = t.runner.requests;
+    expect(host).not.toHaveProperty("sandbox");
+    expect(alice?.sandbox).toEqual({ home: `/config/caztor/users/${ALICE.id}/home` });
+  });
+
+  it("refuses a collaborator's turn whose environment names no private home, before anything runs", async () => {
+    const t = setup();
+    const service = createTurnService({
+      runners: { claude: t.runner },
+      provisioner: fakeProvisioner([]),
+      snapshots: fakeSnapshots([]),
+      state: t.state,
+      userWrites: fakeUserWrites([]),
+      rescan: async () => {},
+      people: (user) => ({ state: personalStateView(t.state, user.id), runEnv: async () => ({ ok: true, value: { PATH: "/usr/bin" } }) }),
+    });
+    expect(await service.start({ provider: "claude", prompt: "go", user: ALICE })).toMatchObject({ ok: false, error: { code: "person_unavailable" } });
+    expect(t.runner.requests).toEqual([]);
+  });
+
   it("checks the collaborator's own key for api mode", async () => {
     const t = setup();
     await personalStateView(t.state, BOB.id).update({ authModes: { claude: "api" } });
@@ -292,6 +316,28 @@ describe("one turn at a time per project", () => {
     expect(await fresh.undo("old-1", "strict", BOB)).toMatchObject({ status: "not_yours" });
     expect(await fresh.undo("old-1", "strict", ALICE)).toMatchObject({ status: "restored" });
     expect(t.snapshots.restores).toEqual([{ turnId: "old-1", mode: "strict" }]);
+  });
+
+  it("keeps a collaborator's turn theirs after a restart: the host cannot undo it, nor is offered to (B5)", async () => {
+    const t = setup();
+    const fresh = createTurnService({
+      runners: { claude: t.runner },
+      provisioner: fakeProvisioner([]),
+      snapshots: t.snapshots,
+      state: t.state,
+      userWrites: fakeUserWrites([]),
+      rescan: async () => {},
+      history: memoryHistory(),
+      people: (user) => ({ state: personalStateView(t.state, user.id), history: memoryHistory() }),
+      turnOwner: async (turnId) => (turnId === "old-1" ? { id: ALICE.id, name: "Alice" } : null),
+    });
+    expect(await fresh.mayUndo("old-1", HOST)).toBe(false);
+    expect(await fresh.undo("old-1", "strict", HOST)).toEqual({ status: "not_yours", message: "Alice ran this turn, so only Alice can undo it." });
+    expect(await fresh.mayUndo("old-1", ALICE)).toBe(true);
+    // A turn no collaborator ran stays the host's, as before people existed.
+    expect(await fresh.mayUndo("host-1", HOST)).toBe(true);
+    expect(await fresh.mayUndo("host-1", BOB)).toBe(false);
+    expect(t.snapshots.restores).toEqual([]);
   });
 
   it("keeps the host's undo of an older turn as before", async () => {

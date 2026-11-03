@@ -180,6 +180,12 @@ export interface TurnRequest {
   env?: Readonly<Record<string, string | undefined>>;
   /** Set only for a collaborator's turn: where their own API keys are read, instead of the host's. */
   credentials?: CredentialReaderPort;
+  /**
+   * Set only for a collaborator's turn: the CLI runs inside bubblewrap, which shows it the project, this private folder
+   * (its HOME) and the read-only system and CLI install folders, and nothing else of the host's home. A runner that
+   * cannot sandbox the turn refuses it.
+   */
+  sandbox?: { home: string };
 }
 /** Project files that make a provider CLI run programs; shown to the user, who may trust them. */
 export interface ProjectConfigFinding {

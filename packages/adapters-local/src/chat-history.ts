@@ -2,6 +2,7 @@ import type { ChatHistoryPort, ChatTurnRecord, ProviderId, TurnEvent } from "@ca
 import { isSafeUserId, PROVIDER_IDS } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
+import { userChatFolder, userHomePaths } from "./user-home.ts";
 
 /** The stored conversation of one provider keeps at most this many turns and this many bytes; the oldest turns go first. */
 export const MAX_HISTORY_TURNS = 200;
@@ -23,8 +24,10 @@ export interface ChatHistoryOptions {
   fs: FileSystem;
   /** Absolute path of the project folder. */
   root: string;
-  /** A collaborator's id: their turns go to `.caztor/chat/<userId>/`. Missing for the host, whose turns stay in `.caztor/chat/`. */
+  /** A collaborator's id: their turns go to their private folder (see `userChatFolder`). Missing for the host, whose turns stay in `.caztor/chat/`. */
   userId?: string;
+  /** Where the collaborators' private folders live; needed with `userId`. */
+  configHome?: string;
 }
 
 const lock = createKeyedLock();
@@ -94,27 +97,35 @@ function storedLine(record: ChatTurnRecord): string {
 
 /**
  * The conversation of each provider, one JSON line per turn, in `.caztor/chat/<provider>.jsonl` for the host and
- * `.caztor/chat/<userId>/<provider>.jsonl` for a collaborator.
+ * `<configHome>/caztor/users/<userId>/chat/<project key>/<provider>.jsonl` for a collaborator, outside the shared project.
  */
 export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort {
   const { fs, root, userId } = options;
   if (userId !== undefined && !isSafeUserId(userId)) throw new Error("The user id cannot name a folder.");
-  const shownFolder = userId === undefined ? ".caztor/chat" : `.caztor/chat/${userId}`;
-  const folder = `${root}/${shownFolder}`;
+  if (userId !== undefined && options.configHome === undefined) throw new Error("A collaborator's conversation needs the configuration folder.");
+  const own = userId === undefined ? null : { dir: userHomePaths(options.configHome!, userId).dir, folder: userChatFolder(options.configHome!, userId, root) };
+  const folder = own === null ? `${root}/.caztor/chat` : own.folder;
   const fileOf = (provider: ProviderId) => `${folder}/${provider}.jsonl`;
 
   /**
-   * Refuses a `.caztor` or `.caztor/chat` that is a link or not a folder, and a history file that is a link, so the
+   * Refuses a folder of the history that is a link or not a folder, and a history file that is a link, so the
    * history can neither be written nor read outside its own folder. A missing part is fine: it is created on write.
    */
   async function guard(provider: ProviderId): Promise<void> {
-    // The names in messages are relative to the project: a path on this computer is not for the user to read.
-    const parts: Array<[string, string, boolean]> = [
-      [`${root}/.caztor`, ".caztor", true],
-      [`${root}/.caztor/chat`, ".caztor/chat", true],
-      ...(userId === undefined ? [] : [[folder, shownFolder, true] as [string, string, boolean]]),
-      [fileOf(provider), `${shownFolder}/${provider}.jsonl`, false],
-    ];
+    // The names in messages are relative to the project, or name "your chat folder": a path on this computer is not for the user to read.
+    const parts: Array<[string, string, boolean]> =
+      own === null
+        ? [
+            [`${root}/.caztor`, ".caztor", true],
+            [`${root}/.caztor/chat`, ".caztor/chat", true],
+            [fileOf(provider), `.caztor/chat/${provider}.jsonl`, false],
+          ]
+        : [
+            [own.dir, "Your private folder", true],
+            [`${own.dir}/chat`, "Your chat folder", true],
+            [folder, "Your chat folder", true],
+            [fileOf(provider), "Your chat file", false],
+          ];
     for (const [path, shown, isFolder] of parts) {
       let stats;
       try {
@@ -162,7 +173,8 @@ export function createChatHistory(options: ChatHistoryOptions): ChatHistoryPort 
       size -= lines[0]!.length + 1;
       lines = lines.slice(1);
     }
-    await fs.mkdir(folder, { recursive: true });
+    // A collaborator's folders are closed to everyone else, as their private home is.
+    await fs.mkdir(folder, own === null ? { recursive: true } : { recursive: true, mode: 0o700 });
     const temporary = `${fileOf(provider)}.${crypto.randomUUID()}.tmp`;
     try {
       await fs.writeFile(temporary, new TextEncoder().encode(lines.map((line) => `${line}\n`).join("")), { mode: 0o600 });

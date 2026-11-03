@@ -6,6 +6,8 @@ import { CODEX_ISOLATION_TIER, createCodexRunner, STOP_ESCALATION_MS, type Codex
 import { FakeClock } from "../../fakes/fake-clock.ts";
 import { FakeSpawner, type ChildScript } from "../../fakes/fake-spawner.ts";
 import { MemoryFileSystem } from "../../fakes/memory-fs.ts";
+import { describeSandboxedTurns } from "../../support/sandboxed-turns.ts";
+import { fakeAgentSandbox } from "../../fakes/fake-agent-sandbox.ts";
 import { fakeReader } from "../../support/credentials.ts";
 
 const fixture = (name: string): string[] => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").split("\n").filter((line) => line !== "");
@@ -340,10 +342,17 @@ describe("a collaborator's turn", () => {
   it("builds the child's environment from the turn's environment and reads the turn's own key", async () => {
     const host = fakeReader({ codex: "sk-host-codex-key-0001" });
     const own = fakeReader({ codex: "sk-own-codex-key-00002" });
-    const t = await setup({ credentials: host });
+    const t = await setup({ credentials: host, sandbox: fakeAgentSandbox().sandbox });
     const env = { PATH: "/usr/bin", HOME: "/cfg/caztor/users/u1/home", CODEX_HOME: "/cfg/caztor/users/u1/home/.codex" };
-    await turn(EDIT, request({ authMode: "api", env, credentials: own }))(t);
+    await turn(EDIT, request({ authMode: "api", env, sandbox: { home: env.HOME }, credentials: own }))(t);
     expect(t.spawner.calls[0]!.env).toEqual({ ...env, CODEX_API_KEY: "sk-own-codex-key-00002", NO_COLOR: "1" });
     expect(host.reads).toEqual([]);
   });
+});
+
+describeSandboxedTurns({
+  setup: async (options) => setup(options),
+  request,
+  script: EDIT,
+  binary: BINARY,
 });

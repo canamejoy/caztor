@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isSafeUserId } from "@caztor/core";
 import type { ProviderId, Result } from "@caztor/core";
 import type { FileSystem, FsStats } from "./infra.ts";
@@ -11,6 +12,16 @@ export function userHomePaths(configHome: string, userId: string): { users: stri
   const users = `${configHome.replace(/\/+$/, "")}/caztor/users`;
   const dir = `${users}/${userId}`;
   return { users, dir, home: `${dir}/home` };
+}
+
+/**
+ * Where a collaborator's conversation in the project at `root` is kept: `<configHome>/caztor/users/<userId>/chat/<key>`,
+ * the key a hash of the project's path. It is beside their private home, never inside it or the project, so no agent
+ * turn, theirs included, has it mounted.
+ */
+export function userChatFolder(configHome: string, userId: string, root: string): string {
+  const key = createHash("sha256").update(root.replace(/(.)\/+$/, "$1")).digest("hex").slice(0, 32);
+  return `${userHomePaths(configHome, userId).dir}/chat/${key}`;
 }
 
 export interface UserHomeOptions {
