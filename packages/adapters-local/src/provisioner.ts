@@ -57,7 +57,7 @@ type Present = { kind: "absent" } | { kind: "other" } | { kind: "file"; bytes: U
 
 /**
  * Writes the agent definition of the provider whose turn is starting. It deliberately targets folders the project
- * store refuses (`.claude/`, `.opencode/`, `.agents/`), so it has its own guarded writer: every folder on the way must be a
+ * store refuses (`.claude/`, `.opencode/`, `.agents/`, and `.caztor/agents/` for Pi), so it has its own guarded writer: every folder on the way must be a
  * real folder inside the project (a link is refused, even one that stays inside), and a definition that is itself a
  * link is treated as the user's own and never written through.
  */
@@ -169,7 +169,7 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     return { status: "skipped_user_modified", present };
   }
 
-  async function ensureNative(provider: "claude" | "opencode" | "antigravity", replace: boolean) {
+  async function ensureNative(provider: Exclude<ProviderId, "codex">, replace: boolean) {
     const target = AGENT_TARGETS[provider];
     const canonical = await shipped(provider);
     const fallback = parseAgentFile(provider, canonical.text, canonical.hash);
@@ -258,7 +258,7 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     await state.update({ provisioned: rest });
   }
 
-  async function removeNative(provider: "claude" | "opencode" | "antigravity"): Promise<RemovalOutcome> {
+  async function removeNative(provider: Exclude<ProviderId, "codex">): Promise<RemovalOutcome> {
     const target = AGENT_TARGETS[provider];
     const known = (await state.load()).provisioned[target];
     const full = joinPath(await fs.realpath(options.root), target);
@@ -270,8 +270,8 @@ export function createProvisioner(options: ProvisionerOptions): Provisioner {
     if (known === undefined || present.kind === "other") return { target, status: "unchanged" };
     if (present.hash !== known.hash) return { target, status: "skipped_user_modified" };
     await fs.rm(full);
-    // Only now-empty folders go; anything else in them is not ours.
-    for (const folder of [dirname(full), dirname(dirname(full))]) {
+    // Only now-empty folders go; anything else in them is not ours. Pi's folder sits in `.caztor/`, which always stays.
+    for (const folder of provider === "pi" ? [dirname(full)] : [dirname(full), dirname(dirname(full))]) {
       const stats = await fs.lstat(folder);
       if (stats.isSymbolicLink() || !stats.isDirectory() || (await fs.readdir(folder)).length > 0) break;
       await fs.rm(folder, { recursive: true });

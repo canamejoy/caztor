@@ -21,6 +21,7 @@ import {
   createAntigravityRunner,
   createClaudeRunner,
   createOpencodeRunner,
+  createPiRunner,
   createCodexRunner,
 } from "@caztor/adapters-local";
 import { createApp, createEventHub, resolveLaunchToken, type ApiDeps, type EventHub, type ProjectOpenError } from "@caztor/api";
@@ -159,6 +160,8 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         ...(credentials === undefined ? {} : { credentials }),
         projectConfigConfirmed: async (fingerprint) => (await state.load()).projectCliConfigTrusted.antigravity === fingerprint,
       }),
+      // Pi needs no trust gate: `-na` keeps it from loading the project's `.pi/`, which belongs to PaperSmith.
+      pi: createPiRunner({ fs: options.fs, spawner, clock: systemClock, root, env: options.env, ...(credentials === undefined ? {} : { credentials }) }),
     },
     ...(options.agentsDir === undefined ? {} : { agentsDir: options.agentsDir }),
   });

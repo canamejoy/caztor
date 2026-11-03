@@ -39,7 +39,8 @@ function parseFrontmatter(text: string): { data: Frontmatter; body: string } | n
  * compares it), and the other fields come from the file. Null when the file cannot be understood.
  */
 export function parseAgentFile(provider: ProviderId, text: string, hash: ContentHash): AgentDefinition | null {
-  if (provider === "codex") {
+  // Both are plain Markdown: AGENTS.md for Codex, and the system prompt file Pi is given on its command line.
+  if (provider === "codex" || provider === "pi") {
     return { hash, name: AGENT_NAME, description: "Caztor academic writing instructions", prompt: text.trim(), tools: [] };
   }
   const parsed = parseFrontmatter(text);

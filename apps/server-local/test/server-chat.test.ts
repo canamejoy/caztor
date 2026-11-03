@@ -43,7 +43,7 @@ describe("the chat through the running server", () => {
   it("lists the wired provider, runs a turn that edits a file, and announces the change on the event stream", async () => {
     const { server, call, claude, dir } = await start();
     const providers = (await (await call("GET", "/api/providers")).json()) as { providers: Array<{ id: string; installed: boolean }> };
-    expect(providers.providers.map((provider) => [provider.id, provider.installed])).toEqual([["claude", true], ["opencode", false], ["codex", false], ["antigravity", false]]);
+    expect(providers.providers.map((provider) => [provider.id, provider.installed])).toEqual([["claude", true], ["opencode", false], ["codex", false], ["antigravity", false], ["pi", false]]);
 
     const events = await call("GET", "/api/events");
     const reader = events.body!.getReader();

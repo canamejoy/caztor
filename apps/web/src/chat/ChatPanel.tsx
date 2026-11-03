@@ -7,7 +7,7 @@ import { LoginHint } from "./LoginHint.tsx";
 import type { ChatController } from "./controller.ts";
 import { MessageList } from "./MessageList.tsx";
 import { ProviderHeader } from "./ProviderHeader.tsx";
-import { ANTIGRAVITY_ISOLATION_NOTICE } from "./providers.ts";
+import { ANTIGRAVITY_ISOLATION_NOTICE, PI_ISOLATION_NOTICE } from "./providers.ts";
 import "./NoticeBanner.css";
 import { UndoConflictDialog } from "./UndoConflictDialog.tsx";
 import { ProviderUnavailable } from "./ProviderUnavailable.tsx";
@@ -125,6 +125,11 @@ export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps)
       {provider === "antigravity" ? (
         <p role="note" aria-label="Antigravity isolation" className="notice notice--warning chat-panel__isolation">
           {ANTIGRAVITY_ISOLATION_NOTICE}
+        </p>
+      ) : null}
+      {provider === "pi" ? (
+        <p role="note" aria-label="Pi isolation" className="notice notice--warning chat-panel__isolation">
+          {PI_ISOLATION_NOTICE}
         </p>
       ) : null}
       {provider !== null && info !== undefined && !info.installed ? (

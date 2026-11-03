@@ -60,7 +60,7 @@ describe("the Claude Code adapter in the running server", () => {
 
     const body = (await (await call("GET", "/api/providers")).json()) as { providers: Array<{ id: string; installed: boolean; version?: string; unavailableReason?: string }> };
 
-    expect(body.providers.map((provider) => [provider.id, provider.installed, provider.version])).toEqual([["claude", true, "2.1.304"], ["opencode", false, undefined], ["codex", false, undefined], ["antigravity", false, undefined]]);
+    expect(body.providers.map((provider) => [provider.id, provider.installed, provider.version])).toEqual([["claude", true, "2.1.304"], ["opencode", false, undefined], ["codex", false, undefined], ["antigravity", false, undefined], ["pi", false, undefined]]);
     expect(spawner.calls[0]).toMatchObject({ args: ["--version"] });
     await server.close();
   });

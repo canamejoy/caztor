@@ -4,7 +4,7 @@ export type RelPath = string & { readonly __brand: "RelPath" };
 export type ContentHash = `sha256:${string}`;
 export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
-export const PROVIDER_IDS = ["claude", "opencode", "codex", "antigravity"] as const;
+export const PROVIDER_IDS = ["claude", "opencode", "codex", "antigravity", "pi"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 /** A folder Caztor can open: a PaperSmith workspace or any other project. */
@@ -23,7 +23,7 @@ export interface ProjectEntry {
 export const AUTH_MODES = ["account", "api"] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];
 
-/** Names where a key is stored: `claude`, `codex`, or `opencode:<vendor>`. */
+/** Names where a key is stored: `claude`, `codex`, `opencode:<vendor>` or `pi:<vendor>`. */
 export type CredentialSlot = string;
 /** What the browser may know about a key: whether it is set and, for a long enough key, its last four characters. */
 export interface CredentialStatus {

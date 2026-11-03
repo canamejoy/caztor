@@ -27,3 +27,9 @@ describe("parseAgentFile for antigravity", () => {
     expect(parseAgentFile("antigravity", "no frontmatter", hash)).toBeNull();
   });
 });
+
+describe("parseAgentFile for pi", () => {
+  it("takes the whole Markdown file as the system prompt, as for Codex, with no tools of its own", () => {
+    expect(parseAgentFile("pi", "# Caztor\n\nWrite well.\n", hash)).toEqual({ hash, name: "caztor", description: "Caztor academic writing instructions", prompt: "# Caztor\n\nWrite well.", tools: [] });
+  });
+});

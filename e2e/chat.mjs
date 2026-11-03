@@ -10,7 +10,7 @@ import { loadPlaywright, makeProject, openApp, startServer } from "./lib.mjs";
 const real = process.env.CAZTOR_E2E_REAL === "1";
 // Which real provider the real run uses: claude (default) or opencode (needs CAZTOR_E2E_MODEL, for example openai/gpt-5.5).
 const realProvider = process.env.CAZTOR_E2E_PROVIDER ?? "claude";
-const providerNames = { claude: "Claude Code", opencode: "opencode", codex: "Codex", antigravity: "Antigravity" };
+const providerNames = { claude: "Claude Code", opencode: "opencode", codex: "Codex", antigravity: "Antigravity", pi: "Pi" };
 const outDir = process.env.CAZTOR_E2E_OUT ?? mkdtempSync(join(tmpdir(), "caztor-shots-"));
 mkdirSync(outDir, { recursive: true });
 const { chromium } = await loadPlaywright();
@@ -131,6 +131,7 @@ try {
     check("the logo file loads from this origin", loaded);
     check("the provider name is not repeated as text", (await header.getByText("Claude Code", { exact: true }).count()) === 0);
     check("opencode, codex and antigravity are listed", (await header.getByRole("radiogroup", { name: "Provider" }).getByRole("radio").count()) === 4);
+    check("Pi is offered in the More providers dropdown, not as a radio", (await header.getByRole("combobox", { name: "More providers" }).getByRole("option", { name: "Pi" }).count()) === 1);
 
     // 2. Streaming with tool card, changed files and undo (strict).
     await send("please edit the title");
@@ -323,6 +324,21 @@ try {
       }
     }
     await page.emulateMedia({ colorScheme: "light" });
+    // 8. Pi, on a scripted runner, chosen from the dropdown: its name, the permanent notice, and no radio checked.
+    const more = assistant.getByRole("combobox", { name: "More providers" });
+    await more.selectOption("pi");
+    const piIsolation = page.getByRole("note", { name: "Pi isolation" });
+    await piIsolation.waitFor({ timeout: 10000 });
+    check("the Pi notice names ~/.pi/agent and offers no way to dismiss it", (await piIsolation.innerText()).includes("~/.pi/agent") && (await piIsolation.getByRole("button").count()) === 0);
+    check("the dropdown shows Pi as selected and no radio is checked", (await more.inputValue()) === "pi" && (await assistant.locator('[role="radio"][aria-checked="true"]').count()) === 0);
+    await page.reload({ waitUntil: "load" });
+    await piIsolation.waitFor({ timeout: 10000 });
+    check("Pi is still selected after a reload", (await assistant.getByRole("combobox", { name: "More providers" }).inputValue()) === "pi");
+    for (const [width, height] of [[1440, 900], [1366, 768]]) {
+      await page.setViewportSize({ width, height });
+      await pause(300);
+      await page.screenshot({ path: join(outDir, `06-pi-${width}.png`) });
+    }
     // The refusals this script provokes on purpose (409 undo conflicts, a model that is required) and the logo request it
     // aborts on purpose are logged by the browser as failed resource loads; anything else, a CSP violation above all, is a failure.
     const unexpected = problems.filter((p) => !/status of 409|net::ERR_FAILED/.test(p));

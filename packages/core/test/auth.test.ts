@@ -8,6 +8,7 @@ import {
   loginHintOf,
   providerSlots,
   OPENCODE_API_VENDORS,
+  PI_API_VENDORS,
   parseApiKey,
   parseAuthMode,
   parseCredentialSlot,
@@ -48,6 +49,18 @@ describe("credentialSlot", () => {
     expect(credentialSlot("opencode", "nowhere/model")).toEqual({ ok: false, error: { code: "vendor_unsupported", message: expect.stringContaining("nowhere") } });
   });
 
+  it("gives Pi one slot per model vendor, taken from the model prefix", () => {
+    expect(credentialSlot("pi", "anthropic/claude-sonnet-4-5")).toEqual({ ok: true, value: "pi:anthropic" });
+    expect(credentialSlot("pi", "google/gemini-2.5-pro")).toEqual({ ok: true, value: "pi:google" });
+    expect(credentialSlot("pi", "openrouter/qwen/qwen3-coder")).toEqual({ ok: true, value: "pi:openrouter" });
+  });
+
+  it("refuses a Pi model without a known vendor", () => {
+    expect(credentialSlot("pi", null)).toEqual({ ok: false, error: { code: "vendor_required", message: "Choose a Pi model written as provider/model, so Caztor knows which key to use." } });
+    expect(credentialSlot("pi", "sonnet")).toMatchObject({ ok: false, error: { code: "vendor_required" } });
+    expect(credentialSlot("pi", "nowhere/model")).toEqual({ ok: false, error: { code: "vendor_unsupported", message: "Caztor cannot pass an API key for the provider nowhere. Sign in through Pi instead." } });
+  });
+
   it("offers no slot to a provider that has no API mode", () => {
     expect(credentialSlot("antigravity", null)).toMatchObject({ ok: false, error: { code: "mode_unsupported" } });
   });
@@ -58,9 +71,10 @@ describe("parseCredentialSlot", () => {
     expect(parseCredentialSlot("claude")).toBe("claude");
     expect(parseCredentialSlot("codex")).toBe("codex");
     for (const vendor of OPENCODE_API_VENDORS) expect(parseCredentialSlot(`opencode:${vendor}`)).toBe(`opencode:${vendor}`);
+    for (const vendor of PI_API_VENDORS) expect(parseCredentialSlot(`pi:${vendor}`)).toBe(`pi:${vendor}`);
   });
 
-  it.each(["", "opencode", "opencode:", "opencode:unknown", "Claude", "claude ", "../claude", "opencode:openai/x", "__proto__", "antigravity"])("rejects %j", (slot) => {
+  it.each(["", "opencode", "opencode:", "opencode:unknown", "Claude", "claude ", "../claude", "opencode:openai/x", "__proto__", "antigravity", "pi", "pi:", "pi:unknown", "pi:openai/x"])("rejects %j", (slot) => {
     expect(parseCredentialSlot(slot)).toBeNull();
   });
 });
@@ -106,6 +120,7 @@ describe("loginHintOf", () => {
     expect(loginHintOf("opencode")).toBe("Sign in with opencode: run `opencode providers login`.");
     expect(loginHintOf("codex")).toBe("Sign in with Codex: run `codex login`.");
     expect(loginHintOf("antigravity")).toBe("Sign in with Antigravity: run `agy` and follow the sign-in prompts.");
+    expect(loginHintOf("pi")).toBe("Sign in with Pi: run `pi`, then `/login`.");
   });
 });
 
@@ -115,5 +130,6 @@ describe("providerSlots", () => {
     expect(providerSlots("codex")).toEqual(["codex"]);
     expect(providerSlots("antigravity")).toEqual([]);
     expect(providerSlots("opencode")).toEqual(OPENCODE_API_VENDORS.map((vendor) => `opencode:${vendor}`));
+    expect(providerSlots("pi")).toEqual(PI_API_VENDORS.map((vendor) => `pi:${vendor}`));
   });
 });

@@ -1,14 +1,17 @@
 import type { ProviderId } from "./ports.ts";
 
 /**
- * Where each provider's agent definition lives in the project. The two native files sit in reserved folders, so
- * they are reachable only through the provisioner; `AGENTS.md` is shared with the user and carries a marked block.
+ * Where each provider's agent definition lives in the project. The native files sit in reserved folders, so they are
+ * reachable only through the provisioner; `AGENTS.md` is shared with the user and carries a marked block. Pi reads no
+ * agent file of its own: its system prompt is a file in the internal state folder, passed on the command line, so the
+ * project's `.pi/` (PaperSmith's) is never written.
  */
 export const AGENT_TARGETS: Readonly<Record<ProviderId, string>> = {
   claude: ".claude/agents/caztor.md",
   opencode: ".opencode/agents/caztor.md",
   codex: "AGENTS.md",
   antigravity: ".agents/agents/caztor.md",
+  pi: ".caztor/agents/pi.md",
 };
 
 /** Body markers of the block Caztor manages inside `AGENTS.md`. */

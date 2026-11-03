@@ -1,3 +1,10 @@
+.provider-select-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .provider-select {
   display: inline-flex;
   gap: var(--space-1);
@@ -50,4 +57,28 @@
   height: 7px;
   border-radius: 50%;
   background: var(--color-warning);
+}
+
+/* The dropdown of the other providers: as tall as a radio, and only as wide as its longest name. */
+.provider-select__more {
+  min-height: 2.25rem;
+  max-width: 8rem;
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.provider-select__more--checked {
+  border-color: var(--color-accent);
+  background: var(--color-surface);
+}
+
+.provider-select__more:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const folder = fileURLToPath(new URL("./", import.meta.url));
-const PROVIDERS = ["claude", "opencode", "codex", "antigravity"] as const;
+const PROVIDERS = ["claude", "opencode", "codex", "antigravity", "pi"] as const;
 type Provider = (typeof PROVIDERS)[number];
 
 /** Codex stops reading project instructions at 32 KiB by default. */
@@ -67,7 +67,7 @@ describe("agent definitions", () => {
     const shipped = readdirSync(folder)
       .filter((name) => name.endsWith(".md"))
       .sort();
-    expect(shipped).toEqual(["antigravity.md", "claude.md", "codex.md", "opencode.md"]);
+    expect(shipped).toEqual(["antigravity.md", "claude.md", "codex.md", "opencode.md", "pi.md"]);
   });
 
   describe("claude", () => {
@@ -145,6 +145,14 @@ describe("agent definitions", () => {
     });
   });
 
+  describe("pi", () => {
+    it("is plain Markdown without frontmatter, because the whole file becomes the system prompt", () => {
+      const text = read("pi");
+      expect(parseFrontmatter(text)).toBeNull();
+      expect(text.startsWith("# ")).toBe(true);
+    });
+  });
+
   describe("codex", () => {
     it("is plain Markdown without frontmatter, as AGENTS.md is", () => {
       const text = read("codex");
@@ -213,12 +221,13 @@ describe("agent definitions", () => {
   });
 
   describe("shared academic-writing instructions", () => {
-    it("are identical in the four files", () => {
+    it("are identical in the five files", () => {
       const shared = PROVIDERS.map((provider) => sharedSection(read(provider)));
       expect(shared[0]?.length).toBeGreaterThan(2000);
       expect(shared[1]).toBe(shared[0]);
       expect(shared[2]).toBe(shared[0]);
       expect(shared[3]).toBe(shared[0]);
+      expect(shared[4]).toBe(shared[0]);
     });
 
     it("name a divergent definition when its shared section differs by one byte", () => {
@@ -263,12 +272,13 @@ describe("agent definitions", () => {
       expect(core).toContain("`.caztor/guides/INDEX.md`");
     });
 
-    it("is byte-identical in the four files, plain ASCII, and at most 3 KiB", () => {
+    it("is byte-identical in the five files, plain ASCII, and at most 3 KiB", () => {
       const cores = PROVIDERS.map((provider) => coreSection(read(provider)));
       expect(cores[0]?.length).toBeGreaterThan(1000);
       expect(cores[1]).toBe(cores[0]);
       expect(cores[2]).toBe(cores[0]);
       expect(cores[3]).toBe(cores[0]);
+      expect(cores[4]).toBe(cores[0]);
       const core = cores[0] ?? "";
       expect(Buffer.byteLength(core, "utf8")).toBeLessThanOrEqual(CORE_LIMIT);
       expect(core).toMatch(/^[\x09\x0a\x20-\x7e]*$/);
@@ -316,7 +326,7 @@ describe("agent definitions", () => {
   describe("provider characteristics", () => {
     it("describe each provider differently", () => {
       const sections = PROVIDERS.map((provider) => providerSection(read(provider)));
-      expect(new Set(sections).size).toBe(4);
+      expect(new Set(sections).size).toBe(5);
       for (const section of sections) expect(section.length).toBeGreaterThan(600);
     });
 
@@ -325,6 +335,16 @@ describe("agent definitions", () => {
       expect(providerSection(read("opencode"))).toContain("`.opencode/agents/caztor.md`");
       expect(providerSection(read("codex"))).toContain("`AGENTS.md`");
       expect(providerSection(read("antigravity"))).toContain("`.agents/agents/caztor.md`");
+      expect(providerSection(read("pi"))).toMatch(/this text is your system prompt/i);
+    });
+
+    it("say that Pi may load global configuration, that only its file tools are allowed, and to leave .pi/ alone", () => {
+      const section = providerSection(read("pi"));
+      expect(section).toMatch(/global settings/i);
+      expect(section).toMatch(/only file reading, searching and editing tools/i);
+      for (const tool of ["read", "edit", "write", "grep", "find", "ls"]) expect(section).toContain(`\`${tool}\``);
+      expect(section).toMatch(/stops the turn/i);
+      expect(section).toContain("`.pi/`");
     });
 
     it("say that Antigravity may load global configuration, and that only the file tools are allowed", () => {
@@ -368,6 +388,7 @@ describe("agent definitions", () => {
       expect(providerSection(read("opencode"))).toMatch(/denied/i);
       expect(providerSection(read("codex"))).toMatch(/may edit the user's own text/i);
       expect(providerSection(read("antigravity"))).toMatch(/cannot run commands|must not run commands/i);
+      expect(providerSection(read("pi"))).toMatch(/cannot run commands/i);
     });
 
     it("make no claim about model quality or benchmarks", () => {

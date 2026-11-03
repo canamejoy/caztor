@@ -8,7 +8,7 @@ Per-provider authentication mode (`account` or `api`), a write-only credential s
 
 ### Requirement: Auth mode per provider
 
-Each provider MUST have an auth mode of `account` or `api`, chosen by the user and persisted per project. When no mode is stored for a provider (existing or new projects), the effective mode MUST be `account`. Antigravity MUST support `account` only.
+Each provider MUST have an auth mode of `account` or `api`, chosen by the user and persisted per project. When no mode is stored for a provider (existing or new projects), the effective mode MUST be `account`. Antigravity MUST support `account` only. Pi MUST support both.
 
 #### Scenario: Default mode
 
@@ -145,3 +145,19 @@ In `account` mode the system MUST rely on the provider CLI's own login. When no 
 - WHEN a turn runs and authentication fails
 - THEN the chat shows a readable error and a login hint
 - AND no stored key is used as a fallback
+
+### Requirement: Pi keys per vendor
+
+Pi's API keys MUST be kept per vendor in slots named `pi:<vendor>`, the vendor taken from the `provider/` prefix of the chosen model, for the vendors Caztor can map to Pi's environment variables (`anthropic`, `openai`, `google`, `openrouter`, `groq`, `xai`, `mistral`, `deepseek`, `cerebras`, `opencode`). In `api` mode a turn MUST give the key to the child only as that vendor's environment variable, never as `--api-key` or another argument, and MUST point Pi's agent folder at an empty one inside `.caztor`, so a saved login cannot win over the key. Without a model there is no vendor, so `api` mode MUST need a model.
+
+#### Scenario: Key routed by vendor
+
+- GIVEN Pi in `api` mode with the model `anthropic/claude-sonnet-4-5` and a key in `pi:anthropic`
+- WHEN a turn starts
+- THEN `ANTHROPIC_API_KEY` holds that key, no other vendor variable is set, and the key is in no argument
+
+#### Scenario: No model in api mode
+
+- GIVEN Pi in `api` mode and no model
+- WHEN a turn is requested
+- THEN no process starts and the turn ends with `model_required`

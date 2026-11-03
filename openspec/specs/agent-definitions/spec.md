@@ -8,8 +8,8 @@ One agent definition per provider, specialized in academic paper writing, provis
 
 ### Requirement: One definition per provider
 
-The system MUST ship exactly one `.md` agent definition for each of `opencode`, `claude`, `codex`, `antigravity`, describing that provider's strengths and characteristics and specializing in academic paper writing.
-(Previously: three providers, without `antigravity`)
+The system MUST ship exactly one `.md` agent definition for each of `opencode`, `claude`, `codex`, `antigravity`, `pi`, describing that provider's strengths and characteristics and specializing in academic paper writing.
+(Previously: four providers, without `pi`)
 
 #### Scenario: Definitions present
 
@@ -187,3 +187,13 @@ The Antigravity definition MUST be provisioned at `.agents/agents/caztor.md`, MU
 - GIVEN the user edited `.agents/agents/caztor.md`
 - WHEN a turn starts for Antigravity
 - THEN the file is left unchanged and reported as skipped
+
+### Requirement: Pi definition
+
+Pi reads no agent files, so its definition MUST be plain Markdown, provisioned at `.caztor/agents/pi.md` and passed to Pi as its system prompt. It MUST name Pi's file tools, MUST apply the shared academic-writing section and guide pointer, and MUST tell the agent to leave the project's `.pi/` alone. Provisioning MUST follow the same idempotence, skip-if-modified and removal rules as the other definitions, and MUST never write into `.pi/`.
+
+#### Scenario: Provisioned for Pi
+
+- GIVEN a project without definitions
+- WHEN a turn starts for Pi
+- THEN only `.caztor/agents/pi.md` is written, plus the shared guides, and no `.pi/` folder appears

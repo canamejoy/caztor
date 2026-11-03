@@ -1,4 +1,4 @@
-import { authModeOf, credentialSlot, loginHintOf, parseAuthMode, parseModel, PROVIDER_IDS, providerSlots } from "@caztor/core";
+import { authModeOf, credentialSlot, loginHintOf, parseAuthMode, parseModel, PROVIDER_IDS, providerSlots, slotLabel } from "@caztor/core";
 import type { CredentialStatus, ProjectConfigFinding, ProjectState, ProviderId, ProviderLogin, ProviderStatus } from "@caztor/core";
 import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
@@ -6,7 +6,7 @@ import { errorResponse, isRecord, readJson } from "../http.ts";
 
 const isProvider = (value: unknown): value is ProviderId => typeof value === "string" && (PROVIDER_IDS as readonly string[]).includes(value);
 
-const UNKNOWN_PROVIDER = "The provider must be claude, opencode or codex.";
+const UNKNOWN_PROVIDER = "The provider must be claude, opencode, codex, antigravity or pi.";
 
 function unavailable(provider: ProviderId, reason: string): ProviderStatus {
   return { provider, installed: false, unavailableReason: reason, requiresModel: false };
@@ -175,7 +175,7 @@ export function providerRoutes(app: Hono, deps: ApiDeps): void {
         // Without a vendor the key cannot be told apart yet, so the switch waits for a model; a vendor with no key route never works.
         return errorResponse(c, slot.error.code === "vendor_required" ? 409 : 400, slot.error.code === "vendor_required" ? "api_key_missing" : "mode_unsupported", slot.error.message);
       }
-      const label = slot.value.startsWith("opencode:") ? `opencode (${slot.value.slice("opencode:".length)})` : id;
+      const label = slotLabel(slot.value);
       const missing = () => errorResponse(c, 409, "api_key_missing", `No API key is stored for ${label}. Add one first, then switch.`);
       if (deps.credentials === undefined) return missing();
       const found = await deps.credentials.status(slot.value);

@@ -4,7 +4,7 @@ import type { Context, Hono } from "hono";
 import type { ApiDeps } from "../deps.ts";
 import { errorResponse, isRecord, readJson } from "../http.ts";
 
-const UNKNOWN_SLOT = "That is not a key slot Caztor knows. Use claude, codex or opencode:<provider>.";
+const UNKNOWN_SLOT = "That is not a key slot Caztor knows. Use claude, codex, opencode:<provider> or pi:<provider>.";
 
 /** The slot named in the path, or null when it is not a known one (also for an undecodable path). */
 function slotParam(c: Context): string | null {

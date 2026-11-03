@@ -247,3 +247,40 @@ describe("the chat in api mode", () => {
     expect(h.runners.claude.requests.map((request) => request.authMode)).toEqual(["account"]);
   });
 });
+
+describe("Pi signs in with its account or a per-vendor key", () => {
+  const ANTHROPIC_KEY = "sk-ant-pi-key-7777bbbb";
+
+  it("offers both modes, one key slot per vendor, and the pi login hint", async () => {
+    const h = setup();
+    const pi = authOf(await listing(await h.call("GET", "/api/providers")), "pi");
+    expect(pi).toMatchObject({ mode: "account", modes: ["account", "api"], slot: null, apiReady: false, loginHint: "Sign in with Pi: run `pi`, then `/login`." });
+    expect(pi.slotProblem).toBe("Choose a Pi model written as provider/model, so Caztor knows which key to use.");
+    expect(pi.keys.map((key) => key.slot)).toContain("pi:anthropic");
+  });
+
+  it("stores a key under pi:<vendor>, names the slot from the model, and switches to api mode", async () => {
+    const h = setup();
+    expect((await h.call("PUT", "/api/credentials/pi:anthropic", { body: { key: ANTHROPIC_KEY } })).status).toBe(200);
+    await h.call("PUT", "/api/providers/pi/model", { body: { model: "anthropic/claude-sonnet-4-5" } });
+    const text = await (await h.call("GET", "/api/providers")).text();
+    expect(text).not.toContain(ANTHROPIC_KEY);
+    const pi = authOf(JSON.parse(text) as Listing, "pi");
+    expect(pi).toMatchObject({ slot: "pi:anthropic", apiReady: true });
+    expect((await h.call("PUT", "/api/providers/pi/auth-mode", { body: { mode: "api" } })).status).toBe(200);
+    expect((await h.deps.state.load()).authModes).toEqual({ pi: "api" });
+  });
+
+  it("refuses api mode without a key for the model's vendor, naming it", async () => {
+    const h = setup();
+    await h.call("PUT", "/api/providers/pi/model", { body: { model: "openai/gpt-5.5" } });
+    const response = await h.call("PUT", "/api/providers/pi/auth-mode", { body: { mode: "api" } });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "api_key_missing", message: "No API key is stored for Pi (openai). Add one first, then switch." });
+  });
+
+  it("refuses an unknown vendor slot", async () => {
+    const h = setup();
+    expect((await h.call("PUT", "/api/credentials/pi:nowhere", { body: { key: KEY } })).status).toBe(404);
+  });
+});

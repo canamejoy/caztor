@@ -18,7 +18,7 @@ The chat MUST present messages in a designed UI consistent with the page and MUS
 
 ### Requirement: Provider header
 
-The panel MUST show the active provider's CLI logo at its top, with a text fallback when the logo is unavailable. This applies to Antigravity as well. Logo assets MUST be the vendors' official, unmodified assets, and their origin MUST be recorded in a notice file. The provider name in text is shown only when the logo is unavailable.
+The panel MUST show the active provider's CLI logo at its top, with a text fallback when the logo is unavailable. This applies to Antigravity and Pi as well. Logo assets MUST be the vendors' official, unmodified assets, and their origin MUST be recorded in a notice file. The provider name in text is shown only when the logo is unavailable.
 (Previously: did not name Antigravity)
 
 #### Scenario: Logo shown
@@ -201,10 +201,26 @@ In `account` mode the chat MUST show a hint naming how to sign in to the provide
 
 ### Requirement: Partial-isolation notice
 
-When Antigravity is active, the chat MUST show a permanent notice that its global configuration may be loaded and that isolation is partial.
+When Antigravity or Pi is active, the chat MUST show a permanent notice that its global configuration may be loaded and that isolation is partial.
 
 #### Scenario: Notice visible
 
 - GIVEN Antigravity is active
 - WHEN the chat renders
 - THEN the partial-isolation notice is visible and cannot be dismissed permanently
+
+### Requirement: More providers dropdown
+
+The selector MUST show Claude Code, opencode, Codex and Antigravity as radio buttons, and every other provider (Pi, and any later one) in an accessible "More providers" dropdown next to them. When an extra provider is active, the dropdown MUST show it as selected and no radio is checked. The arrow keys MUST move only among the radio buttons. Pi has no logo in the repository, so its name is shown as text.
+
+#### Scenario: Choosing Pi
+
+- GIVEN Claude Code is active
+- WHEN the user picks Pi in the dropdown
+- THEN Pi becomes the active provider
+
+#### Scenario: Pi active
+
+- GIVEN Pi is active
+- WHEN the selector renders
+- THEN the dropdown shows Pi and no radio is checked

@@ -18,6 +18,8 @@ export const OPENCODE_V1 =
 export const ANTIGRAVITY_V1 =
   "---\nname: caztor\ndescription: Test antigravity agent\ntools: [view_file, list_dir, replace_file_content]\ncommandExecutionPolicy: off\nmodel: inherit\n---\n\nAntigravity prompt.\n";
 export const ANTIGRAVITY_V2 = ANTIGRAVITY_V1.replace("Antigravity prompt.", "Antigravity prompt, second.");
+export const PI_V1 = "# Test Pi agent\n\nPi system prompt, first version.\n";
+export const PI_V2 = "# Test Pi agent\n\nPi system prompt, second version.\n";
 export const CODEX_V1 = "# Test agent\n\nCodex instructions, first version.\n";
 export const CODEX_V2 = "# Test agent\n\nCodex instructions, second version.\n";
 
@@ -28,12 +30,12 @@ export async function setupProvisioner(create: () => Sandbox, options: { hooks?:
   await box.fs.mkdir(project, { recursive: true });
   await box.fs.mkdir(agentsDir, { recursive: true });
   const fs = options.hooks === undefined ? box.fs : hooked(box.fs, options.hooks);
-  const canonical: Record<ProviderId, string> = { claude: CLAUDE_V1, opencode: OPENCODE_V1, codex: CODEX_V1, antigravity: ANTIGRAVITY_V1 };
+  const canonical: Record<ProviderId, string> = { claude: CLAUDE_V1, opencode: OPENCODE_V1, codex: CODEX_V1, antigravity: ANTIGRAVITY_V1, pi: PI_V1 };
   const publish = async (provider: ProviderId, text: string) => {
     canonical[provider] = text;
     await box.fs.writeFile(`${agentsDir}/${provider}.md`, encode(text));
   };
-  for (const provider of ["claude", "opencode", "codex", "antigravity"] as const) await publish(provider, canonical[provider]);
+  for (const provider of ["claude", "opencode", "codex", "antigravity", "pi"] as const) await publish(provider, canonical[provider]);
 
   const state = createStateStore({ fs, root: project });
   const store = createProjectStore({ fs, root: project, agentsMdCreatedByCaztor: createAgentsMdVisibility({ fs, root: project, state }) });

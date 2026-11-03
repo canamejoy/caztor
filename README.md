@@ -64,6 +64,7 @@ Pick a provider in the chat header. Caztor starts the assistant's own command-li
 | opencode (`opencode`) | Tested with 1.19.0. A model is **required**, written `provider/model`, for example `openai/gpt-5.6-terra`. Some models are rejected for ChatGPT-account sign-ins; the chat then says the model is not available and asks you to choose another. |
 | Codex (`codex`) | **Built from documentation and untested**: `codex` was not installed during development, so its command line and output parsing come from published documentation and fixtures that are labelled as such. It runs without a model flag. Run the opt-in check below before relying on it. |
 | Antigravity (`agy`) | Tested with 1.4.12 and Gemini 3.8 Flash. Signs in with your Google account only. The model is optional and the list comes from `agy models`. Runs with [partial isolation](#antigravity-partial-isolation). |
+| Pi (`pi`) | Built for 1.4.0 from its documentation; no real turn was run during development. Chosen from the **More providers** dropdown next to the four logos. Signs in with Pi's own login or with a per-vendor API key. The model is optional in account mode and written `provider/model`, for example `anthropic/claude-sonnet-4-5`; the list comes from `pi --list-models`, which shows only the providers you are signed in to. Runs with [partial isolation](#pi-partial-isolation). |
 
 Each provider's availability, version and (for opencode) model list are detected when the page opens; the header has a re-check action.
 
@@ -80,6 +81,9 @@ Each provider signs in with your subscription (**Account**) or with a key (**API
 | Claude Pro or Max | Claude Code in account mode |
 | ChatGPT | opencode in account mode, with a model your plan accepts. Accepted models vary: `openai/gpt-5.5` was rejected in October 2026 and `openai/gpt-5.6-terra` worked |
 | Google | Antigravity, account mode only |
+| Any provider Pi can sign in to | Pi in account mode (run `pi`, then `/login`) |
+
+Pi in API key mode keeps one key per vendor (`pi:anthropic`, `pi:openai`, `pi:google`, `pi:openrouter`, `pi:groq`, `pi:xai`, `pi:mistral`, `pi:deepseek`, `pi:cerebras`, `pi:opencode`), so it needs a model written `provider/model` to know which key to use. The key reaches Pi only as that vendor's environment variable, never on the command line, and Pi then runs with an empty agent folder (`.caztor/pi-agent-api`), so a saved login cannot win over the key.
 
 Keys are stored in `$XDG_CONFIG_HOME/caztor/credentials.json` (or `~/.config/caztor/credentials.json`), mode 0600 in a 0700 folder, outside the project. The browser can set or delete a key but never read it back; it sees only whether one is set and its last four characters. A key reaches only the provider and vendor it belongs to.
 
@@ -105,15 +109,24 @@ Antigravity cannot be isolated like the other providers, and the chat says so fo
 - A file under `.agents/` other than Caztor's definition blocks the chat until you review and trust it.
 - A tool that `agy` denies still ends the turn in success; Caztor shows a warning naming it.
 
+### Pi: partial isolation
+
+Pi turns off everything it would load from the project (its `.pi/` folder, extensions, skills, prompt templates, themes, MCP servers and `AGENTS.md` or `CLAUDE.md` context files), runs offline from its own update checks, and gets only the tools `read`, `edit`, `write`, `grep`, `find` and `ls`. It is still partly isolated, and the chat says so for as long as it is active:
+
+- In account mode your global Pi settings and sign-in in `~/.pi/agent/` load, and no flag turns them off.
+- Caztor stops the turn when any other tool appears, for example `bash` or an MCP tool, but **that tool may already have started**.
+- Pi's sessions are kept in the project, under `.caztor/pi-sessions`. The project's `.pi/` folder belongs to PaperSmith and Caztor never writes to it, so Pi needs no trust step.
+
 ### Agent definitions
 
-The assistant's instructions live in the repository's `agents/` folder (`claude.md`, `opencode.md`, `codex.md`). Before the first turn of a provider, Caztor copies the matching file into your project:
+The assistant's instructions live in the repository's `agents/` folder (`claude.md`, `opencode.md`, `codex.md`, `antigravity.md`, `pi.md`). Before the first turn of a provider, Caztor copies the matching file into your project:
 
 | Provider | Written to | Ownership |
 |---|---|---|
 | Claude Code | `.claude/agents/caztor.md` | The whole file |
 | opencode | `.opencode/agents/caztor.md` | The whole file |
 | Codex | `AGENTS.md` | Only a block between `<!-- caztor:agent:begin -->` and `<!-- caztor:agent:end -->`; the rest of your file is untouched |
+| Pi | `.caztor/agents/pi.md` | The whole file. Pi has no agent files, so this is passed as its system prompt (`--system-prompt`) |
 
 A file you edited yourself is never overwritten (the chat offers a "Replace" action). Deleting the files, or the marked block, removes Caztor's instructions again. These folders are hidden from the file tree and left out of snapshots. opencode also installs its own plugin package (about 62 MB) into `.caztor/opencode-xdg` and into the project's `.opencode/`; both stay hidden and outside snapshots, and neither is a reason to ask for trust (see below). Caztor creates `.caztor/opencode-xdg` itself, readable only by you, and refuses to start opencode if it or `.caztor` is a symbolic link.
 
@@ -152,6 +165,7 @@ Caztor does not claim to be a sandbox. Open only projects you trust. The first-u
 - **Codex can run commands** on your computer, inside its own sandbox (`--sandbox workspace-write`). Caztor cannot turn this off. Claude Code and opencode are restricted to file tools.
 - Claude Code writes session transcripts under `~/.claude/projects` (see above).
 - **Antigravity is only partly isolated** and may start a disallowed tool before Caztor stops the turn (see above).
+- **Pi is only partly isolated**: its global settings and sign-in load, and it may start a disallowed tool before Caztor stops the turn (see above).
 
 ## Opt-in compile sandbox
 
@@ -186,6 +200,7 @@ Opt-in checks use real programs. They are skipped unless the variable is set:
 | add `CAZTOR_REAL_OPENCODE=1` | opencode detection. With `CAZTOR_REAL_OPENCODE_TURNS=1` and `CAZTOR_REAL_OPENCODE_MODEL=provider/model` it runs real turns. **Spends tokens.** |
 | add `CAZTOR_REAL_CODEX=1` | Checks every flag Caztor passes against `codex exec --help`. Spends nothing. |
 | add `CAZTOR_REAL_AGY=1` | Antigravity detection, which is free. With `CAZTOR_REAL_AGY_TURNS=1`, one real turn. **Spends quota.** |
+| add `CAZTOR_REAL_PI=1` | Pi detection only (`pi --version` and `pi --list-models`). Spends nothing; there is no real Pi turn test. |
 | `CAZTOR_PLAYWRIGHT=/path/to/playwright/index.mjs node e2e/compile.mjs` | Browser checks (also `e2e/dialog.mjs`, `e2e/chat.mjs`); needs the web app built and a Chromium. See `e2e/README.md`. |
 | `CAZTOR_PAPERSMITH_DIR=/path/to/papersmith-ai npx vitest run guides` | Rebuilds the guides from the pinned papersmith-ai commit and compares them byte for byte with the committed ones. Needs a papersmith-ai checkout. |
 

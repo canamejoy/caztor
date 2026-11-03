@@ -82,7 +82,7 @@ const server = await startServer({
   fs: nodeFileSystem,
   listen: nodeListen,
   spawner: recording,
-  ...(real ? {} : { runners: { claude: scripted("claude", true), opencode: scripted("opencode", false), antigravity: scripted("antigravity", false) } }),
+  ...(real ? {} : { runners: { claude: scripted("claude", true), opencode: scripted("opencode", false), antigravity: scripted("antigravity", false), pi: scripted("pi", true) } }),
 });
 console.log(`Caztor is running at ${server.url} for ${server.root}`);
 const stop = () => void server.close().then(() => process.exit(0));

@@ -11,6 +11,7 @@ const HINTS: Record<string, string> = {
   claude: "Sign in with your Claude account: run `claude`, then `/login`.",
   opencode: "Sign in with opencode: run `opencode providers login`.",
   codex: "Sign in with Codex: run `codex login`.",
+  pi: "Sign in with Pi: run `pi`, then `/login`.",
 };
 const KEY = "sk-abcdef1234567890";
 
@@ -251,6 +252,34 @@ describe("the partial isolation notice", () => {
   it("is absent for the other providers", async () => {
     await setup([provider("claude")]);
     expect(notice()).toBeNull();
+  });
+});
+
+describe("Pi in the header", () => {
+  const piAuth = { modes: ["account", "api"] as ProviderAuth["modes"], keys: [{ slot: "pi:anthropic", set: false }], slot: null };
+
+  it("shows its name, both sign-in modes and the pi sign-in hint", async () => {
+    await setup([provider("claude"), provider("pi", piAuth)], "pi");
+    const header = screen.getByRole("group", { name: "Assistant" });
+    expect(within(header).getByText("Pi", { selector: ".provider-logo--large" })).toBeInTheDocument();
+    expect(within(header).getByRole("combobox", { name: "More providers" })).toHaveValue("pi");
+    expect(within(signIn()).getAllByRole("radio")).toHaveLength(2);
+    expect(within(screen.getByTestId("login-hint")).getByText("pi", { selector: "code" })).toBeInTheDocument();
+  });
+
+  it("keeps the Pi isolation notice visible while Pi is active, with no way to dismiss it", async () => {
+    await setup([provider("claude"), provider("pi", piAuth)], "pi");
+    const notice = screen.getByRole("note", { name: "Pi isolation" });
+    expect(notice).toHaveTextContent("~/.pi/agent");
+    expect(within(notice).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("note", { name: "Antigravity isolation" })).toBeNull();
+  });
+
+  it("is chosen from the dropdown", async () => {
+    const { fake } = await setup([provider("claude"), provider("pi", piAuth)], "claude");
+    expect(screen.queryByRole("note", { name: "Pi isolation" })).toBeNull();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "More providers" }), "pi");
+    await waitFor(() => expect(fake.calls).toContain("selectProvider pi"));
   });
 });
 

@@ -6,7 +6,7 @@ import { errorResponse, isRecord, readJson } from "../http.ts";
 import { formatSseEvent, HEARTBEAT_FRAME, HEARTBEAT_MS } from "../sse.ts";
 
 const isProvider = (value: unknown): value is ProviderId => typeof value === "string" && (PROVIDER_IDS as readonly string[]).includes(value);
-const UNKNOWN_PROVIDER = "The provider must be claude, opencode or codex.";
+const UNKNOWN_PROVIDER = "The provider must be claude, opencode, codex, antigravity or pi.";
 const MODES = ["strict", "skip_conflicts", "force"] as const;
 
 const REFUSAL_STATUS: Record<StartRefusal["code"], 400 | 409> = {

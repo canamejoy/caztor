@@ -8,8 +8,8 @@ Selecting and running the `opencode`, `claude` and `codex` CLIs behind one norma
 
 ### Requirement: Provider detection
 
-The system MUST detect which provider CLIs are installed and list `opencode`, `claude`, `codex`, `antigravity` as selectable. An uninstalled provider MUST be shown as unavailable with a clear reason and MUST NOT break the app. Availability in `api` mode MUST depend on a stored key, and in `account` mode on the CLI only.
-(Previously: three providers and no mode-dependent availability)
+The system MUST detect which provider CLIs are installed and list `opencode`, `claude`, `codex`, `antigravity`, `pi` as selectable. An uninstalled provider MUST be shown as unavailable with a clear reason and MUST NOT break the app. Availability in `api` mode MUST depend on a stored key, and in `account` mode on the CLI only.
+(Previously: four providers, without `pi`)
 
 #### Scenario: Codex missing
 
@@ -258,5 +258,71 @@ If Antigravity reports a tool outside the file read and edit set, the turn MUST 
 #### Scenario: Allowed tools only
 
 - GIVEN Antigravity reports only read and edit tools
+- WHEN the turn runs
+- THEN the turn proceeds normally
+
+### Requirement: Pi provider
+
+The system MUST offer Pi (`pi`) as a fifth provider, with Pi's own login (`account`) or a per-vendor API key (`api`), mapped to the normalized event model. It MUST be detected with `pi --version`, and its model list MUST come from `pi --list-models`, run outside the project. When its CLI is not installed or not signed in, it MUST appear unavailable or end the turn with a clear reason. Because `pi --mode json` exits 0 even when the response failed, failure MUST be read from the stream (`message_end.stopReason` and `errorMessage`, and `auto_retry_end`), and the turn MUST end at `agent_settled`.
+
+#### Scenario: Pi listed
+
+- GIVEN `pi` is installed
+- WHEN the selector renders
+- THEN Pi is selectable, with the models someone is signed in to
+
+#### Scenario: Not installed
+
+- GIVEN `pi` is not installed
+- WHEN the selector renders
+- THEN Pi is unavailable with a "not found on the PATH" reason and the others work
+
+#### Scenario: Not signed in
+
+- GIVEN `pi` exits 1 with "No models available"
+- WHEN the turn ends
+- THEN it ends failed with an `auth` error and the hint "Sign in with Pi: run `pi`, then `/login`."
+
+#### Scenario: Failed response with exit 0
+
+- GIVEN Pi reports a response with `stopReason` `error`, or `auto_retry_end` with `success: false`, and exits 0
+- WHEN the turn ends
+- THEN it ends failed with a readable error (`rate_limited` for a rate limit)
+
+#### Scenario: Continuation
+
+- GIVEN a stored Pi session id that is a UUID
+- WHEN the next turn starts
+- THEN it is passed as `--session-id`, with sessions kept under `.caztor/pi-sessions`; otherwise a new UUID is used
+
+### Requirement: Pi partial isolation
+
+Pi MUST run with `-na -ne --no-mcp -ns -np --no-themes -nc --offline`, the tools `read,edit,write,grep,find,ls` only, `mcp__*` excluded, Caztor's system prompt passed as a file with `--system-prompt`, and the prompt after `--`. The child MUST receive only an allowlisted environment plus `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1` and `PI_TELEMETRY=0`. Because Pi's global settings and login still load, the isolation MUST be reported as partial with a permanent notice whenever Pi is active. Caztor MUST NOT write into the project's `.pi/`, and Pi needs no project trust step.
+
+#### Scenario: Turn arguments
+
+- GIVEN any Pi turn
+- WHEN it starts
+- THEN the arguments are those above, and a prompt starting with `-` is never read as an option
+
+#### Scenario: Missing system prompt file
+
+- GIVEN `.caztor/agents/pi.md` is missing or is a link
+- WHEN a turn is requested
+- THEN no process starts and the turn ends with `isolation_failed`
+
+### Requirement: Pi tool guard
+
+If Pi reports a call to a tool outside `read`, `edit`, `write`, `grep`, `find`, `ls`, or a call whose name is missing or changes, the turn MUST be aborted with a readable error and the process terminated.
+
+#### Scenario: bash reported
+
+- GIVEN Pi reports `toolcall_start` for `bash`
+- WHEN the report is received
+- THEN the turn is aborted with `isolation_failed`, the process gets SIGTERM, and no later event is shown
+
+#### Scenario: Allowed tools only
+
+- GIVEN Pi reports only allowed tools
 - WHEN the turn runs
 - THEN the turn proceeds normally

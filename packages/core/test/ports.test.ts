@@ -46,8 +46,8 @@ function describeEvent(event: AgentEvent): string {
 }
 
 describe("runtime constants", () => {
-  it("lists the four providers in a stable order", () => {
-    expect(PROVIDER_IDS).toEqual(["claude", "opencode", "codex", "antigravity"]);
+  it("lists the five providers in a stable order", () => {
+    expect(PROVIDER_IDS).toEqual(["claude", "opencode", "codex", "antigravity", "pi"]);
   });
 
   it("lists every turn error code", () => {
@@ -115,12 +115,12 @@ describe("port shapes", () => {
     expectTypeOf<CompilerPort["compile"]>().parameters.toEqualTypeOf<
       [req: { main: RelPath; stopOnFirstError: boolean; sandboxed?: boolean }, signal: AbortSignal]
     >();
-    expectTypeOf<AgentRunnerPort["provider"]>().toEqualTypeOf<"claude" | "opencode" | "codex" | "antigravity">();
+    expectTypeOf<AgentRunnerPort["provider"]>().toEqualTypeOf<"claude" | "opencode" | "codex" | "antigravity" | "pi">();
     expectTypeOf<SnapshotPort["restore"]>().parameters.toEqualTypeOf<
       [turnId: string, mode: "strict" | "skip_conflicts" | "force"]
     >();
     expectTypeOf<StatePort["update"]>().parameters.toEqualTypeOf<[patch: Partial<ProjectState>]>();
-    expectTypeOf<ProvisionerPort["ensure"]>().parameter(0).toEqualTypeOf<"claude" | "opencode" | "codex" | "antigravity">();
+    expectTypeOf<ProvisionerPort["ensure"]>().parameter(0).toEqualTypeOf<"claude" | "opencode" | "codex" | "antigravity" | "pi">();
     expectTypeOf<ProvisionerPort["ensure"]>().parameter(1).toEqualTypeOf<{ replace: boolean } | undefined>();
   });
 

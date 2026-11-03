@@ -24,11 +24,19 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
   claude: { id: "claude", name: "Claude Code", command: "claude", logo: { light: claudeLogo } },
   codex: { id: "codex", name: "Codex", command: "codex", logo: { light: codexLogo } },
   antigravity: { id: "antigravity", name: "Antigravity", command: "agy", logo: { light: antigravityLogo } },
+  pi: { id: "pi", name: "Pi", command: "pi", logo: null },
 };
 
-/** The order the providers are listed in the selector. */
+/** The main providers, in the order the selector shows them as radio buttons. */
 export const PROVIDER_ORDER: readonly ProviderId[] = ["opencode", "claude", "codex", "antigravity"];
+
+/** The other providers, offered in the selector's "More providers" dropdown, in this order. */
+export const EXTRA_PROVIDER_ORDER: readonly ProviderId[] = ["pi"];
 
 /** Shown for as long as Antigravity is the active provider. */
 export const ANTIGRAVITY_ISOLATION_NOTICE =
   "Partial isolation: settings and MCP servers in ~/.gemini may load, and your prompts are stored there. Caztor stops a disallowed tool, but it may already have started.";
+
+/** Shown for as long as Pi is the active provider. */
+export const PI_ISOLATION_NOTICE =
+  "Partial isolation: your global Pi settings and sign-in in ~/.pi/agent still load. Caztor stops a disallowed tool, but it may already have started.";
