@@ -297,7 +297,7 @@ The system MUST offer Pi (`pi`) as a fifth provider, with Pi's own login (`accou
 
 ### Requirement: Pi partial isolation
 
-Pi MUST run with `-na -ne --no-mcp -ns -np --no-themes -nc --offline`, the tools `read,edit,write,grep,find,ls` only, `mcp__*` excluded, Caztor's system prompt passed as a file with `--system-prompt`, and the prompt after `--`. The child MUST receive only an allowlisted environment plus `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1` and `PI_TELEMETRY=0`. Because Pi's global settings and login still load, the isolation MUST be reported as partial with a permanent notice whenever Pi is active. Caztor MUST NOT write into the project's `.pi/`, and Pi needs no project trust step.
+Pi MUST run with `-na -ne --no-mcp -ns -np --no-themes -nc --offline`, the tools `read,edit,write,grep,find,ls` only, `mcp__*` excluded, Caztor's system prompt passed as a file with `--system-prompt`, and the prompt on stdin, because Pi reads an argument starting with `@` as a file even after `--`. The child MUST receive only an allowlisted environment plus `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1` and `PI_TELEMETRY=0`. Because Pi's global settings and login still load, the isolation MUST be reported as partial with a permanent notice whenever Pi is active. Caztor MUST NOT write into the project's `.pi/`, and Pi needs no project trust step.
 
 #### Scenario: Turn arguments
 
