@@ -47,10 +47,15 @@ export const CLAUDE_ACCOUNT_NAMES: readonly string[] = ["CLAUDE_CODE_OAUTH_TOKEN
  * and neither the OAuth token nor the server's Anthropic variables.
  */
 /**
- * Claude Code has no command that lists its models. These are the aliases its `--help` names, each always the latest
- * model of its family; a full model name can still be set with `/model <name>`.
+ * Claude Code has no command that lists its models. The list is the aliases its `--help` names, each always the latest
+ * model of its family, then the full names of the current and recent models, as Claude Code 2.1.317 knows them. A model
+ * the account cannot use fails its turn as an unavailable model; any other name can still be set with `/model <name>`.
  */
-export const CLAUDE_MODEL_ALIASES = ["fable", "opus", "sonnet"] as const;
+export const CLAUDE_MODELS = [
+  "fable", "opus", "sonnet",
+  "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+  "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5",
+] as const;
 
 export function buildClaudeEnv(parent: Readonly<Record<string, string | undefined>>, mode: AuthMode = "account", key?: string): Record<string, string> {
   const env: Record<string, string> = {};
@@ -217,7 +222,7 @@ export function createClaudeRunner(options: ClaudeRunnerOptions): AgentRunnerPor
         installed: true,
         version: version.join("."),
         requiresModel: false,
-        models: [...CLAUDE_MODEL_ALIASES],
+        models: [...CLAUDE_MODELS],
         ...(isOlder(version, CLAUDE_TESTED_VERSION) ? { versionWarning: `Caztor was tested with Claude Code ${CLAUDE_TESTED_VERSION} or newer; this version may behave differently.` } : {}),
       };
     },

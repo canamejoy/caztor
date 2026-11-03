@@ -9,6 +9,7 @@ import {
   createClaudeRunner,
   STOP_ESCALATION_MS,
   type ClaudeRunnerOptions,
+  CLAUDE_MODELS,
 } from "../../../src/providers/claude/runner.ts";
 import { resolveBinary } from "../../../src/providers/resolve-binary.ts";
 import { FakeClock } from "../../fakes/fake-clock.ts";
@@ -397,7 +398,8 @@ describe("detection", () => {
 
   it("reports the version from claude --version", async () => {
     const { t, status } = await probe({ stdout: ["2.1.304 (Claude Code)\n"], exit: ok });
-    expect(status).toEqual({ provider: "claude", installed: true, version: "2.1.304", requiresModel: false, models: ["fable", "opus", "sonnet"] });
+    expect(status).toEqual({ provider: "claude", installed: true, version: "2.1.304", requiresModel: false, models: [...CLAUDE_MODELS] });
+    expect(CLAUDE_MODELS).toEqual(["fable", "opus", "sonnet", "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5"]);
     expect(t.spawner.calls[0]).toMatchObject({ file: BINARY, args: ["--version"], cwd: ROOT });
     expect(CLAUDE_TESTED_VERSION).toBe("2.1.296");
   });
