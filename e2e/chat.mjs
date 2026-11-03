@@ -330,7 +330,7 @@ try {
     const piIsolation = page.getByRole("note", { name: "Pi isolation" });
     await piIsolation.waitFor({ timeout: 10000 });
     check("the Pi notice names ~/.pi/agent and offers no way to dismiss it", (await piIsolation.innerText()).includes("~/.pi/agent") && (await piIsolation.getByRole("button").count()) === 0);
-    check("the dropdown shows Pi as selected and no radio is checked", (await more.inputValue()) === "pi" && (await assistant.locator('[role="radio"][aria-checked="true"]').count()) === 0);
+    check("the dropdown shows Pi as selected and no radio is checked", (await more.inputValue()) === "pi" && (await assistant.getByRole("radiogroup", { name: "Provider" }).locator('[role="radio"][aria-checked="true"]').count()) === 0);
     await page.reload({ waitUntil: "load" });
     await piIsolation.waitFor({ timeout: 10000 });
     check("Pi is still selected after a reload", (await assistant.getByRole("combobox", { name: "More providers" }).inputValue()) === "pi");
