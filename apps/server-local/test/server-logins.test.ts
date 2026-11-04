@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { nodeFileSystem } from "@caztor/adapters-local";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FetchHandler, Listener, ListenFn } from "../src/listen.ts";
 import { startServer } from "../src/server.ts";
 import { parseFrames } from "./routes/chat-support.ts";
@@ -137,8 +137,8 @@ describe("collaborators in the running server", () => {
     expect(spawned.cwd).not.toBe(t.project);
     expect(spawned.cwd).toMatch(/\/caztor-login-[^/]+$/);
     expect(spawned.env).toMatchObject({ HOME: t.home, CLAUDE_CODE_OAUTH_TOKEN: "host-oauth" });
-    await flush();
-    expect(existsSync(spawned.cwd)).toBe(false);
+    // The folder is removed when the session ends; that is not awaited by the request, so wait for it.
+    await vi.waitFor(() => expect(existsSync(spawned.cwd)).toBe(false));
     expect(((await (await t.host("/api/logins/codex")).json()) as { login: unknown }).login).toMatchObject({ state: "signed_in", code: "XZIF-17WOH" });
     await t.server.close();
   });

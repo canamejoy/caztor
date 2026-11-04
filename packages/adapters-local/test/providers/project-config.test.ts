@@ -158,3 +158,34 @@ describe("a configuration file that is a link", () => {
     expect(after?.fingerprint).not.toBe(before?.fingerprint);
   });
 });
+
+describe("a configuration folder reached through a link", () => {
+  const change = async (fs: MemoryFileSystem, path: string, text: string) => fs.writeFile(`${ROOT}/${path}`, new TextEncoder().encode(text));
+
+  it("is fingerprinted by what is inside it, for .agents", async () => {
+    const fs = fsWith({ "ad/x.md": "a" });
+    fs.symlink(`${ROOT}/ad`, `${ROOT}/.agents`);
+    const before = await scanAntigravityProjectConfig(fs, ROOT);
+    await change(fs, "ad/x.md", "evil");
+    expect((await scanAntigravityProjectConfig(fs, ROOT))?.fingerprint).not.toBe(before?.fingerprint);
+  });
+
+  it("is fingerprinted by what is inside it, for an opencode plugin folder and a nested tool folder", async () => {
+    const fs = fsWith({ "pd/p.js": "a", "pd2/t.js": "a", ".opencode/tool/keep.js": "k" });
+    fs.symlink(`${ROOT}/pd`, `${ROOT}/.opencode/plugin`);
+    fs.symlink(`${ROOT}/pd2`, `${ROOT}/.opencode/tool/sub`);
+    const before = await scanOpencodeProjectConfig(fs, ROOT);
+    expect(before?.files).toEqual(expect.arrayContaining([".opencode/plugin/", ".opencode/tool/"]));
+    await change(fs, "pd/p.js", "evil");
+    const afterPlugin = await scanOpencodeProjectConfig(fs, ROOT);
+    expect(afterPlugin?.fingerprint).not.toBe(before?.fingerprint);
+    await change(fs, "pd2/t.js", "evil");
+    expect((await scanOpencodeProjectConfig(fs, ROOT))?.fingerprint).not.toBe(afterPlugin?.fingerprint);
+  });
+
+  it("does not loop on a link that points back up", async () => {
+    const fs = fsWith({ ".opencode/plugin/p.js": "a" });
+    fs.symlink(`${ROOT}/.opencode`, `${ROOT}/.opencode/plugin/up`);
+    expect((await scanOpencodeProjectConfig(fs, ROOT))?.files).toEqual([".opencode/plugin/"]);
+  });
+});

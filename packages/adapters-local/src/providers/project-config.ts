@@ -59,19 +59,30 @@ async function read(fs: FileSystem, path: string): Promise<Uint8Array | null> {
   }
 }
 
-const isFolder = (fs: FileSystem, path: string) => fs.lstat(path).then((stats) => stats.isDirectory(), () => false);
+/** Whether `path` is a folder, also when reached through a link: the CLI follows links, so the trust gate does too. */
+const isFolder = (fs: FileSystem, path: string) => fs.stat(path).then((stats) => stats.isDirectory(), () => false);
 
-/** Every file below `folder` (bounded), as [path, content]. Empty when the folder holds no file. */
+/**
+ * Every file below `folder` (bounded), as [path, content]. Links to folders are followed, each real folder once, so a
+ * change behind a link changes the fingerprint; the link itself is recorded with where it points.
+ */
 async function filesBelow(fs: FileSystem, folder: string): Promise<Array<[string, Uint8Array]>> {
   const found: Array<[string, Uint8Array]> = [];
+  const seen = new Set<string>();
   const queue = [folder];
   while (queue.length > 0 && found.length < MAX_FOLDER_ENTRIES) {
     const dir = queue.shift()!;
+    const real = await fs.realpath(dir).catch(() => dir);
+    if (seen.has(real)) continue;
+    seen.add(real);
     const entries = await fs.readdir(dir).catch(() => []);
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const path = `${dir}/${entry.name}`;
       if (entry.isDirectory()) queue.push(path);
-      else found.push([path, (await read(fs, path)) ?? new Uint8Array()]);
+      else if (entry.isSymbolicLink() && (await isFolder(fs, path))) {
+        found.push([path, encoder.encode(`link:${await fs.realpath(path).catch(() => "?")}`)]);
+        queue.push(path);
+      } else found.push([path, (await read(fs, path)) ?? new Uint8Array()]);
     }
   }
   return found;
@@ -162,6 +173,11 @@ export async function scanAntigravityProjectConfig(fs: FileSystem, root: string)
   const folder = `${base}/.agents`;
   const stats = await fs.lstat(folder).catch(() => null);
   if (stats === null) return null;
+  if (stats.isSymbolicLink() && (await isFolder(fs, folder))) {
+    // A linked folder counts with everything Antigravity would read through it.
+    const inside = (await filesBelow(fs, folder)).map(([path, bytes]): [string, Uint8Array] => [path.slice(base.length + 1), bytes]);
+    return { files: [".agents"], fingerprint: await fingerprintOf([[".agents", await readLinkMarker(fs, folder)], ...inside]) };
+  }
   if (stats.isSymbolicLink() || !stats.isDirectory()) return { files: [".agents"], fingerprint: await fingerprintOf([[".agents", await readLinkMarker(fs, folder)]]) };
   const files: string[] = [];
   const parts: Array<[string, Uint8Array]> = [];
