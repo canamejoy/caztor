@@ -53,6 +53,8 @@ function isApiPath(path: string): boolean {
 }
 
 const PROJECT_HEADER = "x-caztor-project";
+/** An invite link: the only page that takes a POST. */
+const INVITE_PATH = /^\/invite\/[^/]+$/;
 
 function reject(status: 401 | 403 | 405 | 413 | 415 | 429, error: string): Response {
   return Response.json({ error }, { status });
@@ -103,9 +105,13 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
     return async (c, next) => (isApiPath(c.req.path) ? handler(c, next) : next());
   };
 
-  /** Outside the API only pages and assets exist, so nothing but reads may reach a handler. */
+  /**
+   * Outside the API only pages and assets exist, so nothing but reads may reach a handler. The one exception is the
+   * access key an invite's sign-in page posts back to its own link; the Origin check above has already run for it.
+   */
   const readOnlyOutsideApi: MiddlewareHandler = async (c, next) => {
-    if (!isApiPath(c.req.path) && !SAFE_METHODS.has(c.req.method)) return reject(405, "method_not_allowed");
+    const signIn = c.req.method === "POST" && INVITE_PATH.test(c.req.path);
+    if (!isApiPath(c.req.path) && !SAFE_METHODS.has(c.req.method) && !signIn) return reject(405, "method_not_allowed");
     await next();
   };
 

@@ -30,13 +30,35 @@ export interface SessionUser {
   role: "host" | "collaborator";
 }
 
+/** One access key of a collaborator, never the key itself. */
+export interface CollaboratorKey {
+  /** The id in the invite link. */
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  /** `locked` took 10 wrong keys; `old` is a one-time link of the first version, which no longer works. */
+  status: "active" | "expired" | "locked" | "old";
+  failures: number;
+  /** Browsers signed in with this key now. */
+  sessions: number;
+}
+
 /** A person the host invited. No secret is ever part of it. */
 export interface Collaborator extends SessionUser {
   createdAt: number;
   /** How many browsers are signed in as this person. */
   sessions: number;
-  /** Invites not used yet. */
-  pendingInvites: number;
+  /** Their access keys, oldest first. */
+  invites: CollaboratorKey[];
+}
+
+/** A new invite: the link opens a sign-in page, the key is shown this once. */
+export interface CollaboratorInvite {
+  user: Collaborator;
+  link: string;
+  key: string;
+  inviteId: string;
+  expiresAt: number;
 }
 
 export interface Session {
@@ -178,8 +200,10 @@ export interface ApiClient {
   getSession(): Promise<Session>;
   /** Host only: the collaborators. */
   listCollaborators(): Promise<Collaborator[]>;
-  /** Host only: a one-time invite link for a person, valid for 7 days. */
-  inviteCollaborator(name: string): Promise<{ user: Collaborator; link: string; expiresAt: number }>;
+  /** Host only: an invite link and access key for a person, lasting `minutes` (10 minutes to 365 days). */
+  inviteCollaborator(name: string, minutes: number): Promise<CollaboratorInvite>;
+  /** Host only: ends one access key and the browsers signed in with it. */
+  revokeCollaboratorKey(id: string): Promise<void>;
   /** Host only: removes a collaborator and signs out every browser of theirs. */
   revokeCollaborator(id: string): Promise<void>;
   listProjects(): Promise<ProjectEntry[]>;

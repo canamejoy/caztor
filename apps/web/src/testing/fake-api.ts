@@ -27,6 +27,8 @@ export interface FakeApiInit {
   collaborators?: Collaborator[];
   /** The readable message an invite is refused with. */
   inviteError?: string;
+  /** The clock new invites count their expiry from. */
+  now?: number;
 }
 
 /** The chat side of the fake, driven by hand: a test decides which events a turn sends and when its stream ends or drops. */
@@ -255,19 +257,26 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
   const api: ApiClient = {
     async listCollaborators() {
       await begin("listCollaborators");
-      return collaborators.map((entry) => ({ ...entry }));
+      return collaborators.map((entry) => structuredClone(entry));
     },
-    async inviteCollaborator(name) {
-      await begin(`inviteCollaborator ${name}`);
+    async inviteCollaborator(name, minutes) {
+      await begin(`inviteCollaborator ${name} ${minutes}`);
       if (init.inviteError !== undefined) throw apiError("not_exposed", init.inviteError, 409);
       invites += 1;
       let user = collaborators.find((entry) => entry.name === name);
       if (user === undefined) {
-        user = { id: `u${invites}`, name, role: "collaborator", createdAt: 0, sessions: 0, pendingInvites: 0 };
+        user = { id: `u${invites}`, name, role: "collaborator", createdAt: 0, sessions: 0, invites: [] };
         collaborators.push(user);
       }
-      user.pendingInvites += 1;
-      return { user: { ...user }, link: `https://box.ts.net/invite/code${invites}`, expiresAt: 604_800_000 };
+      const now = init.now ?? 0;
+      const inviteId = `invite${invites}`;
+      const expiresAt = now + minutes * 60_000;
+      user.invites.push({ id: inviteId, createdAt: now, expiresAt, status: "active", failures: 0, sessions: 0 });
+      return { user: structuredClone(user), link: `https://box.ts.net/invite/${inviteId}`, key: `ABCDE-FGH23-JKMNP-QRST${invites}`, inviteId, expiresAt };
+    },
+    async revokeCollaboratorKey(id) {
+      await begin(`revokeCollaboratorKey ${id}`);
+      for (const person of collaborators) person.invites = person.invites.filter((entry) => entry.id !== id);
     },
     async revokeCollaborator(id) {
       await begin(`revokeCollaborator ${id}`);

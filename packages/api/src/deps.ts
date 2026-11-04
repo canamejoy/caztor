@@ -45,6 +45,20 @@ export interface ProjectOpenError {
   message: string;
 }
 
+/** One access key of a person, as the host sees it: never the key itself. */
+export interface InviteSummary {
+  /** The id in the invite link. */
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  /** `old` is a one-time link of the first version, which no longer works. */
+  status: "active" | "expired" | "locked" | "old";
+  /** Wrong keys tried so far; the invite locks at 10. */
+  failures: number;
+  /** Browsers signed in with this key now. */
+  sessions: number;
+}
+
 /** A person who may use this server, as the host sees them. No secret is ever part of it. */
 export interface UserSummary {
   id: string;
@@ -52,11 +66,11 @@ export interface UserSummary {
   role: "host" | "collaborator";
   createdAt: number;
   sessions: number;
-  pendingInvites: number;
+  invites: InviteSummary[];
 }
 
 export interface UsersError {
-  code: "invalid_name" | "not_found" | "host_refused" | "not_exposed" | "busy" | "io" | "unsafe" | "corrupt";
+  code: "invalid_name" | "invalid_lifetime" | "not_found" | "host_refused" | "not_exposed" | "busy" | "io" | "unsafe" | "corrupt";
   message: string;
 }
 
@@ -107,17 +121,24 @@ export interface ApiDeps {
     seal(provider: ProviderId, fingerprint: string): Promise<string>;
     holds(provider: ProviderId, fingerprint: string, stored: string | undefined): Promise<boolean>;
   };
-  /** The people who may use this server. Until it is wired, the user routes answer 503 and the one-time links are refused. */
+  /** The people who may use this server. Until it is wired, the user routes answer 503 and every sign-in is refused. */
   users?: {
     list(): Promise<Result<UserSummary[], UsersError>>;
-    /** A one-time invite for a collaborator with this name; `link` is the only place its code appears. */
-    invite(name: string): Promise<Result<{ user: UserSummary; link: string; expiresAt: number }, UsersError>>;
+    /**
+     * An invite for a collaborator with this name, lasting `minutes` (the server's default when absent): a link that
+     * only opens the sign-in page, and an access key returned this once.
+     */
+    invite(name: string, minutes?: number): Promise<Result<{ user: UserSummary; link: string; key: string; inviteId: string; expiresAt: number }, UsersError>>;
+    /** Ends one access key and the sessions made with it. */
+    revokeInvite(id: string): Promise<Result<void, UsersError>>;
     revoke(id: string): Promise<Result<void, UsersError>>;
-    /** Spends an invite or the host link and returns the new session's raw secret, or null when the code cannot be used. */
-    redeem(kind: "invite" | "host", code: string): Promise<string | null>;
+    /** The new session's raw secret when the key opens that invite, or null, without saying why. */
+    signIn(inviteId: string, key: string): Promise<string | null>;
+    /** Spends this launch's host link and returns the new session's raw secret, or null when the code cannot be used. */
+    redeemHost(code: string): Promise<string | null>;
     /** Session cookies get `Secure` (a TLS proxy fronts the server). */
     secureCookies: boolean;
-    /** Counts link redemptions per remote address. */
+    /** Counts failed sign-ins (wrong keys, used host links) per remote address. */
     redemptions: RateLimiter;
   };
   /**

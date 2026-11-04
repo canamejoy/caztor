@@ -44,8 +44,8 @@ export { collaboratorEnv, ensureUserHome, userChatFolder, userHomePaths } from "
 export { buildAgentSandboxedSpec, createAgentSandbox, placeTurn } from "./agent-sandbox.ts";
 export type { AgentSandbox, AgentSandboxProfile, AgentWrapperResult } from "./agent-sandbox.ts";
 export type { UserHomeOptions } from "./user-home.ts";
-export { createUserStore, hashSecret, HOST_USER_ID, INVITE_TTL_MS, userStorePaths } from "./user-store.ts";
-export type { UserRole, UserStore, UserStoreError, UserStoreOptions, UserView } from "./user-store.ts";
+export { createUserStore, hashSecret, HOST_USER_ID, INVITE_DEFAULT_MINUTES, INVITE_MAX_FAILURES, INVITE_MAX_MINUTES, INVITE_MIN_MINUTES, normalizeAccessKey, userStorePaths } from "./user-store.ts";
+export type { InviteStatus, InviteView, UserRole, UserStore, UserStoreError, UserStoreOptions, UserView } from "./user-store.ts";
 export { createTrustKey, createTrustSeal, trustKeyPath } from "./trust-seal.ts";
 export type { TrustSeal, TrustSealOptions } from "./trust-seal.ts";
 export { createLoginRelay } from "./login/relay.ts";

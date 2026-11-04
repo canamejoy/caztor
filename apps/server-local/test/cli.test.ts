@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCommand, parseProjectDir } from "../src/cli.ts";
+import { parseCommand, parseLifetime, parseProjectDir } from "../src/cli.ts";
 
 describe("parseProjectDir", () => {
   it("takes the first argument after the script as the project folder", () => {
@@ -52,6 +52,18 @@ describe("parseCommand", () => {
     expect(parseCommand(argv("revoke", "abc"), {})).toEqual({ ok: true, command: "revoke", id: "abc" });
   });
 
+  it("reads how long an invite's key lasts from --for, in either form", () => {
+    expect(parseCommand(argv("invite", "Ana", "--for", "24h", "--public-name", "box.ts.net"), {})).toEqual({
+      ok: true,
+      command: "invite",
+      name: "Ana",
+      lifetime: "24h",
+      exposure: { ...local, publicNames: ["box.ts.net"] },
+    });
+    expect(parseCommand(argv("invite", "Ana", "--for=2026-12-01T10:00"), {})).toMatchObject({ command: "invite", lifetime: "2026-12-01T10:00" });
+    expect(parseCommand(argv("invite", "Ana"), {})).not.toHaveProperty("lifetime");
+  });
+
   it.each([
     ["no argument", argv()],
     ["two folders", argv("a", "b")],
@@ -60,7 +72,30 @@ describe("parseCommand", () => {
     ["invite without a name", argv("invite")],
     ["revoke without an id", argv("revoke")],
     ["users with an argument", argv("users", "x")],
+    ["--for without a value", argv("invite", "Ana", "--for")],
+    ["--for when serving", argv("/p", "--for", "7d")],
+    ["--for with users", argv("users", "--for", "7d")],
   ])("returns the usage for %s", (_label, args) => {
     expect(parseCommand(args, {})).toEqual({ ok: false, usage: expect.stringContaining("npm start -- invite <name>") });
+  });
+});
+
+describe("parseLifetime", () => {
+  const now = Date.UTC(2026, 10, 3, 12, 0, 0);
+  it.each([
+    ["90m", 90],
+    ["24h", 24 * 60],
+    ["7d", 7 * 24 * 60],
+    ["30d", 30 * 24 * 60],
+    ["2026-11-03T13:30:00Z", 90],
+    ["2026-11-04T12:00:00.000Z", 24 * 60],
+    // A part of a minute counts as a whole one, so the key lasts at least until the time given.
+    ["2026-11-03T12:10:30Z", 11],
+  ])("reads %s as %i minutes", (value, minutes) => {
+    expect(parseLifetime(value, now)).toBe(minutes);
+  });
+
+  it.each(["", "7", "7w", "d7", "-5m", "1.5h", "tomorrow", "2026-13-45"])("refuses %j", (value) => {
+    expect(parseLifetime(value, now)).toBeNull();
   });
 });

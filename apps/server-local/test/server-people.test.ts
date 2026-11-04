@@ -49,8 +49,8 @@ async function boot(again?: { home: string }) {
   };
   const host = (path: string, call?: Call) => send(path, { "x-caztor-token": server.token }, call);
   async function invite(name: string) {
-    const made = (await (await host("/api/users/invites", { method: "POST", body: { name } })).json()) as { link: string; user: { id: string } };
-    const redeemed = await send(new URL(made.link).pathname, {});
+    const made = (await (await host("/api/users/invites", { method: "POST", body: { name } })).json()) as { link: string; key: string; user: { id: string } };
+    const redeemed = await send(new URL(made.link).pathname, {}, { method: "POST", body: { key: made.key } });
     const cookie = redeemed.headers.get("set-cookie")!.split(";")[0]!;
     const page = await (await send("/", { cookie })).text();
     const token = /<meta name="caztor-token" content="([^"]*)"/.exec(page)![1]!;

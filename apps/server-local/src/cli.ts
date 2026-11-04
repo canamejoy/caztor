@@ -24,14 +24,14 @@ export interface Exposure {
 
 export type Command =
   | { ok: true; command: "serve"; projectDir: string; exposure: Exposure }
-  | { ok: true; command: "invite"; name: string; exposure: Exposure }
+  | { ok: true; command: "invite"; name: string; exposure: Exposure; lifetime?: string }
   | { ok: true; command: "users" }
   | { ok: true; command: "revoke"; id: string }
   | { ok: false; usage: string };
 
 const COMMAND_USAGE = [
   "Usage: npm start -- <projectDir> [--host <address>] [--public-name <name[:port]>]... [--secure]",
-  "       npm start -- invite <name> [--public-name <name[:port]>] [--secure]",
+  "       npm start -- invite <name> [--for 7d|24h|90m|<ISO date>] [--public-name <name[:port]>] [--secure]",
   "       npm start -- users",
   "       npm start -- revoke <id>",
   "Environment: CAZTOR_HOST, CAZTOR_PUBLIC_NAME (comma separated), CAZTOR_SECURE=1.",
@@ -49,14 +49,16 @@ export function parseCommand(argv: readonly string[], env: Readonly<Record<strin
   let host: string | undefined;
   const names: string[] = [];
   let secure = false;
+  let lifetime: string | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     const [flag, inline] = arg.startsWith("--") && arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
     if (flag === "--secure" && inline === undefined) secure = true;
-    else if (flag === "--host" || flag === "--public-name") {
+    else if (flag === "--host" || flag === "--public-name" || flag === "--for") {
       const value = inline ?? args[(index += 1)];
       if (value === undefined || value === "" || value.startsWith("-")) return usage;
       if (flag === "--host") host = value;
+      else if (flag === "--for") lifetime = value;
       else names.push(value);
     } else if (arg.startsWith("-") || arg === "") return usage;
     else positional.push(arg);
@@ -68,9 +70,25 @@ export function parseCommand(argv: readonly string[], env: Readonly<Record<strin
     secure: secure || env["CAZTOR_SECURE"] === "1",
   };
   const [first, ...rest] = positional;
-  if (first === "invite") return rest.length > 0 ? { ok: true, command: "invite", name: rest.join(" "), exposure } : usage;
+  if (first === "invite") return rest.length > 0 ? { ok: true, command: "invite", name: rest.join(" "), exposure, ...(lifetime === undefined ? {} : { lifetime }) } : usage;
+  // `--for` belongs to an invite only.
+  if (lifetime !== undefined) return usage;
   if (first === "users") return rest.length === 0 ? { ok: true, command: "users" } : usage;
   if (first === "revoke") return rest.length === 1 ? { ok: true, command: "revoke", id: rest[0]! } : usage;
   if (first === undefined || rest.length > 0) return usage;
   return { ok: true, command: "serve", projectDir: first, exposure };
+}
+
+const UNIT_MINUTES = { m: 1, h: 60, d: 24 * 60 } as const;
+
+/**
+ * How many minutes `--for` asks for: `90m`, `24h`, `7d`, or the date and time the key ends (ISO 8601), counted from
+ * `now` and rounded up to a whole minute. Null when the value is neither. Bounds are the users store's to check.
+ */
+export function parseLifetime(value: string, now: number): number | null {
+  const span = /^([1-9][0-9]{0,6})([mhd])$/.exec(value);
+  if (span !== null) return Number(span[1]) * UNIT_MINUTES[span[2] as keyof typeof UNIT_MINUTES];
+  if (!/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/.test(value)) return null;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.ceil((at - now) / 60_000);
 }

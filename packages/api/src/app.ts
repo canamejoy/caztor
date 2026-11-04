@@ -15,7 +15,7 @@ import { DEFAULT_UPLOAD_PATH, securityMiddleware, type SecurityConfig } from "./
 
 export { DEFAULT_UPLOAD_PATH as UPLOAD_PATH, MAX_JSON_BYTES, MAX_UPLOAD_BYTES } from "./security.ts";
 export type { SecurityConfig } from "./security.ts";
-export type { ApiDeps, FileStore, Probe, ProjectOpenError, UserSummary, UsersError } from "./deps.ts";
+export type { ApiDeps, FileStore, InviteSummary, Probe, ProjectOpenError, UserSummary, UsersError } from "./deps.ts";
 export { createRateLimiter, HOST_USER, plainPage, SESSION_COOKIE, sessionCookieOf, userOf } from "./users.ts";
 export type { RateLimiter, RequestUser, SessionLookup } from "./users.ts";
 export { createEventHub, formatSseEvent, HEARTBEAT_MS } from "./sse.ts";

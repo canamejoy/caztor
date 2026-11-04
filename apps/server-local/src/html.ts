@@ -21,4 +21,4 @@ export function injectToken(html: string, token: string): string {
 }
 
 /** What a browser without a session gets when the server is exposed: no app and no token. */
-export const NO_SESSION_PAGE = plainPage("Caztor", "Ask the host for an invite link. Opening it once signs you in on this browser.");
+export const NO_SESSION_PAGE = plainPage("Caztor", "Ask the host for an invite link and its access key. Open the link and type the key to sign in on this browser.");

@@ -26,6 +26,7 @@ import {
   createPiRunner,
   createCodexRunner,
   createUserStore,
+  INVITE_DEFAULT_MINUTES,
   createLoginRelay,
   createTrustKey,
   createTrustSeal,
@@ -296,7 +297,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
 
 const PUBLIC_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$/;
 const WILDCARD = new Set(["0.0.0.0", "::"]);
-/** 20 link redemptions, and 20 failed cookie checks, per remote address and minute. */
+/** 20 failed sign-ins (wrong keys, used host links), and 20 failed cookie checks, per remote address and minute. */
 const ATTEMPTS_PER_MINUTE = 20;
 
 export function isLoopbackAddress(address: string): boolean {
@@ -361,22 +362,24 @@ function createAccess(options: {
       secureCookies: secure,
       redemptions,
       list: async () => (store === undefined ? noStore : store.list()),
-      async invite(name) {
+      async invite(name, minutes) {
         if (!exposed) return { ok: false, error: { code: "not_exposed", message: "Start Caztor with --public-name (and --host or a proxy) so collaborators can reach it, then invite them." } };
         if (store === undefined) return noStore;
-        const made = await store.createInvite(name);
+        const made = await store.createInvite(name, minutes ?? INVITE_DEFAULT_MINUTES);
         if (!made.ok) return made;
-        return { ok: true, value: { user: made.value.user, link: `${publicScheme}://${publicNames[0]}/invite/${made.value.code}`, expiresAt: made.value.expiresAt } };
+        const { user, id, key, expiresAt } = made.value;
+        return { ok: true, value: { user, link: `${publicScheme}://${publicNames[0]}/invite/${id}`, key, inviteId: id, expiresAt } };
       },
+      revokeInvite: async (id) => (store === undefined ? noStore : store.revokeInvite(id)),
       revoke: async (id) => (store === undefined ? noStore : store.revoke(id)),
-      async redeem(kind, code) {
+      async signIn(inviteId, key) {
         if (store === undefined) return null;
-        if (kind === "invite") {
-          const redeemed = await store.redeemInvite(code);
-          return redeemed.ok && redeemed.value !== null ? redeemed.value.secret : null;
-        }
+        const opened = await store.signIn(inviteId, key);
+        return opened.ok && opened.value !== null ? opened.value.secret : null;
+      },
+      async redeemHost(code) {
         // The host link works once per launch; its code lives only in memory.
-        if (hostLinkHash === null || !timingSafeEqual(sha256(code), hostLinkHash)) return null;
+        if (store === undefined || hostLinkHash === null || !timingSafeEqual(sha256(code), hostLinkHash)) return null;
         hostLinkHash = null;
         const opened = await store.createHostSession();
         return opened.ok ? opened.value.secret : null;

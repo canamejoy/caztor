@@ -116,8 +116,42 @@ export const collaboratorScope: MiddlewareHandler = async (c, next) => {
 
 const PAGE_ESCAPES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 
+const escapePage = (value: string) => value.replace(/[&<>"]/g, (character) => PAGE_ESCAPES[character] ?? character);
+
 /** A small page without scripts or styles, for the moments the app itself cannot be shown. */
 export function plainPage(title: string, text: string, head = ""): string {
-  const escape = (value: string) => value.replace(/[&<>"]/g, (character) => PAGE_ESCAPES[character] ?? character);
+  const escape = escapePage;
   return `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escape(title)}</title></head>\n<body><h1>${escape(title)}</h1><p>${escape(text)}</p></body>\n</html>\n`;
+}
+
+/** The id of an invite link: base64url, as the users store makes it. */
+export const INVITE_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** What a wrong, expired, locked or unknown key gets: the same words for all of them. */
+export const KEY_REFUSED = "That key does not work. Check it, or ask the host for a new invite.";
+
+/**
+ * The page an invite link opens: a plain form that posts the access key back to the same link. No script, so the
+ * strict CSP holds. Its own referrer policy keeps the post's `Origin` header (the server's `no-referrer` would make it
+ * `null`, which the Origin check refuses).
+ */
+export function keyPage(inviteId: string, problem?: string): string {
+  const alert = problem === undefined ? "" : `<p role="alert">${escapePage(problem)}</p>`;
+  return [
+    "<!doctype html>",
+    '<html lang="en">',
+    '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><title>Sign in to Caztor</title></head>',
+    "<body>",
+    "<h1>Sign in to Caztor</h1>",
+    "<p>Type the access key the host gave you with this link. It works on this browser and others until it expires.</p>",
+    alert,
+    `<form method="post" action="/invite/${escapePage(inviteId)}">`,
+    '<label for="key">Access key</label> ',
+    '<input id="key" name="key" type="text" required maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus placeholder="ABCDE-FGH23-JKMNP-QRST4"> ',
+    '<button type="submit">Sign in</button>',
+    "</form>",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
 }

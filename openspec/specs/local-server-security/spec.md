@@ -146,14 +146,41 @@ Credential routes MUST accept a key only through a JSON body, MUST require the l
 
 ### Requirement: Collaborator sessions
 
-A collaborator MUST sign in only through a one-time invite link the host creates, and MUST NEVER receive the host's launch token. The users store MUST live outside every project, MUST be readable by the owner only, and MUST hold only SHA-256 hashes of session secrets and invite codes.
+A collaborator MUST sign in only with an invite the host creates, a link plus a random access key, and MUST NEVER receive the host's launch token. The link MUST hold no secret and MUST sign no one in by itself. The users store MUST live outside every project, MUST be readable by the owner only, and MUST hold only SHA-256 hashes of session secrets and access keys.
 
-#### Scenario: Invite redeemed once
+#### Scenario: Invite link plus access key
 
-- GIVEN an invite link created by the host, valid for 7 days
-- WHEN it is opened
-- THEN an HttpOnly, SameSite=Strict session cookie is set (`Secure` with `--secure` or https) and the page moves on to the app
-- AND opening it again, after expiry, or with an unknown code shows the same refusal page without a cookie
+- GIVEN an invite the host created for a lifetime they chose, from 10 minutes to 365 days (7 days when none is given)
+- WHEN its link (`/invite/<id>`, an id of at least 96 random bits) is fetched any number of times, by a browser or a preview bot
+- THEN each answer is the same small sign-in form, with no script and no cookie, and the store is unchanged
+- AND posting the right access key (at least 80 random bits, accepted with or without dashes and in either case) from an allowed `Origin`, as a form or as JSON, sets an HttpOnly, SameSite=Strict session cookie (`Secure` with `--secure` or https) and moves on to the app
+- AND the same key signs in a second browser, until the invite expires
+- AND a wrong key, an unknown link, an expired or locked invite, or a first-version one-time link gets the same 403 answer without a cookie and without saying why
+- AND a lifetime outside 10 minutes to 365 days is refused with 400 (`invalid_lifetime`)
+
+#### Scenario: Expiry ends the sessions
+
+- GIVEN browsers signed in with an access key
+- WHEN the key's expiry passes
+- THEN the key is refused, and every session made with it is treated as having no session
+
+#### Scenario: Invite lock
+
+- GIVEN an invite
+- WHEN 10 wrong keys are posted to its link
+- THEN even the right key is refused, and the host's listing shows the invite as locked
+
+#### Scenario: Revoke one access key
+
+- GIVEN a collaborator with two access keys, a browser signed in with each
+- WHEN the host revokes one key
+- THEN the browser signed in with it is treated as having no session, and the other keeps working
+
+#### Scenario: First-version store
+
+- GIVEN a users store of the first version, with sessions and an unused one-time invite
+- WHEN the server loads it
+- THEN its sessions keep working until revoked, the one-time invite is refused and listed as "old invite, create a new one", and the file is written in the new format on the next change
 
 #### Scenario: Page token per person
 
@@ -165,7 +192,7 @@ A collaborator MUST sign in only through a one-time invite link the host creates
 
 - GIVEN a server started with a public name
 - WHEN a browser without a session loads the app page, even through loopback
-- THEN it gets a page asking for an invite link, with no app and no token; the host signs in once with the host link printed at start
+- THEN it gets a page asking for an invite link and its access key, with no app and no token; the host signs in once with the host link printed at start
 
 #### Scenario: Host-only management
 
@@ -182,9 +209,9 @@ A collaborator MUST sign in only through a one-time invite link the host creates
 #### Scenario: Guessing
 
 - GIVEN one remote address
-- WHEN it tries more than 20 invite links, or fails more than 20 cookie checks, in a minute
+- WHEN it posts more than 20 wrong access keys or used host links, or fails more than 20 cookie checks, in a minute
 - THEN further failures are refused with 429 until the minute passes
-- AND a valid session cookie or a valid invite or host link from the same address still works
+- AND a valid session cookie, a valid access key or a valid host link from the same address still works
 
 #### Scenario: Single-user answers unchanged
 

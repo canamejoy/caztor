@@ -37,7 +37,7 @@ try {
     console.log(`Collaborators reach it at ${exposure.secure ? "https" : "http"}://${exposure.publicNames[0]}`);
     // The host link is the one secret printed: it works once, for this launch, and signs this browser in as the host.
     console.log(`Open this host link once to use Caztor yourself: ${server.hostLink}`);
-    console.log(`Invite someone with: npm start -- invite <name>${names}${exposure.secure ? " --secure" : ""}`);
+    console.log(`Invite someone with: npm start -- invite <name> [--for 7d]${names}${exposure.secure ? " --secure" : ""}`);
   }
   const stop = () => void server.close().then(() => process.exit(0));
   process.on("SIGINT", stop);

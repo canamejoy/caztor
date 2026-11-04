@@ -1,5 +1,5 @@
 import { createSseParser } from "./sse-parser.ts";
-import type { ApiClient, Collaborator, ProjectEntry, ChatHistory, FileContent, FileEntry, KeyStatus, LoginListing, LoginView, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
+import type { ApiClient, Collaborator, CollaboratorInvite, ProjectEntry, ChatHistory, FileContent, FileEntry, KeyStatus, LoginListing, LoginView, ProvidersListing, ServerEvent, Session, Settings, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode, UndoOutcome } from "./types.ts";
 
 export const TOKEN_HEADER = "X-Caztor-Token";
 
@@ -184,7 +184,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       return session;
     },
     listCollaborators: async () => (await request<{ users: Collaborator[] }>("GET", "/api/users")).users,
-    inviteCollaborator: (name) => request<{ user: Collaborator; link: string; expiresAt: number }>("POST", "/api/users/invites", json({ name })),
+    inviteCollaborator: (name, minutes) => request<CollaboratorInvite>("POST", "/api/users/invites", json({ name, minutes })),
+    async revokeCollaboratorKey(id) {
+      await request("DELETE", `/api/users/invites/${encodeURIComponent(id)}`);
+    },
     async revokeCollaborator(id) {
       await request("DELETE", `/api/users/${encodeURIComponent(id)}`);
     },

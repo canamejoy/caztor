@@ -1,5 +1,6 @@
-// Real-browser check of sharing: the host link, an invite opened from another site (so the SameSite=Strict cookie
-// must survive the hop), the collaborator's own page token, what a collaborator sees, and a revoke.
+// Real-browser check of sharing: the host link, an invite link opened from another site that only asks for the access
+// key (the SameSite=Strict cookie must survive the form post and its redirect), the collaborator's own page token, what
+// a collaborator sees, the key on a second browser, revoking one key, and revoking the person.
 import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -56,9 +57,24 @@ try {
 
   await host.getByRole("button", { name: "Collaborators" }).click();
   await host.getByRole("textbox", { name: "Name" }).fill("Ana");
+  await host.getByRole("combobox", { name: "Key lasts" }).selectOption({ label: "1 day" });
   await host.getByRole("button", { name: "Invite" }).click();
   const link = await host.getByRole("textbox", { name: "Invite link for Ana" }).inputValue();
+  const key = await host.getByRole("textbox", { name: "Access key for Ana" }).inputValue();
   check("the invite link uses the public name", link.startsWith(`http://localhost:${new URL(started.url).port}/invite/`), link);
+  check("the access key is shown in groups", /^[A-HJ-NP-Z2-9]{5}(-[A-HJ-NP-Z2-9]{5}){3}$/.test(key), key);
+  check("the link does not hold the key", !link.includes(key) && !link.includes(key.replaceAll("-", "")));
+  check("the dialog has a copy button for each", (await host.getByRole("button", { name: "Copy link" }).count()) === 1 && (await host.getByRole("button", { name: "Copy key" }).count()) === 1);
+  check("the dialog says the key is shown only once", (await host.getByText(/The key is shown only now/).count()) === 1);
+  check("the dialog shows the key's expiry", (await host.getByText("Key 1: expires in 1 day, not used yet").count()) === 1);
+
+  // A link preview fetches the link, perhaps several times: it signs nobody in and uses nothing up.
+  const preview = await browser.newContext();
+  for (let fetchCount = 0; fetchCount < 3; fetchCount += 1) {
+    const response = await preview.request.get(link);
+    check(`a preview fetch ${fetchCount + 1} gets the sign-in page and no cookie`, response.status() === 200 && response.headers()["set-cookie"] === undefined && (await response.text()).includes("Access key"));
+  }
+  await preview.close();
 
   const guestContext = await browser.newContext();
   const guest = await guestContext.newPage();
@@ -78,10 +94,20 @@ try {
     document.body.append(anchor);
   }, link);
   await guest.click("#go");
+  await guest.waitForURL(link);
+  check("the link alone opens a page asking for the key", (await guest.getByRole("textbox", { name: "Access key" }).count()) === 1);
+  check("and signs no one in", (await guestContext.cookies()).every((cookie) => cookie.name !== "caztor_session"));
+  await guest.getByRole("textbox", { name: "Access key" }).fill("AAAAA-AAAAA-AAAAA-AAAAA");
+  await guest.getByRole("button", { name: "Sign in" }).click();
+  await guest.getByText("That key does not work.").waitFor({ timeout: 5000 });
+  check("a wrong key is refused without a session", (await guestContext.cookies()).every((cookie) => cookie.name !== "caztor_session"));
+  // Typed in lower case without dashes, as someone might from a phone.
+  await guest.getByRole("textbox", { name: "Access key" }).fill(key.toLowerCase().replaceAll("-", ""));
+  await guest.getByRole("button", { name: "Sign in" }).click();
   await guest.waitForURL(new URL("/", link).href);
   await guest.locator(".app__user").waitFor({ timeout: 10000 });
   await acknowledge(guest);
-  check("an invite opened from another site signs the collaborator in", (await guest.locator(".app__user").textContent()) === "Ana");
+  check("the right key signs the collaborator in, after a link opened from another site", (await guest.locator(".app__user").textContent()) === "Ana");
   const guestToken = await metaToken(guest);
   check("the collaborator's page carries their own token, not the host's", guestToken !== null && guestToken !== hostToken);
   check("the collaborator has no Collaborators button", (await guest.getByRole("button", { name: "Collaborators" }).count()) === 0);
@@ -114,14 +140,30 @@ try {
   const session = cookies.find((cookie) => cookie.name === "caztor_session");
   check("the session cookie is HttpOnly and SameSite=Strict", session?.httpOnly === true && session?.sameSite === "Strict");
 
-  const reused = await (await browser.newContext()).newPage();
-  const again = await reused.goto(link);
-  check("the invite works only once", again?.status() === 403);
+  // The same key from a second browser, such as a phone.
+  const phoneContext = await browser.newContext();
+  const phone = await phoneContext.newPage();
+  await phone.goto(link);
+  await phone.getByRole("textbox", { name: "Access key" }).fill(key);
+  await phone.getByRole("button", { name: "Sign in" }).click();
+  await phone.locator(".app__user").waitFor({ timeout: 10000 });
+  check("the key signs in a second browser too", (await phone.locator(".app__user").textContent()) === "Ana");
+
+  // A second key for Ana, then revoking only the first: both of its browsers are signed out, the second key stays.
+  await host.getByRole("textbox", { name: "Name" }).fill("Ana");
+  await host.getByRole("combobox", { name: "Key lasts" }).selectOption({ label: "7 days" });
+  await host.getByRole("button", { name: "Invite" }).click();
+  await host.getByText("Key 2: expires in 7 days, not used yet").waitFor();
+  check("the dialog counts the browsers signed in with a key", (await host.getByText("Key 1: expires in 1 day, on 2 browsers").count()) === 1);
+  await host.getByRole("button", { name: "Revoke key 1 of Ana" }).click();
+  await host.getByText("Key 1: expires in 7 days, not used yet").waitFor();
+  await guest.reload();
+  await phone.reload();
+  check("revoking a key signs out the browsers it signed in", (await guest.textContent("body"))?.includes("Ask the host for an invite link") === true && (await phone.textContent("body"))?.includes("Ask the host for an invite link") === true);
 
   await host.getByRole("button", { name: "Revoke Ana" }).click();
   await host.getByText("Nobody is invited yet.").waitFor();
-  await guest.reload();
-  check("a revoked collaborator is signed out at once", (await guest.textContent("body"))?.includes("Ask the host for an invite link") === true);
+  check("revoking the person removes them", (await host.getByRole("list", { name: "Collaborators" }).count()) === 0);
   check("no page errors", hostProblems.length === 0 && guestProblems.length === 0, [...hostProblems, ...guestProblems].join("; "));
 } catch (error) {
   console.log(`FAIL ${error instanceof Error ? error.message : String(error)}`);

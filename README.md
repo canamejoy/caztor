@@ -186,7 +186,7 @@ Unless you share it (next section), the server accepts connections only on `127.
 
 ## Sharing with collaborators (first version)
 
-Collaborators use only a browser: you send each person a one-time invite link, and opening it signs that browser in. Without the options below nothing changes: Caztor listens on loopback and your own browser works as before.
+Collaborators use only a browser: you send each person an invite, which is a link plus a random access key, and they type the key on the page the link opens. Without the options below nothing changes: Caztor listens on loopback and your own browser works as before.
 
 **Start Caztor reachable.** The recommended way is [Tailscale](https://tailscale.com): only devices on your tailnet can reach it, and `tailscale serve` adds HTTPS with your machine's MagicDNS name.
 
@@ -206,19 +206,30 @@ npm start -- path/to/project --host 100.101.102.103 --public-name box.tail1234.t
 - `--public-name <name[:port]>` (`CAZTOR_PUBLIC_NAME`, comma separated; repeatable): the names allowed in `Host` and `Origin` besides loopback. Invite links use the first one.
 - `--secure` (`CAZTOR_SECURE=1`): a TLS proxy fronts Caztor, so cookies get `Secure` and links and allowed origins use `https://`.
 
-**Sign yourself in.** Once a public name is set, a browser without a session gets only "Ask the host for an invite link", even on `127.0.0.1`, because a proxy such as `tailscale serve` reaches Caztor through loopback too. At start Caztor prints a host link (`http://127.0.0.1:4317/host/...`): open it once and that browser is the host. It works once per launch; restart Caztor for a new one.
+**Sign yourself in.** Once a public name is set, a browser without a session gets only "Ask the host for an invite link and its access key", even on `127.0.0.1`, because a proxy such as `tailscale serve` reaches Caztor through loopback too. At start Caztor prints a host link (`http://127.0.0.1:4317/host/...`): open it once and that browser is the host. It works once per launch; restart Caztor for a new one.
 
-**Invite and revoke.** In the app, the **Collaborators** button in the header lists people, makes an invite link with a copy button, and revokes. Or from a terminal, with the same public name and `--secure` as the server:
+**Invite someone, step by step.**
+
+1. In the app, open **Collaborators** in the header, type the person's name, and choose how long the key lasts: 1 hour, 1 day, 7 days (the default), 30 days, or until a date and time you pick (from 10 minutes to 365 days).
+2. Press **Invite**. The dialog shows the link (`https://<public name>/invite/<id>`), the access key (four groups of five characters, such as `K7MQ2-XW4TR-9HJNP-3BVCE`), each with a copy button, and when the key expires. The key is shown only this once; Caztor keeps only its SHA-256 hash.
+3. Send the person the link and the key, apart if you can (for example the link by mail and the key by message). The link holds no secret: a chat app that fetches it for a preview signs nobody in and uses nothing up.
+4. They open the link, type the key (with or without dashes, in either case) and press **Sign in**. That browser is signed in with a cookie session. The same key signs in their other browsers too, such as a phone, until it expires.
+5. When the key expires, it stops working and every browser signed in with it is signed out. Make a new invite for that person to keep going; inviting the same name again adds a key to the same person, with the same chat and logins.
+
+The dialog lists, per person, how many browsers are signed in and each key's state: "expires in 6 days", "expired", "locked after 10 wrong keys", or "old invite, create a new one" for a one-time link made before this version (those no longer work; sessions they opened keep working until you revoke them). **Revoke key** ends one key and the browsers it signed in; **Revoke** removes the person, every key and every browser of theirs.
+
+From a terminal, with the same public name and `--secure` as the server:
 
 ```sh
-npm start -- invite "Ana" --public-name box.tail1234.ts.net --secure
-npm start -- users
-npm start -- revoke <id>
+npm start -- invite "Ana" --for 7d --public-name box.tail1234.ts.net --secure   # prints the link, the key and the expiry
+npm start -- invite "Ana" --for 2026-12-01T18:00 --public-name box.tail1234.ts.net
+npm start -- users                 # people, their browsers, and each key's id and expiry
+npm start -- revoke <id>           # a person's id removes the person; a key's id ends that key
 ```
 
-The commands change the users store directly (under a lock); the running server reads it on every check, so a revoke signs the person out at once. An invite link works once, for 7 days, and inviting the same name again adds another browser for that person. Send it where nothing opens links for a preview, or the preview uses it up; then make a new one. A folder named `invite`, `users` or `revoke` is opened as `./invite`.
+`--for` takes `90m`, `24h`, `7d` or the date and time the key ends (ISO 8601); without it a key lasts 7 days. The commands change the users store directly (under a lock); the running server reads it on every check, so a revoke signs the person out at once. A folder named `invite`, `users` or `revoke` is opened as `./invite`.
 
-**What is stored.** `<config>/caztor/users.json` (next to the key store, `~/.config/caztor` by default), mode 600 in a 700 folder: names, roles and SHA-256 hashes of session secrets and invite codes, never the raw values. A session cookie is HttpOnly and SameSite=Strict, and its page carries a token of its own, never your launch token. After twenty failed invite attempts or twenty failed cookie checks per address and minute, further failures get 429; a valid session or link always works, because behind a proxy everyone shares one address.
+**What is stored.** `<config>/caztor/users.json` (next to the key store, `~/.config/caztor` by default), mode 600 in a 700 folder: names, roles, invite ids with their expiry and wrong-key count, and SHA-256 hashes of session secrets and access keys, never the raw values. Each session made with a key carries that key's expiry and is refused from then on. A store of the first version loads as it is and is written in the new format on the next change. A session cookie is HttpOnly and SameSite=Strict, and its page carries a token of its own, never your launch token. The sign-in page posts the key back to its own link, with no script, and only from an allowed `Origin`. A wrong, expired, locked or unknown key gets the same 403 page, with nothing about why. After 10 wrong keys an invite locks, so even the right key no longer works, and the dialog shows it as locked. After twenty failed sign-ins or twenty failed cookie checks per address and minute, further failures get 429; a valid key, host link or session always works, because behind a proxy everyone shares one address.
 
 **Compiles.** Once a public name is set, every compile, yours too, runs in the [compile sandbox](#opt-in-compile-sandbox), whatever the project setting says, because a collaborator can write the source and the engine would otherwise read any file it is given a path to. Without bubblewrap compiles are refused with a message saying so. Only you can change the sandbox setting.
 
@@ -258,7 +269,7 @@ One sign-in at a time per person; starting another ends the first. It ends after
 1. Install Tailscale on the host and sign in (`tailscale up`); turn on MagicDNS and HTTPS certificates in the admin console.
 2. Share the machine with each collaborator from the admin console (or add them to your tailnet); they install Tailscale and sign in too.
 3. Start Caztor on loopback behind `tailscale serve`, as above: `tailscale serve --bg 4317` and `npm start -- path/to/project --public-name <machine>.<tailnet>.ts.net --secure`.
-4. Open the printed host link once, then invite each person and send them their link.
+4. Open the printed host link once, then invite each person and send them their link and access key.
 
 ## Tests
 
