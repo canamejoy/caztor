@@ -381,8 +381,8 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       if (find(path) !== undefined) throw exists(path);
       state.files.push({ path: path as RelPath, kind: "file", size: bytes.length });
     },
-    async startCompile() {
-      await begin("startCompile");
+    async startCompile(main) {
+      await begin(main === undefined ? "startCompile" : `startCompile ${main}`);
       if (init.engineAvailable === false) throw apiError("engine_unavailable", "The LaTeX engine (Tectonic) was not found.", 503);
       compile.starts += 1;
       compileCount += 1;

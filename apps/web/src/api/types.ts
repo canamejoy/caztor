@@ -226,7 +226,8 @@ export interface ApiClient {
   deleteEntry(path: string, options: { recursive: boolean }): Promise<void>;
   uploadFile(path: string, bytes: Uint8Array): Promise<void>;
   /** Starts a compile of the project's main file, or queues it as the single follow-up when one is running. */
-  startCompile(): Promise<{ compileId: string; queued: boolean }>;
+  /** Compiles the project's main file, or `main` when given. */
+  startCompile(main?: string): Promise<{ compileId: string; queued: boolean }>;
   /** Stops the running compile and drops the queued one. */
   cancelCompile(): Promise<{ cancelled: boolean }>;
   getCompileStatus(): Promise<CompileStatusReport>;

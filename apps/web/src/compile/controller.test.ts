@@ -21,6 +21,12 @@ describe("CompileController", () => {
     expect(controller.getSnapshot()).toMatchObject({ running: false, pdfAvailable: true, last: { result: { pdfRev: "3" } } });
   });
 
+  it("compiles a chosen file when asked to", async () => {
+    const { fake, controller } = setup();
+    await controller.start("chapters/one.tex");
+    expect(fake.calls).toContain("startCompile chapters/one.tex");
+  });
+
   it("queues exactly one follow-up when asked again while running", async () => {
     const { fake, controller } = setup();
     await controller.start();

@@ -246,6 +246,9 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
                   engine={projectSession.engine}
                   onCompile={() => void compiler.start()}
                   onCancel={() => void compiler.cancel()}
+                  currentFile={editing.active}
+                  mainFile={settings.mainFile}
+                  onCompileFile={(path) => void compiler.start(path)}
                 />
               ),
             }}

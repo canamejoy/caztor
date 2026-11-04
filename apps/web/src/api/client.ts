@@ -214,7 +214,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     async uploadFile(path, bytes) {
       await request("POST", `/api/files/upload?${query({ path })}`, { type: "application/octet-stream", data: bytes as Uint8Array<ArrayBuffer> });
     },
-    startCompile: () => request("POST", "/api/compile"),
+    startCompile: (main) => request("POST", "/api/compile", main === undefined ? undefined : json({ main })),
     cancelCompile: () => request("POST", "/api/compile/cancel"),
     getCompileStatus: () => request("GET", "/api/compile/status"),
     async readPdf(rev) {

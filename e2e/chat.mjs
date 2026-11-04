@@ -165,7 +165,7 @@ try {
     // The whole app for the screenshots: main.tex open in the editor and a compile, when the engine is there.
     await page.getByRole("region", { name: "Files" }).getByRole("button", { name: /^main\.tex/ }).click();
     await page.getByRole("region", { name: "LaTeX editor" }).getByRole("textbox", { name: "main.tex" }).waitFor({ timeout: 5000 });
-    await page.getByRole("region", { name: "PDF preview" }).getByRole("button", { name: "Compile" }).click().catch(() => {});
+    await page.getByRole("region", { name: "PDF preview" }).getByRole("button", { name: "Compile", exact: true }).click().catch(() => {});
     await page.locator(".pdf-viewer__canvas").first().waitFor({ timeout: 45000 }).catch(() => {});
     await pause(800);
     await page.screenshot({ path: join(outDir, "01-turn-light.png") });

@@ -16,6 +16,29 @@ function show(state: Partial<CompileState> = {}, props: Partial<Parameters<typeo
 }
 
 describe("CompileToolbar", () => {
+  it("offers to compile the open LaTeX file when it is not the main one", async () => {
+    const onCompileFile = vi.fn();
+    show({}, { currentFile: "chapters/one.tex", mainFile: "main/main.tex", onCompileFile });
+    await userEvent.click(screen.getByRole("button", { name: "Compile one.tex" }));
+    expect(onCompileFile).toHaveBeenCalledWith("chapters/one.tex");
+    expect(screen.getByRole("button", { name: "Compile one.tex" })).toHaveAttribute("title", "Compile chapters/one.tex instead of the main file");
+  });
+
+  it.each([
+    ["the open file is the main one", "main/main.tex", "main/main.tex"],
+    ["no main is set and the open file is main.tex", "main.tex", null],
+    ["the open file is not LaTeX", "refs.bib", null],
+    ["no file is open", null, null],
+  ])("does not offer it when %s", (_label, currentFile, mainFile) => {
+    show({}, { currentFile, mainFile, onCompileFile: vi.fn() });
+    expect(screen.queryByRole("button", { name: /^Compile .+/ })).toBeNull();
+  });
+
+  it("does not offer it while a compile runs", () => {
+    show({ running: true, phase: "typesetting" }, { currentFile: "chapters/one.tex", mainFile: null, onCompileFile: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Compile one.tex" })).toBeNull();
+  });
+
   it("offers Compile when idle and asks for a compile when clicked", async () => {
     const { onCompile, onCancel } = show();
     await userEvent.click(screen.getByRole("button", { name: "Compile" }));

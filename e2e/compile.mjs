@@ -34,7 +34,7 @@ try {
   globalThis.__shot = () => page.screenshot({ path: join(outDir, "99-failure.png") });
   const preview = page.getByRole("region", { name: "PDF preview" });
   const status = () => preview.locator(".compile-toolbar__status").innerText();
-  const waitIdle = async (ms = 120000) => preview.getByRole("button", { name: "Compile" }).waitFor({ timeout: ms });
+  const waitIdle = async (ms = 120000) => preview.getByRole("button", { name: "Compile", exact: true }).waitFor({ timeout: ms });
   // A short compile can finish before a poll sees the transient "Cancel" button, so runs are counted by a page-side
   // observer that never misses a commit; the checks wait for that durable count and for the resulting state.
   const installRunCounter = () =>
@@ -82,7 +82,7 @@ try {
   check("empty state before the first compile", (await preview.getByText("No preview yet").count()) === 1);
   await page.screenshot({ path: join(outDir, "01-empty.png") });
   let runs = await runsStarted();
-  await preview.getByRole("button", { name: "Compile" }).click();
+  await preview.getByRole("button", { name: "Compile", exact: true }).click();
   check("a compile started (the button became Cancel)", await waitForRun(runs), `${await runsStarted()} runs`);
   await waitIdle();
   check("status after the run", await waitForStatus(/^Compiled/), await status());
@@ -106,7 +106,7 @@ try {
   await pause(800);
   const before = await page.evaluate(() => document.querySelector(".pdf-viewer").scrollTop);
   runs = await runsStarted();
-  await preview.getByRole("button", { name: "Compile" }).click();
+  await preview.getByRole("button", { name: "Compile", exact: true }).click();
   await waitForRun(runs, 5000);
   await waitIdle();
   await pause(1500);
@@ -121,7 +121,7 @@ try {
   const original = readFileSync(join(dir, "main.tex"), "utf8");
   writeFileSync(join(dir, "main.tex"), original.replace("\\begin{document}", "\\begin{document}\n\\count1=0 \\loop \\advance\\count1 by 1 \\ifnum\\count1<2000000000 \\repeat\n"));
   await pause(1500);
-  await preview.getByRole("button", { name: "Compile" }).click();
+  await preview.getByRole("button", { name: "Compile", exact: true }).click();
   await preview.getByRole("button", { name: "Cancel" }).waitFor({ timeout: 5000 });
   await pause(1500);
   check("still compiling after a pause", (await preview.getByRole("button", { name: "Cancel" }).count()) === 1, await status());
@@ -214,7 +214,7 @@ try {
   await page.getByRole("checkbox", { name: "Stop on first error" }).uncheck();
   await page.getByRole("button", { name: /^intro\.tex/ }).click();
   runs = await runsStarted();
-  await preview.getByRole("button", { name: "Compile" }).click();
+  await preview.getByRole("button", { name: "Compile", exact: true }).click();
   await waitForRun(runs, 5000);
   await waitIdle();
   await pause(1500);

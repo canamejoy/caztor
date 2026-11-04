@@ -45,7 +45,7 @@ From left to right: the **file tree** (create, rename, delete, upload, folders),
 
 ## Compiling
 
-Compile with the toolbar button. Tectonic runs in the project folder and writes only under `.caztor/build/`.
+Compile with the toolbar button. Tectonic runs in the project folder and writes only under `.caztor/build/`. When the file open in the editor is a `.tex` file other than the main one, a second button, **Compile <file>**, compiles that file instead; Compile and auto-compile keep using the main file.
 
 - **BibTeX is supported** (`\bibliography` with `bibtex`).
 - **biblatex with biber is not supported.** Caztor detects it and says so instead of showing a cryptic engine error.

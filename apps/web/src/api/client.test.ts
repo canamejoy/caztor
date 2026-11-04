@@ -152,6 +152,12 @@ describe("api client", () => {
     expect(requests[0]).toEqual({ url: "/api/compile", method: "POST", headers: { "x-caztor-token": TOKEN, "content-type": "application/json" }, body: undefined });
   });
 
+  it("names the file to compile when one is given", async () => {
+    const { fetchFn, requests } = fakeFetch(json({ compileId: "c1", queued: false }, 202));
+    await createApiClient({ token: TOKEN, fetch: fetchFn }).startCompile("chapters/one.tex");
+    expect(requests[0]).toMatchObject({ url: "/api/compile", method: "POST", body: JSON.stringify({ main: "chapters/one.tex" }) });
+  });
+
   it("surfaces the readable message when the engine is missing", async () => {
     const { fetchFn } = fakeFetch(json({ error: "engine_unavailable", message: "The LaTeX engine (Tectonic) was not found." }, 503));
     await expect(createApiClient({ token: TOKEN, fetch: fetchFn }).startCompile()).rejects.toMatchObject({

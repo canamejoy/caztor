@@ -47,10 +47,10 @@ export class CompileController {
     }
   }
 
-  /** Starts a compile, or queues the single follow-up when one is running. */
-  async start(): Promise<void> {
+  /** Starts a compile of the main file, or of `main`, or queues the single follow-up when one is running. */
+  async start(main?: string): Promise<void> {
     try {
-      const accepted = await this.api.startCompile();
+      const accepted = await this.api.startCompile(main);
       this.dispatch({ type: "accepted", ...accepted });
     } catch (error) {
       this.dispatch({ type: "failed", message: error instanceof Error ? error.message : "The compile could not be started." });
