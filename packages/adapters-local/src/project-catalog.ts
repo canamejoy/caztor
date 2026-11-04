@@ -84,8 +84,9 @@ export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCat
       const paths = [path, ...(await remembered()).filter((known) => known !== path)].slice(0, MAX_REMEMBERED);
       const temp = `${listFile}.${Date.now()}.tmp`;
       try {
-        await fs.mkdir(`${configHome}/caztor`, { recursive: true });
-        await fs.writeFile(temp, new TextEncoder().encode(`${JSON.stringify({ version: 1, paths }, null, 2)}\n`), { exclusive: true });
+        // The keys and the users share this folder, and their stores refuse it unless only this user can enter it.
+        await fs.mkdir(`${configHome}/caztor`, { recursive: true, mode: 0o700 });
+        await fs.writeFile(temp, new TextEncoder().encode(`${JSON.stringify({ version: 1, paths }, null, 2)}\n`), { exclusive: true, mode: 0o600 });
         await fs.rename(temp, listFile);
       } catch {
         // The list is a convenience; the project itself is open.

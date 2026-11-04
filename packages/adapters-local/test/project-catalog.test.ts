@@ -65,3 +65,12 @@ describe("the project catalog", () => {
     expect(await catalog.describe("/work/none")).toBeNull();
   });
 });
+
+describe("the folder the catalog creates", () => {
+  it("is closed to other users, like the stores that share it", async () => {
+    const { fs, catalog } = setup({ "/work/thesis/main.tex": "x" });
+    await catalog.remember("/work/thesis");
+    expect((await fs.stat(`${HOME}/.config/caztor`)).mode & 0o777).toBe(0o700);
+    expect((await fs.stat(`${HOME}/.config/caztor/projects.json`)).mode & 0o777).toBe(0o600);
+  });
+});
