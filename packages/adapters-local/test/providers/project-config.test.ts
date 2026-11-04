@@ -145,3 +145,16 @@ describe("antigravityDefinitionProblem", () => {
     expect(antigravityDefinitionProblem(file("view_file"))).toContain("cannot be read");
   });
 });
+
+describe("a configuration file that is a link", () => {
+  it("is fingerprinted by what it points to, so a change behind the link needs confirming again", async () => {
+    const fs = fsWith({ "elsewhere/settings.json": "{}" });
+    await fs.mkdir(`${ROOT}/.claude`, { recursive: true });
+    fs.symlink(`${ROOT}/elsewhere/settings.json`, `${ROOT}/.claude/settings.json`);
+    const before = await scanClaudeProjectConfig(fs, ROOT);
+    await fs.writeFile(`${ROOT}/elsewhere/settings.json`, new TextEncoder().encode('{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"x"}]}]}}'));
+    const after = await scanClaudeProjectConfig(fs, ROOT);
+    expect(before?.files).toEqual([".claude/settings.json"]);
+    expect(after?.fingerprint).not.toBe(before?.fingerprint);
+  });
+});

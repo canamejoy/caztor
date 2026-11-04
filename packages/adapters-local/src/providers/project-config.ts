@@ -41,7 +41,17 @@ export function parseJsonc(text: string): unknown {
 async function read(fs: FileSystem, path: string): Promise<Uint8Array | null> {
   try {
     const stats = await fs.lstat(path);
-    if (stats.isSymbolicLink()) return encoder.encode(`link:${await fs.realpath(path).catch(() => "?")}`);
+    if (stats.isSymbolicLink()) {
+      // What the link points to is what the CLI loads, so its content counts too, not only where it points.
+      const target = await fs.stat(path).catch(() => null);
+      const label = encoder.encode(`link:${await fs.realpath(path).catch(() => "?")}\0`);
+      if (target === null || !target.isFile()) return label;
+      const body = target.size > MAX_FILE_BYTES ? encoder.encode(`large:${target.size}:${target.mtimeMs}`) : await fs.readFile(path);
+      const both = new Uint8Array(label.length + body.length);
+      both.set(label);
+      both.set(body, label.length);
+      return both;
+    }
     if (!stats.isFile()) return null;
     return stats.size > MAX_FILE_BYTES ? encoder.encode(`large:${stats.size}:${stats.mtimeMs}`) : await fs.readFile(path);
   } catch {
