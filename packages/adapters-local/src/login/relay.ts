@@ -45,8 +45,6 @@ export interface LoginRelayOptions {
   fs: FileSystem;
   spawner: ProcessSpawner;
   clock: Clock;
-  /** The open project: where the host's sign-in runs, as a terminal opened there would. */
-  root: string;
   /** The server's environment: the host's sign-in gets it as it is; a collaborator's only its harmless part. */
   env: Readonly<Record<string, string | undefined>>;
   /** Runs collaborators' sign-ins. Without it they are refused. */
@@ -54,6 +52,11 @@ export interface LoginRelayOptions {
   /** The collaborator's private folder, made when missing. */
   homeOf(user: TurnUser): Promise<Result<string, { message: string }>>;
   onSignedIn(user: TurnUser, provider: ProviderId): void;
+}
+
+interface Placed {
+  spec: SpawnSpec;
+  release(): Promise<void>;
 }
 
 interface Entry {
@@ -69,15 +72,36 @@ const defined = (env: Readonly<Record<string, string | undefined>>) => Object.fr
 export function createLoginRelay(options: LoginRelayOptions): LoginRelayPort {
   const { fs, spawner, clock } = options;
   const entries = new Map<string, Entry>();
+  /** The start under way per person: a second one waits for it, so the one before is always ended before a new one runs. */
+  const starting = new Map<string, Promise<unknown>>();
 
-  /** How to run `args` of the CLI for this person: inside their sandbox, or as the host would. */
-  async function place(user: TurnUser, provider: ProviderId, binary: string, args: readonly string[], terminal: boolean): Promise<Result<SpawnSpec, LoginStartError>> {
+  /**
+   * A fresh empty folder closed to others, for the host's sign-in to run in. Never the project: a collaborator's turn
+   * can write it, and a CLI loads project files (an opencode plugin, a Claude setting) from the folder it starts in.
+   */
+  async function hostFolder(): Promise<Result<string, LoginStartError>> {
+    try {
+      return { ok: true, value: await fs.mkdtemp(`${(options.env["TMPDIR"] ?? "/tmp").replace(/\/+$/, "")}/caztor-login-`) };
+    } catch {
+      return { ok: false, error: { code: "unavailable", message: "A private folder for the sign-in could not be made." } };
+    }
+  }
+
+  /**
+   * How to run `args` of the CLI for this person: inside their sandbox, or as the host would from an empty folder of
+   * its own. `release` removes what was made for it, once the program has ended.
+   */
+  async function place(user: TurnUser, provider: ProviderId, binary: string, args: readonly string[], terminal: boolean): Promise<Result<Placed, LoginStartError>> {
     if (user.role === "host") {
-      const env = defined(options.env);
-      if (!terminal) return { ok: true, value: { file: binary, args, cwd: options.root, env } };
-      const script = await terminalProgram(fs);
+      const script = terminal ? await terminalProgram(fs) : undefined;
       if (script === null) return { ok: false, error: { code: "unavailable", message: "The system's script program (util-linux) was not found, so this sign-in cannot get a terminal." } };
-      return { ok: true, value: { file: script, args: terminalArgs(binary, args), cwd: options.root, env: { ...env, SHELL: "/bin/sh" } } };
+      const folder = await hostFolder();
+      if (!folder.ok) return folder;
+      const cwd = folder.value;
+      const release = () => fs.rm(cwd, { recursive: true, force: true }).catch(() => {});
+      const env = { ...defined(options.env), PWD: cwd };
+      if (script === undefined) return { ok: true, value: { spec: { file: binary, args, cwd, env }, release } };
+      return { ok: true, value: { spec: { file: script, args: terminalArgs(binary, args), cwd, env: { ...env, SHELL: "/bin/sh" } }, release } };
     }
     const refuse = (message: string): Result<never, LoginStartError> => ({ ok: false, error: { code: "isolation_failed", message: `Your sign-in was not started because it could not run in the sandbox: ${message}` } });
     if (options.sandbox === undefined) return refuse("this server has no sandbox for collaborators.");
@@ -85,7 +109,8 @@ export function createLoginRelay(options: LoginRelayOptions): LoginRelayPort {
     if (!home.ok) return refuse(home.error.message);
     const wrapper = await options.sandbox.wrapper({ binary, home: home.value, terminal });
     if (!wrapper.ok) return refuse(wrapper.reason);
-    return { ok: true, value: wrapper.value({ file: binary, args, cwd: home.value, env: collaboratorEnv(options.env, home.value, provider) }) };
+    const spec = wrapper.value({ file: binary, args, cwd: home.value, env: collaboratorEnv(options.env, home.value, provider) });
+    return { ok: true, value: { spec, release: async () => {} } };
   }
 
   /** The check of a CLI that stays open after signing in. Its starting point is read now, so an older login does not count. */
@@ -106,10 +131,47 @@ export function createLoginRelay(options: LoginRelayOptions): LoginRelayPort {
       return async () => {
         const placed = await place(user, provider, binary, ["models"], false);
         if (!placed.ok) return false;
-        return (await run(spawner, clock, placed.value, CHECK_LIMIT_MS)).code === 0;
+        try {
+          return (await run(spawner, clock, placed.value.spec, CHECK_LIMIT_MS)).code === 0;
+        } finally {
+          await placed.value.release();
+        }
       };
     }
     return undefined;
+  }
+
+  /** Starts a sign-in for this person; `start` runs these one at a time per person. */
+  async function begin(user: TurnUser, provider: ProviderId, methodId: string | undefined): Promise<Result<LoginView, LoginStartError>> {
+    const method = methodId === undefined ? METHODS[provider][0] : METHODS[provider].find((candidate) => candidate.id === methodId);
+    if (method === undefined) return { ok: false, error: { code: "unknown_method", message: `${provider} has no sign-in method "${methodId ?? ""}".` } };
+    // One sign-in per person: a new one ends the one before, whichever provider it was for.
+    entries.get(keyOf(user))?.session.cancel("Another sign-in was started.");
+    entries.delete(keyOf(user));
+    const binary = await resolveBinary(fs, method.binary, options.env["PATH"]);
+    if (binary === null) return { ok: false, error: { code: "not_installed", message: `${method.binary} was not found on the host. Ask the host to install it.` } };
+    const placed = await place(user, provider, binary, method.args, method.terminal);
+    if (!placed.ok) return placed;
+    let session: LoginSession;
+    try {
+      const check = await checkOf(user, provider, binary, method);
+      session = createLoginSession({
+        spawner,
+        clock,
+        spec: placed.value.spec,
+        terminal: method.terminal,
+        ...(method.autoInput === undefined ? {} : { autoInput: { text: method.autoInput, quietMs: AUTO_INPUT_QUIET_MS } }),
+        ...(check === undefined ? {} : { check }),
+        onSignedIn: () => options.onSignedIn(user, provider),
+      });
+    } catch (error) {
+      await placed.value.release();
+      throw error;
+    }
+    void session.ended.finally(() => placed.value.release());
+    const entry: Entry = { provider, method, session };
+    entries.set(keyOf(user), entry);
+    return { ok: true, value: viewOf(entry) };
   }
 
   function viewOf(entry: Entry): LoginView {
@@ -124,29 +186,15 @@ export function createLoginRelay(options: LoginRelayOptions): LoginRelayPort {
   return {
     methods: (provider) => METHODS[provider].map(({ id, label }) => ({ id, label })),
 
-    async start(user, provider, methodId) {
-      const method = methodId === undefined ? METHODS[provider][0] : METHODS[provider].find((candidate) => candidate.id === methodId);
-      if (method === undefined) return { ok: false, error: { code: "unknown_method", message: `${provider} has no sign-in method "${methodId ?? ""}".` } };
-      // One sign-in per person: a new one ends the one before, whichever provider it was for.
-      entries.get(keyOf(user))?.session.cancel("Another sign-in was started.");
-      entries.delete(keyOf(user));
-      const binary = await resolveBinary(fs, method.binary, options.env["PATH"]);
-      if (binary === null) return { ok: false, error: { code: "not_installed", message: `${method.binary} was not found on the host. Ask the host to install it.` } };
-      const placed = await place(user, provider, binary, method.args, method.terminal);
-      if (!placed.ok) return placed;
-      const check = await checkOf(user, provider, binary, method);
-      const session = createLoginSession({
-        spawner,
-        clock,
-        spec: placed.value,
-        terminal: method.terminal,
-        ...(method.autoInput === undefined ? {} : { autoInput: { text: method.autoInput, quietMs: AUTO_INPUT_QUIET_MS } }),
-        ...(check === undefined ? {} : { check }),
-        onSignedIn: () => options.onSignedIn(user, provider),
+    start(user, provider, methodId) {
+      const key = keyOf(user);
+      const started = (starting.get(key) ?? Promise.resolve()).then(() => begin(user, provider, methodId));
+      const settled = started.catch(() => {});
+      starting.set(key, settled);
+      void settled.then(() => {
+        if (starting.get(key) === settled) starting.delete(key);
       });
-      const entry: Entry = { provider, method, session };
-      entries.set(keyOf(user), entry);
-      return { ok: true, value: viewOf(entry) };
+      return started;
     },
 
     view(user, provider) {

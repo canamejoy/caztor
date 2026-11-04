@@ -237,7 +237,6 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
     fs: options.fs,
     spawner,
     clock: systemClock,
-    root,
     env: options.env,
     sandbox: agentSandbox,
     homeOf: async (user) =>

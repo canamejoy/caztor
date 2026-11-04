@@ -186,7 +186,7 @@ The host's API keys MUST stay in `<config>/caztor/credentials.json`; a collabora
 
 ### Requirement: Browser sign-in per person
 
-In account mode a person MUST be able to sign in to a provider's CLI from the browser. The server runs the CLI's own login and relays its text: for a collaborator inside their sandbox with their private folder as `HOME` and every CLI's config folder, for the host without a sandbox and with the server's environment. The commands are `claude auth login --claudeai` (no terminal, pasted code on stdin), `codex login --device-auth` (no terminal, device code), `opencode auth login -p openai -m "ChatGPT Pro/Plus (headless)"` (no terminal, device code) or opencode's own menu in a terminal, `pi` in a terminal made by util-linux `script` with `/login` typed once it is quiet, and `agy` in a terminal (signed out it starts with its login menu). Each person MUST have at most one sign-in at a time; starting another MUST end the first. Only its owner MUST see, feed or cancel it. A sign-in MUST end after 10 minutes, and when nobody follows it for a minute. An input line MUST be at most 2048 characters with no control characters. A pasted line MUST never be shown back, and known token and key shapes MUST be masked. When the CLI exits 0 (Pi: when it writes its `auth.json`; agy: when `agy models` succeeds in the same sandbox) the login state of that person and provider MUST become `signed_in`.
+In account mode a person MUST be able to sign in to a provider's CLI from the browser. The server runs the CLI's own login and relays its text: for a collaborator inside their sandbox with their private folder as `HOME` and every CLI's config folder, for the host without a sandbox, with the server's environment, from a fresh empty folder of its own. The commands are `claude auth login --claudeai` (no terminal, pasted code on stdin), `codex login --device-auth` (no terminal, device code), `opencode auth login -p openai -m "ChatGPT Pro/Plus (headless)"` (no terminal, device code) or opencode's own menu in a terminal, `pi` in a terminal made by util-linux `script` with `/login` typed once it is quiet, and `agy` in a terminal (signed out it starts with its login menu). Each person MUST have at most one sign-in at a time; starting another MUST end the first, also when both start at once. Only its owner MUST see, feed or cancel it. A sign-in MUST end after 10 minutes, and when nobody follows it for a minute. An input line MUST be at most 2048 characters with no control characters. A pasted line MUST never be shown back, and known token and key shapes MUST be masked. When the CLI exits 0 (Pi: when it writes its `auth.json`; agy: when `agy models` succeeds in the same sandbox) the login state of that person and provider MUST become `signed_in`.
 
 #### Scenario: Collaborator signs in to Claude
 
@@ -223,7 +223,7 @@ In account mode a person MUST be able to sign in to a provider's CLI from the br
 
 - GIVEN the host chooses Sign in
 - WHEN the sign-in starts
-- THEN the CLI runs without a sandbox, in the project folder, with the server's environment, and the terminal hint stays shown as a fallback
+- THEN the CLI runs without a sandbox, with the server's environment, in a fresh empty folder made for it (0700, under `$TMPDIR` or `/tmp`) and removed once it ends, never the project folder a collaborator's turn can write; the terminal hint stays shown as a fallback
 
 ### Requirement: Trust of a project's CLI configuration is the host's
 

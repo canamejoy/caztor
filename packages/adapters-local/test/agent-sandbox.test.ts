@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { buildAgentSandboxedSpec, createAgentSandbox, type AgentSandboxProfile } from "../src/agent-sandbox.ts";
+import { AGENT_CONFIG_PATHS, buildAgentSandboxedSpec, createAgentSandbox, SHARED_TURN_FOLDERS, type AgentSandboxProfile } from "../src/agent-sandbox.ts";
 import type { SpawnSpec } from "../src/infra.ts";
 import { FakeClock } from "./fakes/fake-clock.ts";
 import { FakeSpawner } from "./fakes/fake-spawner.ts";
@@ -13,7 +13,12 @@ const CLAUDE_REAL = "/home/u/.local/share/claude/versions/2.1.317";
 const SYSTEM_FILES = ["/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ld.so.cache", "/etc/localtime", "/etc/ssl/certs", "/etc/ca-certificates", "/etc/pki", "/etc/fonts"];
 
 const PERSONAL = `${HOME}/.caztor-turns/${createHash("sha256").update(ROOT).digest("hex").slice(0, 32)}`;
-const profile: AgentSandboxProfile = { bwrap: "/usr/bin/bwrap", tool: CLAUDE_REAL, hostHome: HOST_HOME, home: HOME, root: ROOT, readOnly: [CLAUDE_REAL], personal: PERSONAL };
+const profile: AgentSandboxProfile = {
+  bwrap: "/usr/bin/bwrap", tool: CLAUDE_REAL, hostHome: HOST_HOME, home: HOME, root: ROOT, readOnly: [CLAUDE_REAL], personal: PERSONAL,
+  sharedFolders: [...SHARED_TURN_FOLDERS], agentConfig: [...AGENT_CONFIG_PATHS],
+};
+/** The profile of a project with no `.caztor/` folders and no CLI configuration yet: nothing of them to bind. */
+const bare: AgentSandboxProfile = { ...profile, sharedFolders: [], agentConfig: [] };
 /** What every collaborator turn gets after the project: `.caztor/` emptied, then only what a turn needs. */
 const PROJECT_GUARDS = [
   "--tmpfs", `${ROOT}/.caztor`,
@@ -144,9 +149,9 @@ describe("createAgentSandbox", () => {
     const wrapper = await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME });
     expect(wrapper.ok).toBe(true);
     expect(spawner.calls[0]).toMatchObject({ file: "ldd", args: [CLAUDE_REAL] });
-    expect(spawner.calls[1]).toEqual(buildAgentSandboxedSpec(profile, { file: CLAUDE_REAL, args: ["--version"], cwd: ROOT, env: { PATH: "/home/u/.local/bin:/opt/brew/bin:/usr/bin", HOME } }));
+    expect(spawner.calls[1]).toEqual(buildAgentSandboxedSpec(bare, { file: CLAUDE_REAL, args: ["--version"], cwd: ROOT, env: { PATH: "/home/u/.local/bin:/opt/brew/bin:/usr/bin", HOME } }));
     if (!wrapper.ok) return;
-    expect(wrapper.value(turnSpec("/home/u/.local/bin/claude"))).toEqual(buildAgentSandboxedSpec(profile, turnSpec("/home/u/.local/bin/claude")));
+    expect(wrapper.value(turnSpec("/home/u/.local/bin/claude"))).toEqual(buildAgentSandboxedSpec(bare, turnSpec("/home/u/.local/bin/claude")));
   });
 
   it("binds the whole install prefix of a script CLI and of the interpreter its first line names", async () => {
@@ -279,6 +284,59 @@ describe("createAgentSandbox", () => {
     fs.symlink("/home/u/elsewhere", `${ROOT}/.caztor`);
     expect(await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME })).toEqual({ ok: false, reason: expect.stringMatching(/\.caztor/) });
     expect(spawner.calls).toEqual([]);
+  });
+
+  /** A sandbox whose probe already passed, for checks made when a later turn's spec is built. */
+  async function probed() {
+    const made = await setup("claude");
+    made.spawner.enqueue({ stdout: [""], exit: ok });
+    made.spawner.enqueue({ stdout: ["2.1.317\n"], exit: ok });
+    expect((await made.sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME })).ok).toBe(true);
+    return made;
+  }
+  const turnArgs = async (sandbox: Awaited<ReturnType<typeof setup>>["sandbox"]) => {
+    const wrapper = await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME });
+    if (!wrapper.ok) throw new Error(wrapper.reason);
+    return wrapper.value(turnSpec("/home/u/.local/bin/claude")).args;
+  };
+
+  it("binds the project's CLI configuration and shared .caztor folders read-only when they are plain", async () => {
+    const { fs, sandbox } = await probed();
+    for (const dir of [".claude", ".caztor/agents", ".caztor/build"]) await fs.mkdir(`${ROOT}/${dir}`, { recursive: true });
+    await fs.writeFile(`${ROOT}/.mcp.json`, new TextEncoder().encode("{}"));
+    const bound = sources(await turnArgs(sandbox));
+    expect(bound.filter((source) => source.startsWith(`${ROOT}/`))).toEqual([`${ROOT}/.caztor/agents`, `${ROOT}/.caztor/build`, `${ROOT}/.claude`, `${ROOT}/.mcp.json`]);
+  });
+
+  it("never binds a link a turn left at a configuration path or a shared folder, checked again for every turn", async () => {
+    const { fs, sandbox } = await probed();
+    await fs.mkdir(`${ROOT}/.caztor`, { recursive: true });
+    await fs.mkdir("/home/u/.config/caztor", { recursive: true });
+    // What a collaborator's turn can leave in the writable project for the next one.
+    fs.symlink("../../u", `${ROOT}/.claude`);
+    fs.symlink(".caztor", `${ROOT}/.opencode`);
+    fs.symlink("../.config/caztor", `${ROOT}/.agents`);
+    fs.symlink("/nowhere", `${ROOT}/.mcp.json`);
+    fs.symlink("/home/u", `${ROOT}/.caztor/agents`);
+    await fs.mkdir(`${ROOT}/real-guides`, { recursive: true });
+    fs.symlink(`${ROOT}/real-guides`, `${ROOT}/.caztor/guides`);
+    const args = await turnArgs(sandbox);
+    expect(sources(args).filter((source) => source.startsWith(`${ROOT}/`) && source !== ROOT)).toEqual([]);
+    // The links stay as they are inside the sandbox, and a dangling one does not stop the turn.
+    expect(args).toContain("--chdir");
+  });
+
+  it("refuses a turn whose own folder in the private home became a link after the probe", async () => {
+    const { fs, sandbox } = await probed();
+    await fs.rm(`${PERSONAL}/opencode-xdg`, { recursive: true });
+    fs.symlink("/home/u/.config", `${PERSONAL}/opencode-xdg`);
+    expect(await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME })).toEqual({ ok: false, reason: expect.stringMatching(/not a plain folder/) });
+  });
+
+  it("refuses a turn whose .caztor became a link after the probe", async () => {
+    const { fs, sandbox } = await probed();
+    fs.symlink("/home/u", `${ROOT}/.caztor`);
+    expect(await sandbox.wrapper({ binary: "/home/u/.local/bin/claude", home: HOME })).toEqual({ ok: false, reason: expect.stringMatching(/\.caztor/) });
   });
 
   it("mounts only the package folder of a CLI installed with an npm prefix in the host's home, never the prefix", async () => {

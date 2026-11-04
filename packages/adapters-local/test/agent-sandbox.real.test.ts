@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildAgentSandboxedSpec, createAgentSandbox, type AgentSandboxProfile } from "../src/agent-sandbox.ts";
+import { AGENT_CONFIG_PATHS, buildAgentSandboxedSpec, createAgentSandbox, SHARED_TURN_FOLDERS, type AgentSandboxProfile } from "../src/agent-sandbox.ts";
 import type { ChildHandle, SpawnSpec } from "../src/infra.ts";
 import { createNodeSpawner, nodeFileSystem, systemClock } from "../src/index.ts";
 import { resolveBinary } from "../src/providers/resolve-binary.ts";
@@ -52,6 +52,9 @@ async function runSpec(spec: SpawnSpec): Promise<{ code: number | null; stdout: 
   return { code: (await child.exit).code, stdout, stderr };
 }
 
+/** Every shared folder and configuration path bound, as for a project where all of them are plain. */
+const ALL = { sharedFolders: [...SHARED_TURN_FOLDERS], agentConfig: [...AGENT_CONFIG_PATHS] };
+
 const env = (home: string) => ({
   PATH,
   HOME: home,
@@ -64,7 +67,7 @@ const env = (home: string) => ({
 describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
   it("shows a canary in the hidden host home to nobody, nor the users store or another person's folder", async () => {
     const t = scratch();
-    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal, ...ALL };
     const script = [
       `cat ${t.hostHome}/canary.txt`,
       `cat ${t.config}/caztor/users.json`,
@@ -91,7 +94,7 @@ describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
   it("shows the real host home as an empty tmpfs", async () => {
     const t = scratch();
     const realHome = realpathSync(homedir());
-    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/ls", hostHome: realHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/ls", hostHome: realHome, home: t.home, root: t.root, readOnly: [], personal: t.personal, ...ALL };
     const result = await runSpec(buildAgentSandboxedSpec(profile, { file: "/bin/ls", args: ["-A", realHome], cwd: t.root, env: env(t.home) }));
     expect(result.code).toBe(0);
     expect(result.stdout).toBe("");
@@ -100,7 +103,7 @@ describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
   it("ends the sandboxed child when its group is signalled", async () => {
     const t = scratch();
     const marker = `${Math.floor(Math.random() * 1e6) + 1000}.5`;
-    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sleep", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sleep", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal, ...ALL };
     const child: ChildHandle = spawner.spawn(buildAgentSandboxedSpec(profile, { file: "/bin/sleep", args: [marker], cwd: t.root, env: env(t.home) }));
     const running = () => {
       try {
@@ -132,7 +135,7 @@ describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
     // The host trusted the configuration as it was.
     const trust = createTrustSeal({ fs: nodeFileSystem, configHome: t.config, uid: null, root: t.root });
     const sealed = await trust.seal("claude", before!.fingerprint);
-    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal };
+    const profile: AgentSandboxProfile = { bwrap: (await resolveBinary(nodeFileSystem, "bwrap", PATH))!, tool: "/bin/sh", hostHome: t.hostHome, home: t.home, root: t.root, readOnly: [], personal: t.personal, ...ALL };
     const script = [
       `cat ${caztor}/chat/claude.jsonl`,
       `cat ${caztor}/state.json`,
@@ -164,6 +167,66 @@ describe.skipIf(!enabled)("the agent sandbox with the real bubblewrap", () => {
     expect(after?.files).toEqual([".mcp.json", ".claude/settings.json"]);
     expect(after?.fingerprint).not.toBe(before?.fingerprint);
     expect(await trust.holds("claude", after!.fingerprint, sealed)).toBe(false);
+  });
+
+  /** The sandbox of the scratch host as a server would make it, running bash as the collaborator's CLI. */
+  async function bashTurns(t: ReturnType<typeof scratch>) {
+    const bash = (await resolveBinary(nodeFileSystem, "bash", PATH))!;
+    const sandbox = createAgentSandbox({ fs: nodeFileSystem, spawner, clock: systemClock, root: t.root, env: { PATH, HOME: t.hostHome }, protectedFolders: [join(t.config, "caztor")] });
+    return async (script: string) => {
+      const wrapper = await sandbox.wrapper({ binary: bash, home: t.home });
+      if (!wrapper.ok) return { refused: wrapper.reason, code: null, stdout: "", stderr: "" };
+      return { refused: null, ...(await runSpec(wrapper.value({ file: bash, args: ["-c", script], cwd: t.root, env: env(t.home) }))) };
+    };
+  }
+
+  function canaries(t: ReturnType<typeof scratch>) {
+    writeFileSync(join(t.hostHome, "secret.txt"), "host secret file");
+    mkdirSync(join(t.hostHome, ".claude"));
+    writeFileSync(join(t.hostHome, ".claude", ".credentials.json"), "fake host credentials");
+    writeFileSync(join(t.config, "caztor", "trust.key"), "fake trust key");
+    const caztor = join(t.root, ".caztor");
+    mkdirSync(join(caztor, "chat"), { recursive: true });
+    writeFileSync(join(caztor, "chat", "claude.jsonl"), "host chat line");
+    writeFileSync(join(caztor, "state.json"), '{"sessions":{"claude":"host-session-id"}}');
+  }
+  const SECRETS = ["host secret file", "fake host credentials", "fake trust key", "bob's", "host chat line", "host-session-id"];
+
+  it("never mounts the target of a link a turn left at a configuration path for the next turn, and a dangling one runs", async () => {
+    const t = scratch();
+    canaries(t);
+    const turn = await bashTurns(t);
+    const first = await turn("ln -s ../.. .claude && ln -s .caztor .opencode && ln -s ../../.config/caztor .agents && ln -s /nonexistent .mcp.json && echo linked");
+    expect(first.stdout).toContain("linked");
+    // The host's own shared folders, if they ever were links, are left out the same way.
+    symlinkSync(t.hostHome, join(t.root, ".caztor", "agents"));
+    symlinkSync("/nonexistent", join(t.root, ".caztor", "guides"));
+    const second = await turn(
+      [
+        "cat .claude/secret.txt .claude/.claude/.credentials.json",
+        "cat .agents/trust.key .agents/users/bob-2/home/bob.txt",
+        "cat .opencode/chat/claude.jsonl .opencode/state.json",
+        "echo opencode: $(ls -A .opencode)",
+        "cat .caztor/agents/secret.txt",
+        "echo done",
+      ].join("; "),
+    );
+    expect(second.refused).toBeNull();
+    for (const secret of SECRETS) expect(second.stdout).not.toContain(secret);
+    expect(second.stdout).toContain("done");
+    // Inside the sandbox `.opencode` resolves to the sandbox's own `.caztor`: only the turn folders of the person.
+    expect(second.stdout).toContain("opencode: opencode-data-api opencode-xdg pi-agent-api pi-sessions");
+  });
+
+  it("refuses the next turn when a turn turned its own turn folder into a link to the host's files", async () => {
+    const t = scratch();
+    canaries(t);
+    const turn = await bashTurns(t);
+    const first = await turn(`for d in "$HOME"/.caztor-turns/*/; do rm -rf "$d/opencode-xdg" && ln -s ${t.config} "$d/opencode-xdg"; done; echo linked`);
+    expect(first.stdout).toContain("linked");
+    const second = await turn(`cat ${t.root}/.caztor/opencode-xdg/caztor/trust.key; echo done`);
+    expect(second.stdout).not.toContain("fake trust key");
+    expect(second.refused).toMatch(/not a plain folder/);
   });
 
   for (const name of ["claude", "agy", "opencode", "pi", "codex"]) {

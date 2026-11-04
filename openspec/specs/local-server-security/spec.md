@@ -216,6 +216,14 @@ A collaborator MUST sign in only through a one-time invite link the host creates
 - AND the project's existing `.claude/`, `.opencode/`, `.agents/`, `.mcp.json` and `opencode.json[c]` are read-only; a file it creates changes the fingerprint, so the host's next turn asks for confirmation again
 - AND a CLI installed under a prefix in the host's home mounts only its package folder; a broad folder of the host's home is never mounted
 
+#### Scenario: A link a turn leaves is never mounted from the host's side
+
+- GIVEN a collaborator's turn left a link at `.claude`, `.opencode`, `.agents`, `.mcp.json` or `opencode.json[c]` (for example `.claude -> ../..`), a shared `.caztor/` folder is a link, or a link replaced one of their own turn folders
+- WHEN the next collaborator turn or sign-in starts
+- THEN every bind source taken from the project is checked again for that spec, never remembered: it and each folder above it up to the project must be no link, and its real path must stay inside the project
+- AND a linked or missing configuration path or shared folder is not bound, so the link resolves only within the sandbox's own view (the project and the tmpfs), and a dangling one does not stop the turn
+- AND a turn folder of the private home that is not a plain folder, or a `.caztor` that is a link, refuses the turn with `isolation_failed`
+
 #### Scenario: The host's opencode configuration folder holds only opencode's own files
 
 - GIVEN `.caztor/opencode-xdg` holds a configuration that can run programs, or any file opencode does not write there

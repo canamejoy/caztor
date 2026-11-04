@@ -41,7 +41,6 @@ async function setup(options: { sandbox?: boolean; installed?: string[] } = {}) 
     fs,
     spawner,
     clock,
-    root: ROOT,
     env: ENV,
     ...(options.sandbox === false ? {} : { sandbox: sandbox.sandbox }),
     homeOf: async (user) => ({ ok: true, value: homeOf(user) }),
@@ -152,6 +151,19 @@ describe("signing a collaborator in from the browser", () => {
     expect(await t.relay.start(ALICE, "codex")).toMatchObject({ ok: false, error: { code: "not_installed" } });
   });
 
+  it("starts one sign-in at a time per person: of two started together, the first is ended before the second runs", async () => {
+    const t = await setup();
+    t.spawner.enqueue(FIRST["claude"]!);
+    t.spawner.enqueue(FIRST["codex"]!);
+    const [first, second] = await Promise.all([t.relay.start(ALICE, "claude"), t.relay.start(ALICE, "codex")]);
+    expect(first.ok && second.ok).toBe(true);
+    await flush();
+    expect(t.spawner.calls).toHaveLength(2);
+    expect(t.spawner.signals).toEqual(["SIGTERM"]);
+    expect(t.relay.view(ALICE, "claude")).toBeNull();
+    expect(t.relay.view(ALICE, "codex")?.state).toBe("running");
+  });
+
   it("keeps one sign-in per person: a new one ends the old, and nobody else sees or touches it", async () => {
     const t = await setup();
     t.spawner.enqueue(FIRST["claude"]!);
@@ -182,7 +194,7 @@ describe("signing the host in from the browser", () => {
     t.spawner.enqueue({ ...FIRST["codex"]!, exit: { code: 0, signal: null } });
     await t.relay.start(HOST, "codex");
     expect(t.sandbox.asked).toEqual([]);
-    expect(t.spawner.calls[0]).toEqual({ file: "/bin/codex", args: ["login", "--device-auth"], cwd: ROOT, env: { PATH: "/bin", HOME: "/home/host", LANG: "C.UTF-8", ANTHROPIC_API_KEY: "sk-host-key-must-not-pass", XDG_RUNTIME_DIR: "/run/user/1000" }, interactive: true });
+    expect(t.spawner.calls[0]).toEqual({ file: "/bin/codex", args: ["login", "--device-auth"], cwd: "/tmp/caztor-login-000001", env: { PATH: "/bin", HOME: "/home/host", LANG: "C.UTF-8", ANTHROPIC_API_KEY: "sk-host-key-must-not-pass", XDG_RUNTIME_DIR: "/run/user/1000", PWD: "/tmp/caztor-login-000001" }, interactive: true });
     await flush();
     expect(t.signedIn).toEqual([["host", "codex"]]);
   });
@@ -191,6 +203,46 @@ describe("signing the host in from the browser", () => {
     const t = await setup();
     t.spawner.enqueue(FIRST["agy"]!);
     await t.relay.start(HOST, "antigravity");
-    expect(t.spawner.calls[0]).toMatchObject({ file: "/usr/bin/script", args: terminalArgs("/bin/agy", []), cwd: ROOT, env: { ...ENV, SHELL: "/bin/sh" } });
+    expect(t.spawner.calls[0]).toMatchObject({ file: "/usr/bin/script", args: terminalArgs("/bin/agy", []), cwd: "/tmp/caztor-login-000001", env: { ...ENV, SHELL: "/bin/sh" } });
+  });
+
+  it.each([
+    ["claude", "subscription"],
+    ["codex", "device"],
+    ["opencode", "chatgpt"],
+    ["opencode", "menu"],
+    ["pi", "login"],
+    ["antigravity", "google"],
+  ] as const)("runs the host's %s sign-in (%s) in a fresh empty folder closed to others, never the project, and removes it after", async (provider, method) => {
+    const t = await setup();
+    // A collaborator's turn can write the project, so a plugin left there must not load with the host's sign-in.
+    await t.fs.mkdir(`${ROOT}/.opencode/plugin`, { recursive: true });
+    t.spawner.enqueue({ stdout: ["…"], exit: { code: 1, signal: null } });
+    // agy's sign-in check runs agy models the same way.
+    t.spawner.enqueue({ stdout: [""], exit: { code: 1, signal: null } });
+    expect((await t.relay.start(HOST, provider, method)).ok).toBe(true);
+    const cwd = t.spawner.calls[0]!.cwd;
+    expect(cwd).not.toBe(ROOT);
+    expect(cwd.startsWith(`${ROOT}/`)).toBe(false);
+    expect(cwd).toMatch(/^\/tmp\/caztor-login-/);
+    expect(await t.fs.readdir(cwd)).toEqual([]);
+    expect((await t.fs.stat(cwd)).mode & 0o777).toBe(0o700);
+    await flush();
+    expect(await t.fs.stat(cwd).then(() => true, () => false)).toBe(false);
+  });
+
+  it("runs agy models, the check of the host's agy sign-in, in a fresh folder too, and removes it", async () => {
+    const t = await setup();
+    t.spawner.enqueue(FIRST["agy"]!);
+    await t.relay.start(HOST, "antigravity");
+    await flush();
+    t.spawner.enqueue({ stdout: ["gemini-3-pro\n"], exit: { code: 0, signal: null } });
+    t.relay.send(HOST, "antigravity", { line: "4/0AVGzR1A-pasted-code" });
+    await flush();
+    const check = t.spawner.calls[1]!;
+    expect(check).toMatchObject({ file: "/bin/agy", args: ["models"] });
+    expect(check.cwd).toMatch(/^\/tmp\/caztor-login-/);
+    expect(check.cwd).not.toBe(t.spawner.calls[0]!.cwd);
+    expect(await t.fs.stat(check.cwd).then(() => true, () => false)).toBe(false);
   });
 });

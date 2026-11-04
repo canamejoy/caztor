@@ -27,6 +27,12 @@ export interface AgentSandboxProfile {
    * `.caztor/<name>` for each of `PERSONAL_TURN_FOLDERS`, so their CLI never writes the host's.
    */
   personal: string;
+  /**
+   * The names of `SHARED_TURN_FOLDERS` this turn gets read-only, and of `AGENT_CONFIG_PATHS` it gets read-only: only
+   * those that were, when the spec was built, a plain entry of the project reached through no link (see `plainInProject`).
+   */
+  sharedFolders: readonly string[];
+  agentConfig: readonly string[];
 }
 
 /** What a turn reads from the project's `.caztor/`: the provisioned agent files, the writing guides and the compile output. */
@@ -37,7 +43,7 @@ export const PERSONAL_TURN_FOLDERS = ["opencode-xdg", "opencode-data-api", "pi-s
  * Project files a host turn loads and trusts only after the host confirmed them (the project CLI configuration gates).
  * A collaborator's turn sees the existing ones read-only; one it creates is new to the gate, which asks the host again.
  */
-const AGENT_CONFIG_PATHS = [".claude", ".opencode", ".agents", ".mcp.json", "opencode.json", "opencode.jsonc"];
+export const AGENT_CONFIG_PATHS = [".claude", ".opencode", ".agents", ".mcp.json", "opencode.json", "opencode.jsonc"];
 
 /** Quotes one word for `sh`. */
 const shellWord = (word: string) => `'${word.replace(/'/g, "'\\''")}'`;
@@ -72,9 +78,11 @@ export function buildAgentSandboxedSpec(profile: AgentSandboxProfile, spec: Spaw
   // CLI folders: an empty tmpfs hides all of it, then only what a turn reads comes back read-only and its own folders writable.
   const caztor = `${profile.root}/.caztor`;
   args.push("--tmpfs", caztor);
-  for (const name of SHARED_TURN_FOLDERS) args.push("--ro-bind-try", `${caztor}/${name}`, `${caztor}/${name}`);
+  // bwrap resolves a bind source on the host's side and follows links in it, so only entries checked to be plain are
+  // bound. One that is a link is left as it is: inside the sandbox it resolves within the sandbox's own view.
+  for (const name of profile.sharedFolders) args.push("--ro-bind-try", `${caztor}/${name}`, `${caztor}/${name}`);
   for (const name of PERSONAL_TURN_FOLDERS) args.push("--bind", `${profile.personal}/${name}`, `${caztor}/${name}`);
-  for (const name of AGENT_CONFIG_PATHS) args.push("--ro-bind-try", `${profile.root}/${name}`, `${profile.root}/${name}`);
+  for (const name of profile.agentConfig) args.push("--ro-bind-try", `${profile.root}/${name}`, `${profile.root}/${name}`);
   args.push("--chdir", spec.cwd, "--");
   if (options.terminal === undefined) args.push(profile.tool, ...spec.args);
   else args.push(options.terminal, ...terminalArgs(profile.tool, spec.args));
@@ -217,15 +225,7 @@ export function createAgentSandbox(options: AgentSandboxOptions): AgentSandbox {
       throw new Refusal("Your private folder overlaps the host's home folder or the project, so it is not used.");
     }
 
-    const caztor = `${root}/.caztor`;
-    const caztorStats = await fs.lstat(caztor).catch(() => null);
-    if (caztorStats !== null && (caztorStats.isSymbolicLink() || !caztorStats.isDirectory())) {
-      throw new Refusal("The project's .caztor is not a plain folder, so a collaborator's turn could not have it hidden.");
-    }
-    for (const name of SHARED_TURN_FOLDERS) {
-      const found = await fs.lstat(`${caztor}/${name}`).catch(() => null);
-      if (found?.isSymbolicLink() === true) throw new Refusal(`The project's .caztor/${name} is a link, so it is not shown to a collaborator's turn.`);
-    }
+    await plainCaztor(root);
     const personal = await personalFolder(home, root);
 
     const readOnly: string[] = [];
@@ -252,7 +252,7 @@ export function createAgentSandbox(options: AgentSandboxOptions): AgentSandbox {
       await admit([installRoot(runner, hostHome)]);
       await admit(await libraries(runner, env, root));
     }
-    const profile: AgentSandboxProfile = { bwrap, tool, hostHome, home, root, readOnly, personal };
+    const profile = await current({ bwrap, tool, hostHome, home, root, readOnly, personal, sharedFolders: [], agentConfig: [] });
 
     const trial = await run(spawner, clock, buildAgentSandboxedSpec(profile, { file: tool, args: ["--version"], cwd: root, env }), PROBE_LIMIT_MS);
     if (trial.error !== undefined) throw new Refusal("Bubblewrap (bwrap) could not be started.");
@@ -281,6 +281,43 @@ export function createAgentSandbox(options: AgentSandboxOptions): AgentSandbox {
     return folder;
   }
 
+  /** Refuses a project whose `.caztor` is there but no plain folder: the tmpfs that hides it would land elsewhere. */
+  async function plainCaztor(root: string): Promise<void> {
+    const stats = await fs.lstat(`${root}/.caztor`).catch(() => null);
+    if (stats !== null && (stats.isSymbolicLink() || !stats.isDirectory())) {
+      throw new Refusal("The project's .caztor is not a plain folder, so a collaborator's turn could not have it hidden.");
+    }
+  }
+
+  /**
+   * Whether `relative` (below the project) may be a bind source: every component from the project down is there and is
+   * no link, and its real path is itself, inside the project. A missing or linked one is not bound.
+   */
+  async function plainInProject(root: string, relative: string): Promise<boolean> {
+    let path = root;
+    for (const part of relative.split("/")) {
+      path = `${path}/${part}`;
+      const stats = await fs.lstat(path).catch(() => null);
+      if (stats === null || stats.isSymbolicLink()) return false;
+    }
+    const resolved = await fs.realpath(path).catch(() => null);
+    return resolved === path && within(resolved, root);
+  }
+
+  /**
+   * The profile with what of the project and the private home a spec built now may bind. Checked again on every call,
+   * never remembered: a collaborator's turn writes the project and their home, so it can leave a link for the next one.
+   */
+  async function current(profile: AgentSandboxProfile): Promise<AgentSandboxProfile> {
+    await plainCaztor(profile.root);
+    const sharedFolders: string[] = [];
+    for (const name of SHARED_TURN_FOLDERS) if (await plainInProject(profile.root, `.caztor/${name}`)) sharedFolders.push(name);
+    const agentConfig: string[] = [];
+    for (const name of AGENT_CONFIG_PATHS) if (await plainInProject(profile.root, name)) agentConfig.push(name);
+    const personal = await personalFolder(profile.home, profile.root);
+    return { ...profile, personal, sharedFolders, agentConfig };
+  }
+
 
   return {
     async wrapper({ binary, home, terminal }) {
@@ -292,7 +329,7 @@ export function createAgentSandbox(options: AgentSandboxOptions): AgentSandbox {
         pending.catch(() => ready.delete(key));
       }
       try {
-        const profile = await pending;
+        const profile = await current(await pending);
         const program = terminal === true ? await terminalProgram(fs) : undefined;
         if (program === null) return { ok: false, reason: TERMINAL_MISSING };
         return { ok: true, value: (spec) => buildAgentSandboxedSpec(profile, spec, program === undefined ? {} : { terminal: program }) };

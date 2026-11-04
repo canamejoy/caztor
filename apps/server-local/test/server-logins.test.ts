@@ -127,14 +127,18 @@ describe("collaborators in the running server", () => {
     await t.server.close();
   });
 
-  it("signs the host in without a sandbox, with the server's environment, as before in a terminal", async () => {
+  it("signs the host in without a sandbox, with the server's environment, from an empty folder of its own", async () => {
     const t = await boot();
     t.spawner.enqueue({ stdout: ["Enter this one-time code\n   XZIF-17WOH\n"], exit: { code: 0, signal: null } });
     expect((await t.host("/api/logins/codex", { method: "POST", body: {} })).status).toBe(201);
     const spawned = t.spawner.calls.at(-1)!;
-    expect(spawned).toMatchObject({ file: join(t.bin, "codex"), args: ["login", "--device-auth"], cwd: t.project });
+    expect(spawned).toMatchObject({ file: join(t.bin, "codex"), args: ["login", "--device-auth"] });
+    // Never the project, which a collaborator's turn can write: a fresh folder closed to others, removed afterwards.
+    expect(spawned.cwd).not.toBe(t.project);
+    expect(spawned.cwd).toMatch(/\/caztor-login-[^/]+$/);
     expect(spawned.env).toMatchObject({ HOME: t.home, CLAUDE_CODE_OAUTH_TOKEN: "host-oauth" });
     await flush();
+    expect(existsSync(spawned.cwd)).toBe(false);
     expect(((await (await t.host("/api/logins/codex")).json()) as { login: unknown }).login).toMatchObject({ state: "signed_in", code: "XZIF-17WOH" });
     await t.server.close();
   });
