@@ -9,6 +9,7 @@ import {
   createAgentSandbox,
   createSandbox,
   createTectonicCompiler,
+  withBuildRecipe,
   nodeDirectoryWatcher,
   systemClock,
   type DirectoryWatcher,
@@ -182,15 +183,19 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
   const spawner = options.spawner ?? createNodeSpawner();
   // The opt-in bubblewrap sandbox: probed on demand, used only for projects that turned it on.
   const sandbox = createSandbox({ spawner, clock: systemClock, fs: options.fs, root, env: options.env });
-  const compiler = createTectonicCompiler({
-    spawner,
-    sandbox,
-    clock: systemClock,
-    fs: options.fs,
-    root,
-    store,
-    parentEnv: options.env,
-  });
+  // A project whose source is not itself a document declares its build step in .caztor/build.json.
+  const compiler = withBuildRecipe(
+    createTectonicCompiler({
+      spawner,
+      sandbox,
+      clock: systemClock,
+      fs: options.fs,
+      root,
+      store,
+      parentEnv: options.env,
+    }),
+    { spawner, clock: systemClock, fs: options.fs, root, parentEnv: options.env },
+  );
   const coordinator = createCompileCoordinator({ compiler });
   // Every collaborator's agent turn runs inside bubblewrap; the host's turns never do. Probed per CLI and person on first use.
   // Caztor's config folder (every person's private folder and the users store) is never mounted, beyond the person's own home.

@@ -10,6 +10,8 @@ export type { ProjectWatch, ProjectWatchOptions, WatchHost } from "./project-wat
 export { createTectonicCompiler, DOWNLOAD_TIME_LIMIT_MS, KILL_GRACE_MS, MAX_STDERR_BYTES, TIME_LIMIT_MS } from "./tectonic/compiler.ts";
 export type { TectonicCompilerOptions } from "./tectonic/compiler.ts";
 export { buildCompileArgs, buildCompileEnv, COMPILE_ENV_ALLOWLIST } from "./tectonic/command.ts";
+export { parseRecipe, RECIPE_FILE, RECIPE_TIME_LIMIT_MS, withBuildRecipe } from "./tectonic/build-recipe.ts";
+export type { BuildRecipe, BuildRecipeOptions } from "./tectonic/build-recipe.ts";
 export { createUserWriteLog } from "./user-writes.ts";
 export type { UserWriteLog, UserWriteRecorder } from "./user-writes.ts";
 export { createSnapshotStore, DEFAULT_SNAPSHOT_LIMITS } from "./snapshot-store.ts";

@@ -154,6 +154,21 @@ A project folder can carry configuration that makes the assistant's program star
 
 If any exist, the turn is refused with an "isolation failed" message and the chat lists the files. **Review project configuration** opens a dialog; the default button is Cancel, and **Trust this project's CLI configuration** records your choice in `.caztor/state.json` as a seal of the files' hash: an HMAC with a key kept outside every project, in `<config>/caztor/trust.key` (600, never mounted in any sandbox), so a later change to any of the files asks again, and a record someone else writes into the project does not count. A confirmation made before this seal existed is asked for once more. Without a configuration folder the key lives only in memory, and a confirmation lasts until Caztor stops. Only you, the host, can trust; a collaborator gets 403. opencode's own checks (its version and model list) never run inside the project folder: opencode is started with `--pure` in a private temporary folder that is deleted afterwards. Codex has no such check, because its project configuration could not be tested here.
 
+## Build recipe for a source that is not a document
+
+Some projects keep their text in a file that does not compile by itself: a PaperSmith workspace can keep `paper/main.tex` as its store of blocks and build the paper with a script. Declare that build in `.caztor/build.json`:
+
+```json
+{ "when": ["paper/main.tex"], "before": ["python3", "paper/build_preview.py"], "root": "paper/preview.tex" }
+```
+
+Compiling a file listed in `when` (Compile, auto-compile, or Compile <file>) first runs `before` in the project folder, as an argument list without a shell, then compiles `root` and shows its PDF. Other files compile as before.
+
+- Only you write this file: `.caztor/` is hidden from the tree and the file API. An agent's own tools are not bound by that, as everywhere else.
+- The step is your project's own code and runs as you, with the engine's environment only (`PATH`, `HOME`, cache, proxy and `TMPDIR`; never API keys). It is stopped after 2 minutes and when you cancel the compile.
+- A sandboxed compile refuses to run it, and so does every compile once collaborators can reach the server, since those compiles always run in the sandbox.
+- A step that fails shows its exit code and the end of its output in the problem list, and nothing is compiled.
+
 ## Snapshots and undo
 
 Before every assistant turn Caztor saves a snapshot of the project's files (the newest 20 turns are kept, large or numerous files are skipped and reported). After the turn the chat lists the changed files. **Undo** puts the files back as they were; if you edited a file yourself after the turn, you choose between a strict undo that stops, skipping those files, or forcing it. Text you typed in the editor during a turn is not attributed to the assistant.
