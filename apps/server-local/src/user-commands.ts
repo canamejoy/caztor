@@ -1,8 +1,8 @@
-import { createUserStore, credentialConfigHome, INVITE_DEFAULT_MINUTES, type FileSystem, type InviteView } from "@caztor/adapters-local";
+import { confirmRecipe, createTrustKey, createUserStore, credentialConfigHome, INVITE_DEFAULT_MINUTES, RECIPE_FILE, type FileSystem, type InviteView } from "@caztor/adapters-local";
 import { parseLifetime, type Command } from "./cli.ts";
 import { checkExposure } from "./server.ts";
 
-type UserCommand = Extract<Command, { command: "invite" | "users" | "revoke" }>;
+type UserCommand = Extract<Command, { command: "invite" | "users" | "revoke" | "trust-build" }>;
 
 const MINUTE_MS = 60_000;
 const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
@@ -47,6 +47,25 @@ export async function runUserCommand(
 ): Promise<{ code: number; lines: string[] }> {
   const configHome = credentialConfigHome(deps.env);
   if (configHome === null) return { code: 1, lines: ["Caztor cannot tell where your configuration folder is (set HOME or XDG_CONFIG_HOME)."] };
+  if (command.command === "trust-build") {
+    let root: string;
+    try {
+      root = await deps.fs.realpath(command.projectDir);
+    } catch {
+      return { code: 1, lines: [`The project folder does not exist: ${command.projectDir}`] };
+    }
+    const confirmed = await confirmRecipe({ fs: deps.fs, root, trustKey: createTrustKey({ fs: deps.fs, configHome, uid: process.getuid?.() ?? null }) });
+    if (!confirmed.ok) return { code: 1, lines: [confirmed.message] };
+    const { recipe } = confirmed;
+    return {
+      code: 0,
+      lines: [
+        `Confirmed ${RECIPE_FILE} in ${root} on this computer.`,
+        `Compiling ${recipe.when.join(", ")} now runs \`${recipe.before.join(" ")}\` in that folder, then compiles ${recipe.root}.`,
+        "Any change to the file needs a new confirmation.",
+      ],
+    };
+  }
   const now = deps.now ?? Date.now;
   const store = createUserStore({ fs: deps.fs, configHome, uid: process.getuid?.() ?? null, now });
 

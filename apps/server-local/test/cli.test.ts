@@ -57,6 +57,9 @@ describe("parseCommand", () => {
   it("reads the user commands", () => {
     expect(parseCommand(argv("invite", "Ana", "Lopez", "--public-name", "box.ts.net"), {})).toEqual({ ok: true, command: "invite", name: "Ana Lopez", exposure: { ...local, publicNames: ["box.ts.net"] } });
     expect(parseCommand(argv("users"), {})).toEqual({ ok: true, command: "users" });
+    expect(parseCommand(argv("trust-build", "/work/paper"), {})).toEqual({ ok: true, command: "trust-build", projectDir: "/work/paper" });
+    expect(parseCommand(argv("trust-build"), {})).toMatchObject({ ok: false });
+    expect(parseCommand(argv("trust-build", "/p", "--embed-origin", "http://x"), {})).toMatchObject({ ok: false });
     expect(parseCommand(argv("revoke", "abc"), {})).toEqual({ ok: true, command: "revoke", id: "abc" });
   });
 

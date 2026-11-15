@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { parseRelPath, type CompileEvent, type CompileRequest, type CompileResult, type CompilerPort, type Diagnostic, type RelPath } from "@caztor/core";
 import type { Clock, FileSystem, ProcessSpawner } from "../infra.ts";
 import { buildCompileEnv } from "./command.ts";
@@ -9,12 +9,15 @@ import { buildCompileEnv } from "./command.ts";
  *     { "when": ["paper/main.tex"], "before": ["python3", "paper/build_preview.py"], "root": "paper/preview.tex" }
  *
  * Compiling a file listed in `when` first runs `before` (an argument list, no shell) in the project folder, then
- * compiles `root` instead. `.caztor/` is hidden from the file API, so only someone with access to the folder itself
- * declares the step. The step gets the engine's allowlisted environment, never API keys, and does not run in a
+ * compiles `root` instead. A project can arrive with its own `.caztor/` (a clone, a shared folder, an archive), so
+ * the step runs only once the host confirmed exactly this file on this computer (`trust-build`): the confirmation is
+ * an HMAC, in `.caztor/build.seal`, with Caztor's private trust key, and any change to the file voids it. The step gets the engine's allowlisted environment, never API keys, and does not run in a
  * sandboxed compile: it is the project's own code, run as the host.
  */
 export const RECIPE_FILE = ".caztor/build.json";
+export const SEAL_FILE = ".caztor/build.seal";
 export const RECIPE_TIME_LIMIT_MS = 120_000;
+const SEAL_PREFIX = "hmac1:";
 const MAX_OUTPUT_BYTES = 16 * 1024;
 
 export interface BuildRecipe {
@@ -31,7 +34,31 @@ export interface BuildRecipeOptions {
   root: string;
   /** The server's environment. Only the engine's allowlisted names reach the step. */
   parentEnv: Readonly<Record<string, string | undefined>>;
+  /** Caztor's trust key (`createTrustKey`); null when it cannot be used, and then no recipe runs. */
+  trustKey: () => Promise<Uint8Array | null>;
   timeoutMs?: number;
+}
+
+/** The confirmation of these exact recipe bytes in this project folder. */
+export function sealOf(key: Uint8Array, root: string, recipe: Uint8Array): string {
+  const digest = createHash("sha256").update(recipe).digest("hex");
+  return SEAL_PREFIX + createHmac("sha256", key).update(`caztor-build-recipe\0${root}\0${digest}`).digest("base64url");
+}
+
+/** `trust-build`: checks the recipe and records the host's confirmation of it. Returns the recipe confirmed. */
+export async function confirmRecipe(options: { fs: FileSystem; root: string; trustKey: () => Promise<Uint8Array | null> }): Promise<{ ok: true; recipe: BuildRecipe } | { ok: false; message: string }> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await options.fs.readFile(`${options.root}/${RECIPE_FILE}`);
+  } catch {
+    return { ok: false, message: `There is no ${RECIPE_FILE} in ${options.root}.` };
+  }
+  const parsed = parseRecipe(new TextDecoder().decode(bytes));
+  if (!parsed.ok) return { ok: false, message: `${RECIPE_FILE} is not valid: ${parsed.message}.` };
+  const key = await options.trustKey();
+  if (key === null) return { ok: false, message: "Caztor's trust key cannot be used (see ~/.config/caztor/trust.key), so the confirmation cannot be kept." };
+  await options.fs.writeFile(`${options.root}/${SEAL_FILE}`, new TextEncoder().encode(sealOf(key, options.root, bytes)));
+  return { ok: true, recipe: parsed.recipe };
 }
 
 type Parsed = { ok: true; recipe: BuildRecipe } | { ok: false; message: string };
@@ -63,14 +90,28 @@ export function withBuildRecipe(inner: CompilerPort, options: BuildRecipeOptions
   const env = buildCompileEnv(options.parentEnv);
   const limit = options.timeoutMs ?? RECIPE_TIME_LIMIT_MS;
 
-  async function load(): Promise<Parsed | null> {
+  async function load(): Promise<(Parsed & { bytes: Uint8Array }) | null> {
     let bytes: Uint8Array;
     try {
       bytes = await fs.readFile(`${root}/${RECIPE_FILE}`);
     } catch {
       return null;
     }
-    return parseRecipe(new TextDecoder().decode(bytes));
+    return { ...parseRecipe(new TextDecoder().decode(bytes)), bytes };
+  }
+
+  async function confirmed(bytes: Uint8Array): Promise<boolean> {
+    const key = await options.trustKey();
+    if (key === null) return false;
+    let stored: Uint8Array;
+    try {
+      stored = await fs.readFile(`${root}/${SEAL_FILE}`);
+    } catch {
+      return false;
+    }
+    const expected = new TextEncoder().encode(sealOf(key, root, bytes));
+    const actual = new TextEncoder().encode(new TextDecoder().decode(stored).trim());
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
   }
 
   type StepOutcome = { status: "ok" } | { status: Exclude<CompileResult["status"], "success">; diagnostic?: Diagnostic };
@@ -129,6 +170,11 @@ export function withBuildRecipe(inner: CompilerPort, options: BuildRecipeOptions
       return;
     }
     const { recipe } = loaded;
+    if (!(await confirmed(loaded.bytes))) {
+      yield { type: "started", compileId };
+      yield finish("failed", problem(`${RECIPE_FILE} would run \`${recipe.before.join(" ")}\` before compiling ${req.main}, and it is not confirmed on this computer. Read it, then confirm it from the Caztor folder with: npm start -- trust-build "${root}"`));
+      return;
+    }
     if (req.sandboxed === true) {
       yield { type: "started", compileId };
       yield finish("failed", problem(`${RECIPE_FILE} runs a project command before compiling ${req.main}, which a sandboxed compile does not allow. Turn off "Sandboxed compile", or compile ${recipe.root} directly.`));

@@ -194,7 +194,7 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
       store,
       parentEnv: options.env,
     }),
-    { spawner, clock: systemClock, fs: options.fs, root, parentEnv: options.env },
+    { spawner, clock: systemClock, fs: options.fs, root, parentEnv: options.env, trustKey: shared.trustKey },
   );
   const coordinator = createCompileCoordinator({ compiler });
   // Every collaborator's agent turn runs inside bubblewrap; the host's turns never do. Probed per CLI and person on first use.

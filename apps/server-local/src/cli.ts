@@ -27,6 +27,7 @@ export type Command =
   | { ok: true; command: "invite"; name: string; exposure: Exposure; lifetime?: string }
   | { ok: true; command: "users" }
   | { ok: true; command: "revoke"; id: string }
+  | { ok: true; command: "trust-build"; projectDir: string }
   | { ok: false; usage: string };
 
 const COMMAND_USAGE = [
@@ -34,6 +35,7 @@ const COMMAND_USAGE = [
   "       npm start -- invite <name> [--for 7d|24h|90m|<ISO date>] [--public-name <name[:port]>] [--secure]",
   "       npm start -- users",
   "       npm start -- revoke <id>",
+  "       npm start -- trust-build <projectDir>   (confirm the project's .caztor/build.json on this computer)",
   "Option --embed-origin <origin>: serve inside the page of that origin (a PaperSmith dashboard) on this one project.",
   "Environment: CAZTOR_HOST, CAZTOR_PUBLIC_NAME (comma separated), CAZTOR_SECURE=1, CAZTOR_EMBED_ORIGIN.",
 ].join("\n");
@@ -80,6 +82,7 @@ export function parseCommand(argv: readonly string[], env: Readonly<Record<strin
   // `--for` belongs to an invite only.
   if (lifetime !== undefined) return usage;
   if (first === "users") return rest.length === 0 ? { ok: true, command: "users" } : usage;
+  if (first === "trust-build") return rest.length === 1 && embedOrigin === undefined ? { ok: true, command: "trust-build", projectDir: rest[0]! } : usage;
   if (first === "revoke") return rest.length === 1 ? { ok: true, command: "revoke", id: rest[0]! } : usage;
   if (first === undefined || rest.length > 0) return usage;
   return { ok: true, command: "serve", projectDir: first, exposure, ...(embedded === undefined ? {} : { embedOrigin: embedded }) };

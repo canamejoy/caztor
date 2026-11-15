@@ -13,7 +13,9 @@ if (!args.ok) {
 }
 
 if (args.command !== "serve") {
-  const result = await runUserCommand(args, { fs: nodeFileSystem, env: process.env });
+  // A project folder is given relative to where the user typed the command, as for serving.
+  const command = args.command === "trust-build" ? { ...args, projectDir: resolve(process.env["INIT_CWD"] ?? process.cwd(), args.projectDir) } : args;
+  const result = await runUserCommand(command, { fs: nodeFileSystem, env: process.env });
   for (const line of result.lines) (result.code === 0 ? console.log : console.error)(line);
   process.exit(result.code);
 }

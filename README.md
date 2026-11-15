@@ -164,7 +164,7 @@ Some projects keep their text in a file that does not compile by itself: a Paper
 
 Compiling a file listed in `when` (Compile, auto-compile, or Compile <file>) first runs `before` in the project folder, as an argument list without a shell, then compiles `root` and shows its PDF. Other files compile as before.
 
-- Only you write this file: `.caztor/` is hidden from the tree and the file API. An agent's own tools are not bound by that, as everywhere else.
+- It runs only once you confirm it on this computer: `npm start -- trust-build <projectDir>` checks the file, shows what will run and keeps an HMAC of its exact bytes in `.caztor/build.seal`, made with Caztor's private trust key. A recipe that arrives with a project (a clone, a shared folder, an archive), or one changed after you confirmed it, is refused with that command in the problem list.
 - The step is your project's own code and runs as you, with the engine's environment only (`PATH`, `HOME`, cache, proxy and `TMPDIR`; never API keys). It is stopped after 2 minutes and when you cancel the compile.
 - A sandboxed compile refuses to run it, and so does every compile once collaborators can reach the server, since those compiles always run in the sandbox.
 - A step that fails shows its exit code and the end of its output in the problem list, and nothing is compiled.
