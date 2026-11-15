@@ -40,6 +40,14 @@ describe("parseCommand", () => {
     expect(parseCommand(argv("--host=100.64.0.2", "/p", "--public-name", "box"), {})).toMatchObject({ exposure: { host: "100.64.0.2", publicNames: ["box"] } });
   });
 
+  it("reads --embed-origin, in either form, or CAZTOR_EMBED_ORIGIN, only when serving", () => {
+    expect(parseCommand(argv("/p", "--embed-origin", "http://127.0.0.1:8765"), {})).toEqual({ ok: true, command: "serve", projectDir: "/p", exposure: local, embedOrigin: "http://127.0.0.1:8765" });
+    expect(parseCommand(argv("--embed-origin=http://localhost:9000", "/p"), {})).toMatchObject({ embedOrigin: "http://localhost:9000" });
+    expect(parseCommand(argv("/p"), { CAZTOR_EMBED_ORIGIN: "http://127.0.0.1:1" })).toMatchObject({ embedOrigin: "http://127.0.0.1:1" });
+    expect(parseCommand(argv("/p", "--embed-origin"), {})).toMatchObject({ ok: false });
+    expect(parseCommand(argv("users", "--embed-origin", "http://x"), {})).toMatchObject({ ok: false });
+  });
+
   it("takes the same settings from CAZTOR_HOST, CAZTOR_PUBLIC_NAME and CAZTOR_SECURE, with options winning", () => {
     const env = { CAZTOR_HOST: "0.0.0.0", CAZTOR_PUBLIC_NAME: "a.ts.net, b.ts.net", CAZTOR_SECURE: "1" };
     expect(parseCommand(argv("/p"), env)).toMatchObject({ exposure: { host: "0.0.0.0", publicNames: ["a.ts.net", "b.ts.net"], secure: true } });

@@ -25,6 +25,8 @@ export interface SecurityConfig {
   sessions?: SessionLookup;
   /** Counts failed cookie checks per remote address. Only failures are throttled: a valid session always passes. */
   failedSessions?: RateLimiter;
+  /** Exact origins allowed to show the pages in a frame. None by default: no page may frame Caztor. */
+  frameAncestors?: readonly string[];
 }
 
 export const DEFAULT_UPLOAD_PATH = "/api/files/upload";
@@ -41,6 +43,12 @@ export const CONTENT_SECURITY_POLICY = [
   "base-uri 'none'",
   "frame-ancestors 'none'",
 ].join("; ");
+
+/** The policy with `frame-ancestors` naming the given origins instead of 'none'. */
+export function contentSecurityPolicy(frameAncestors: readonly string[] = []): string {
+  if (frameAncestors.length === 0) return CONTENT_SECURITY_POLICY;
+  return CONTENT_SECURITY_POLICY.replace("frame-ancestors 'none'", `frame-ancestors ${frameAncestors.join(" ")}`);
+}
 
 const SAFE_METHODS = new Set(["GET", "HEAD"]);
 
@@ -75,10 +83,11 @@ export function securityMiddleware(config: SecurityConfig): MiddlewareHandler[] 
   const uploadPath = config.uploadPath ?? DEFAULT_UPLOAD_PATH;
   const hosts = new Set(config.allowedHosts);
   const origins = new Set(config.allowedOrigins);
+  const policy = contentSecurityPolicy(config.frameAncestors);
 
   const headers: MiddlewareHandler = async (c, next) => {
     await next();
-    c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    c.header("Content-Security-Policy", policy);
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
   };

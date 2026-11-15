@@ -63,6 +63,7 @@ export function sessionRoutes(app: Hono, deps: ApiDeps): void {
     const user = userOf(c);
     return c.json({
       ...(papersmith === null ? {} : { papersmith }),
+      ...(deps.embed === undefined ? {} : { embed: deps.embed }),
       // A single-user server answers as it always did; the user is named only once collaborators can sign in.
       ...(user === null || deps.collaboratorMode !== true ? {} : { user }),
       project: { name: deps.projectName, ...(deps.projectId === undefined ? {} : { id: deps.projectId }) },

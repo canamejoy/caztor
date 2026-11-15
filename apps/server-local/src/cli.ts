@@ -23,7 +23,7 @@ export interface Exposure {
 }
 
 export type Command =
-  | { ok: true; command: "serve"; projectDir: string; exposure: Exposure }
+  | { ok: true; command: "serve"; projectDir: string; exposure: Exposure; embedOrigin?: string }
   | { ok: true; command: "invite"; name: string; exposure: Exposure; lifetime?: string }
   | { ok: true; command: "users" }
   | { ok: true; command: "revoke"; id: string }
@@ -34,7 +34,8 @@ const COMMAND_USAGE = [
   "       npm start -- invite <name> [--for 7d|24h|90m|<ISO date>] [--public-name <name[:port]>] [--secure]",
   "       npm start -- users",
   "       npm start -- revoke <id>",
-  "Environment: CAZTOR_HOST, CAZTOR_PUBLIC_NAME (comma separated), CAZTOR_SECURE=1.",
+  "Option --embed-origin <origin>: serve inside the page of that origin (a PaperSmith dashboard) on this one project.",
+  "Environment: CAZTOR_HOST, CAZTOR_PUBLIC_NAME (comma separated), CAZTOR_SECURE=1, CAZTOR_EMBED_ORIGIN.",
 ].join("\n");
 
 /**
@@ -50,15 +51,17 @@ export function parseCommand(argv: readonly string[], env: Readonly<Record<strin
   const names: string[] = [];
   let secure = false;
   let lifetime: string | undefined;
+  let embedOrigin: string | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     const [flag, inline] = arg.startsWith("--") && arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
     if (flag === "--secure" && inline === undefined) secure = true;
-    else if (flag === "--host" || flag === "--public-name" || flag === "--for") {
+    else if (flag === "--host" || flag === "--public-name" || flag === "--for" || flag === "--embed-origin") {
       const value = inline ?? args[(index += 1)];
       if (value === undefined || value === "" || value.startsWith("-")) return usage;
       if (flag === "--host") host = value;
       else if (flag === "--for") lifetime = value;
+      else if (flag === "--embed-origin") embedOrigin = value;
       else names.push(value);
     } else if (arg.startsWith("-") || arg === "") return usage;
     else positional.push(arg);
@@ -70,13 +73,16 @@ export function parseCommand(argv: readonly string[], env: Readonly<Record<strin
     secure: secure || env["CAZTOR_SECURE"] === "1",
   };
   const [first, ...rest] = positional;
+  const embedded = embedOrigin ?? (env["CAZTOR_EMBED_ORIGIN"] || undefined);
+  // `--embed-origin` belongs to serving only.
+  if (embedOrigin !== undefined && (first === "invite" || first === "users" || first === "revoke")) return usage;
   if (first === "invite") return rest.length > 0 ? { ok: true, command: "invite", name: rest.join(" "), exposure, ...(lifetime === undefined ? {} : { lifetime }) } : usage;
   // `--for` belongs to an invite only.
   if (lifetime !== undefined) return usage;
   if (first === "users") return rest.length === 0 ? { ok: true, command: "users" } : usage;
   if (first === "revoke") return rest.length === 1 ? { ok: true, command: "revoke", id: rest[0]! } : usage;
   if (first === undefined || rest.length > 0) return usage;
-  return { ok: true, command: "serve", projectDir: first, exposure };
+  return { ok: true, command: "serve", projectDir: first, exposure, ...(embedded === undefined ? {} : { embedOrigin: embedded }) };
 }
 
 const UNIT_MINUTES = { m: 1, h: 60, d: 24 * 60 } as const;

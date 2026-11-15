@@ -39,6 +39,10 @@ The choice of folders is kept in `caztor/projects.json` in your configuration fo
 
 The theme control in the header offers System, Light and Dark. The PDF page stays white.
 
+## Inside a PaperSmith dashboard
+
+`npm start -- <workspace> --embed-origin http://127.0.0.1:<port>` (or `CAZTOR_EMBED_ORIGIN`) serves Caztor for the page of that origin, which shows it in a frame: `smith ui` starts it this way in its PDF tab. Only that exact origin may frame the pages (`frame-ancestors`); every other check of the security gate stays as it is. The server stays on its one project: the project rail is hidden and listing, opening or creating projects answers 503. The PDF text becomes selectable, and each selection is posted to the embedding page; a `caztor:compose` message from that page and origin adds its text to the chat box, which you then send yourself.
+
 ## The four panes
 
 From left to right: the **file tree** (create, rename, delete, upload, folders), the **editor** (LaTeX and BibTeX highlighting, autosave, a banner and a compare view when a file changes on disk while you edit), the **PDF preview** (zoom and scroll are kept across compiles; a mark shows when the PDF is out of date) and the **chat**. The pane order is fixed and the sizes are remembered by the browser.

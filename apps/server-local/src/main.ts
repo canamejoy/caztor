@@ -30,6 +30,7 @@ try {
     host: exposure.host,
     publicNames: exposure.publicNames,
     secure: exposure.secure,
+    ...(args.embedOrigin === undefined ? {} : { embedOrigin: args.embedOrigin }),
   });
   console.log(`Caztor is running at ${server.url} for ${server.root}`);
   if (server.hostLink !== undefined) {

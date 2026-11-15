@@ -106,6 +106,8 @@ export interface ApiDeps {
     /** Makes a new project in the papers folder and opens it. */
     create(name: string): Promise<Result<void, ProjectOpenError>>;
   };
+  /** Set when the pages are shown in a frame of this origin (a PaperSmith dashboard); the web app then hides the navigator. */
+  embed?: { origin: string };
   /** Set in a PaperSmith workspace: where its paper is, and making it the way PaperSmith does. */
   papersmith?: {
     status(): Promise<{ main: RelPath; exists: boolean } | null>;

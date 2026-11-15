@@ -79,6 +79,25 @@ export interface ServerOptions {
   secure?: boolean;
   /** The clock for invite expiry and rate limits. Tests replace it. */
   now?: () => number;
+  /**
+   * The origin of the page that shows Caztor in a frame (a PaperSmith dashboard). Only that origin may frame the pages,
+   * and the server stays on its one project: the navigator is hidden and switching or creating projects is refused.
+   */
+  embedOrigin?: string;
+}
+
+/** An embedding origin is a plain `http(s)://host[:port]`, written exactly as browsers send it. */
+function checkEmbedOrigin(origin: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    throw new Error(`The embedding origin is not a valid origin: ${origin}`);
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.origin !== origin) {
+    throw new Error(`The embedding origin must be a plain http(s) origin such as http://127.0.0.1:8765: ${origin}`);
+  }
+  return origin;
 }
 
 export interface RunningServer {
@@ -260,7 +279,8 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
       sandbox: () => sandbox.probe(),
       compile: { coordinator, compiler },
       agents,
-      projects: shared.projects,
+      // Embedded, the server stays on its one project: the project routes answer 503.
+      ...(options.embedOrigin === undefined ? { projects: shared.projects } : { embed: { origin: options.embedOrigin } }),
       papersmith: {
         status: async () =>
           (await shared.isWorkspace(root))
@@ -274,7 +294,15 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
       logins,
       users: access.users,
     },
-    { token, allowedHosts: access.allowedHosts, allowedOrigins: access.allowedOrigins, projectId, sessions: access.sessions, failedSessions: access.failedSessions },
+    {
+      token,
+      allowedHosts: access.allowedHosts,
+      allowedOrigins: access.allowedOrigins,
+      projectId,
+      sessions: access.sessions,
+      failedSessions: access.failedSessions,
+      ...(options.embedOrigin === undefined ? {} : { frameAncestors: [options.embedOrigin] }),
+    },
   );
   registerStatic(built, { webRoot: options.webRoot, fs: options.fs, token: access.pageToken });
   // Changes made outside the editor (an agent, another program) reach the browser as `file_changed` events.
@@ -402,6 +430,7 @@ function createAccess(options: {
 /** Starts the local server: loopback unless exposed, one project at a time, token kept in memory. */
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const root = await resolveProjectRoot(options.fs, options.projectDir);
+  if (options.embedOrigin !== undefined) checkEmbedOrigin(options.embedOrigin);
   const token = resolveLaunchToken(options.env);
   const { host: bindHost, publicNames } = checkExposure(options.host ?? LOOPBACK, options.publicNames ?? []);
   const now = options.now ?? Date.now;
