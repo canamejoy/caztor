@@ -33,6 +33,17 @@ export const pdfjsEngine: PdfEngine = {
         done.catch(() => {});
         return { done, cancel: () => task.cancel() };
       },
+      renderText(index, container, scale) {
+        const page = pages[index];
+        if (page === undefined) return { done: Promise.reject(new Error(`There is no page ${index + 1}.`)), cancel() {} };
+        container.replaceChildren();
+        // The text layer sizes itself and its spans from this variable, as in PDF.js's own viewer.
+        container.style.setProperty("--total-scale-factor", String(scale));
+        const layer = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container, viewport: page.getViewport({ scale }) });
+        const done = layer.render().then(() => undefined);
+        done.catch(() => {});
+        return { done, cancel: () => layer.cancel() };
+      },
       destroy() {
         void loading.destroy();
       },

@@ -12,6 +12,8 @@ export interface PdfDocument {
   readonly pageSizes: readonly PageSize[];
   /** Draws page `index` (zero-based) onto `canvas` so that one point covers `scale` canvas pixels. */
   render(index: number, canvas: HTMLCanvasElement, scale: number): RenderTask;
+  /** Lays the selectable text of page `index` into `container`, one point per `scale` CSS pixels. Optional: without it no text can be selected. */
+  renderText?(index: number, container: HTMLElement, scale: number): RenderTask;
   /** Frees the document. Nothing may be drawn afterwards. */
   destroy(): void;
 }

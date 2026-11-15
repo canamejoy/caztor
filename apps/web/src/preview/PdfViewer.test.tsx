@@ -1,6 +1,6 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeDocument } from "../testing/fake-pdf.ts";
+import { fakeDocument, type FakeDocument } from "../testing/fake-pdf.ts";
 import { CSS_UNITS, layoutPages, scrollTopFor } from "./layout.ts";
 import { PdfViewer } from "./PdfViewer.tsx";
 
@@ -163,5 +163,45 @@ describe("PdfViewer reload without flicker", () => {
     first.releaseDrawings();
     await flush();
     expect(canvases(container).map((canvas) => canvas.dataset["label"])).toEqual(["v2"]);
+  });
+});
+
+describe("PdfViewer text selection", () => {
+  const withText = (doc: FakeDocument) => {
+    const rendered: number[] = [];
+    doc.renderText = (index, container) => {
+      rendered.push(index);
+      const span = window.document.createElement("span");
+      span.textContent = `Text of page ${index + 1}`;
+      container.replaceChildren(span);
+      return { done: Promise.resolve(), cancel() {} };
+    };
+    return rendered;
+  };
+
+  it("draws a text layer and reports the selected text with its page when asked to", async () => {
+    const doc = fakeDocument("a", 2);
+    const rendered = withText(doc);
+    const selected: Array<{ text: string; page: number }> = [];
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} onTextSelected={(s) => selected.push(s)} />);
+    await flush();
+    expect(rendered).toContain(0);
+    const span = container.querySelector<HTMLElement>('[data-page="1"] .pdf-viewer__text span')!;
+    const range = window.document.createRange();
+    range.selectNodeContents(span);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    fireEvent.mouseUp(scroller(container));
+    expect(selected).toEqual([{ text: "Text of page 1", page: 1 }]);
+    window.getSelection()!.removeAllRanges();
+  });
+
+  it("draws no text layer without a listener, as before", async () => {
+    const doc = fakeDocument("a", 2);
+    const rendered = withText(doc);
+    const { container } = render(<PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} />);
+    await flush();
+    expect(rendered).toEqual([]);
+    expect(container.querySelector(".pdf-viewer__text")).toBeNull();
   });
 });

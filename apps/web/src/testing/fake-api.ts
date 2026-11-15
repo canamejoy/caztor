@@ -20,6 +20,8 @@ export interface FakeApiInit {
   projects?: ProjectEntry[];
   /** Set to act as a PaperSmith workspace. */
   papersmith?: { main: string; exists: boolean };
+  /** Set when the page is shown in a frame of a PaperSmith dashboard. */
+  embed?: { origin: string };
   /** Why the server refuses to open a project. */
   openProjectError?: string;
   /** Who the page is signed in as; absent like an older server. */
@@ -305,6 +307,7 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
         ...(init.user === undefined ? {} : { user: { ...init.user } }),
         project: { name: init.projectName ?? "thesis" },
         ...(init.papersmith === undefined ? {} : { papersmith: { ...init.papersmith } }),
+        ...(init.embed === undefined ? {} : { embed: { ...init.embed } }),
         engine: init.engineAvailable === false ? { available: false, ...(init.engineReason === undefined ? {} : { reason: init.engineReason }) } : { available: true, version: "0.17.0" },
         sandbox: { available: false },
         settings: { ...state.settings },

@@ -66,6 +66,8 @@ export interface Session {
   user?: SessionUser;
   /** Set in a PaperSmith workspace: where its paper is, and whether it exists yet. */
   papersmith?: { main: string; exists: boolean };
+  /** Set when the page is shown in a frame of this origin (a PaperSmith dashboard): one project, no navigator. */
+  embed?: { origin: string };
   /** `id` changes every time a project is opened. */
   project: { name: string; id?: string };
   engine: Capability;

@@ -109,6 +109,15 @@ export class ChatController {
     this.patch({ drafts: { ...this.view.drafts, [provider]: text } });
   }
 
+  /** Adds text to the shown provider's message box, after a blank line when something is typed already. False without a provider. */
+  compose(text: string): boolean {
+    const provider = this.provider;
+    if (provider === null) return false;
+    const typed = this.view.drafts[provider] ?? "";
+    this.setDraft(provider, typed.trim() === "" ? text : `${typed.replace(/\s+$/, "")}\n\n${text}`);
+    return true;
+  }
+
   clearProblem(): void {
     if (this.view.problem !== null) this.patch({ problem: null });
   }

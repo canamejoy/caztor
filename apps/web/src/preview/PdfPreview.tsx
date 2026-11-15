@@ -8,6 +8,7 @@ import { stepZoom, type Anchor, type Zoom } from "./layout.ts";
 import { PdfViewer } from "./PdfViewer.tsx";
 import { INITIAL_PREVIEW_STATE, needsLoad, previewReducer } from "./preview-state.ts";
 import type { PrefsStore } from "./prefs.ts";
+import type { PdfSelection } from "../embed/bridge.ts";
 import "./PdfPreview.css";
 
 interface PdfPreviewProps {
@@ -15,6 +16,8 @@ interface PdfPreviewProps {
   engine: PdfEngine;
   compile: CompileState;
   prefs: PrefsStore;
+  /** Makes the text selectable and reports each selection. */
+  onTextSelected?: (selection: PdfSelection) => void;
 }
 
 /** Wait after the last scroll before the position is written to storage. */
@@ -25,7 +28,7 @@ function messageOf(error: unknown, fallback: string): string {
 }
 
 /** The preview pane: the latest PDF on canvas, zoom controls, and the empty, out-of-date and error states. */
-export function PdfPreview({ api, engine, compile, prefs }: PdfPreviewProps) {
+export function PdfPreview({ api, engine, compile, prefs, onTextSelected }: PdfPreviewProps) {
   const initial = useMemo(() => prefs.load(), [prefs]);
   const [state, dispatch] = useReducer(previewReducer, INITIAL_PREVIEW_STATE);
   const [doc, setDoc] = useState<PdfDocument | null>(null);
@@ -158,6 +161,7 @@ export function PdfPreview({ api, engine, compile, prefs }: PdfPreviewProps) {
               persist();
             }}
             onScaleChange={setFitPercent}
+            {...(onTextSelected === undefined ? {} : { onTextSelected })}
           />
         )}
       </div>

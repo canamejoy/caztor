@@ -534,3 +534,32 @@ describe("App and who is signed in", () => {
     await waitFor(() => expect(fake.calls).toContain("listProviders"));
   });
 });
+
+describe("embedded in a PaperSmith dashboard", () => {
+  const SMITH = "http://127.0.0.1:8765";
+
+  it("hides the project navigator", async () => {
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: true }, embed: { origin: SMITH } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    await screen.findByRole("textbox", { name: "Message to the assistant" });
+    expect(screen.queryByRole("navigation", { name: "Projects" })).toBeNull();
+    expect(fake.calls).not.toContain("listProjects");
+  });
+
+  it("puts the text the dashboard sends into the chat box, after what was typed", async () => {
+    const fake = createFakeApi({
+      settings: { disclosureAcknowledged: true },
+      embed: { origin: SMITH },
+      providers: { selected: "claude", providers: [{ id: "claude", installed: true, requiresModel: false, model: null }] },
+    });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message to the assistant" });
+    await waitFor(() => expect(fake.calls).toContain("chatHistory claude"));
+    fireEvent.change(box(), { target: { value: "Hello." } });
+    await waitFor(() => expect(box().value).toBe("Hello."));
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "caztor:compose", text: "Apply the annotations." }, origin: SMITH, source: window.parent }));
+    });
+    await waitFor(() => expect(box().value).toBe("Hello.\n\nApply the annotations."));
+  });
+});

@@ -19,6 +19,7 @@ import { createPrefsStore } from "../preview/prefs.ts";
 import { PreviewPane } from "../preview/PreviewPane.tsx";
 import type { StorageLike } from "../layout/storage.ts";
 import { ProjectRail } from "../projects/ProjectRail.tsx";
+import { listenForCompose, postSelection } from "../embed/bridge.ts";
 import { createThemeStore, type ThemeStore } from "../theme/theme.ts";
 import { ThemeControl } from "../theme/ThemeControl.tsx";
 import { CollaboratorsDialog } from "../users/CollaboratorsDialog.tsx";
@@ -130,6 +131,10 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
     void chat.load();
   }, [chat]);
 
+  // Shown inside a PaperSmith dashboard: its change-control panel sends text for the chat box and hears PDF selections.
+  const embedOrigin = projectSession.embed?.origin;
+  useEffect(() => (embedOrigin === undefined ? undefined : listenForCompose(embedOrigin, (text) => void chat.compose(text))), [embedOrigin, chat]);
+
   // Compile shortly after each successful save while the switch is on.
   const current = useRef({ autoCompile: settings.autoCompile, engine: projectSession.engine.available });
   current.current = { autoCompile: settings.autoCompile, engine: projectSession.engine.available };
@@ -235,7 +240,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
         <ThemeControl store={theme} />
       </header>
       <div className="app__body">
-        <ProjectRail list={listProjects} onOpen={openProject} onCreate={createProject} storage={previewStorage} />
+        {embedOrigin === undefined ? <ProjectRail list={listProjects} onOpen={openProject} onCreate={createProject} storage={previewStorage} /> : null}
         <main className="app__main">
           <Workspace
             layoutStore={layoutStore}
@@ -273,6 +278,7 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
                   onSettingsChange={change}
                   prefs={prefs}
                   onOpenDiagnostic={openAt}
+                  {...(embedOrigin === undefined ? {} : { onTextSelected: (selection) => postSelection(embedOrigin, selection) })}
                 />
               ),
               chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} onCompile={() => void compiler.start()} />,
