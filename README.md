@@ -35,6 +35,8 @@ The rail at the left lists your projects: every [PaperSmith](https://github.com/
 - **Hidden** from the tree and the file API: `.papersmith/`, `.pi/`, `.mcp.json`, `.env`, `.env.local` and `skills/kaggle-accounts/store/`. An agent's own tools are not bound by this, so do not treat it as a sandbox.
 - **Not changed:** PaperSmith itself. Caztor only reads a workspace's markers. A chat turn adds Caztor's agent files to the workspace, as in any project, and the workspace's own CLI configuration needs your confirmation first.
 
+- **Not walked:** folders that tools fill with files nobody edits here, at any depth: `.micromamba`, `.venv`, `.conda`, `__pycache__`, `node_modules`, `.git`, `.tox`, `.mypy_cache`, `.pytest_cache` and `.ruff_cache`. They are left out of the tree and of the scan every compile makes, so a workspace that holds Python environments compiles in seconds; a file inside one can still be opened by its path.
+
 The choice of folders is kept in `caztor/projects.json` in your configuration folder. Folders with more than 300 entries start folded in the tree, except `paper`.
 
 The theme control in the header offers System, Light and Dark. The PDF page stays white.

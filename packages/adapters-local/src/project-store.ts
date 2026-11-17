@@ -14,6 +14,12 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /** Prefix of the temporary files used for atomic writes; they are never listed. */
 export const TEMP_PREFIX = ".caztor-tmp-";
+/**
+ * Folders that tools fill with thousands of files nobody edits in a LaTeX project: environments, dependencies, git data
+ * and caches. Listing never walks into them, at any depth, so the tree and every compile stay fast in a project that
+ * holds code (a PaperSmith workspace with its Python environments). They can still be read by path.
+ */
+export const UNLISTED_FOLDERS: ReadonlySet<string> = new Set([".micromamba", ".venv", ".conda", "__pycache__", "node_modules", ".git", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache"]);
 
 /** Permission bits of a temporary file while it holds content, before the original's bits are applied. */
 const TEMP_MODE = 0o600;
@@ -135,6 +141,7 @@ export function createProjectStore(options: ProjectStoreOptions): ProjectStore {
         if (hideAgents && entry.name === "AGENTS.md") continue;
       }
       if (entry.isSymbolicLink() || !parseRelPath(path).ok) continue;
+      if (entry.isDirectory() && UNLISTED_FOLDERS.has(entry.name)) continue;
       const full = joinPath(dir, entry.name);
       // A name that is not valid UTF-8 comes back with replacement characters and cannot be opened: leave it out.
       if (entry.name.includes("\uFFFD") && !(await exists(full))) continue;

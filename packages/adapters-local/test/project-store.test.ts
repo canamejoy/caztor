@@ -116,6 +116,22 @@ describe.each(implementations)("project store reads and containment: %s", (_name
       ]);
     });
 
+    it("does not walk into environment, dependency and cache folders at any depth, which can still be read by path", async () => {
+      const { store, project, fs } = await setup();
+      const skipped = [".micromamba", "code/.venv", "code/.conda", "code/src/__pycache__", "code/node_modules", "code/.git", "code/.tox", "code/.mypy_cache", "code/.pytest_cache", "code/.ruff_cache"];
+      for (const dir of skipped) {
+        await fs.mkdir(`${project}/${dir}`, { recursive: true });
+        await fs.writeFile(`${project}/${dir}/inner.txt`, encode("x"));
+      }
+      await fs.writeFile(`${project}/code/src/model.py`, encode("m"));
+      await fs.mkdir(`${project}/code/venv`);
+      await fs.writeFile(`${project}/code/venv/kept.txt`, encode("k"));
+
+      expect((await store.list()).map((entry) => entry.path)).toEqual(["code", "code/src", "code/src/model.py", "code/venv", "code/venv/kept.txt"]);
+      const read = await store.read(rel("code/.venv/inner.txt"));
+      expect(read.ok && decode(read.value.bytes)).toBe("x");
+    });
+
     it("shows a user-authored AGENTS.md and hides one created by Caztor", async () => {
       const authored = await setup({ agentsMdCreatedByCaztor: false });
       await authored.fs.writeFile(`${authored.project}/AGENTS.md`, encode("mine"));
