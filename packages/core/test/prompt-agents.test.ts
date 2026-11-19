@@ -11,6 +11,7 @@ describe("a PaperSmith agent named at the start of a message", () => {
     expect(text).toContain("Ask one question per turn.");
     expect(text.endsWith("Why is eq. 3 exact?")).toBe(true);
     expect(text.indexOf("Ask one question per turn.")).toBeLessThan(text.indexOf("Why is eq. 3 exact?"));
+    expect(text).toContain("quote it word for word from the paper's LaTeX source in a `>` block");
   });
 
   it("keeps a multi-line message whole, and says when there is none", () => {

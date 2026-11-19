@@ -36,7 +36,7 @@ export function expandAgentCommand(userText: string, agents: readonly ProjectAge
   if (match === null || agent === undefined) return userText;
   const message = (match[2] ?? "").trim();
   return [
-    `[For this message, act as the PaperSmith agent "${agent.name}" of this workspace, defined in ${agent.file}. Its instructions follow; files and skills they name are read from the workspace. Caztor's own rules and tools still apply.]`,
+    `[For this message, act as the PaperSmith agent "${agent.name}" of this workspace, defined in ${agent.file}. Its instructions follow; files and skills they name are read from the workspace. Caztor's own rules and tools still apply. When you explain a passage of the paper, quote it word for word from the paper's LaTeX source in a \`>\` block, so the editor can highlight it.]`,
     agent.prompt,
     "[The user's message]",
     message === "" ? "(No message: begin as your instructions say.)" : message,

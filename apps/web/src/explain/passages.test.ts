@@ -17,6 +17,15 @@ describe("the passages a reply explains", () => {
     ]);
   });
 
+  it("reads the quotes inside a JSON reply, as PaperSmith's tutors answer", () => {
+    const reply = 'Reading the thread.\n```json\n' + JSON.stringify({ reply: "The claim is:\n> each colour class is updated in parallel without conflicts\nso it is exact.", hint: "Look at `the stencil loads need no barrier at all`." }, null, 2) + "\n```";
+    expect(explainedPassages(reply)).toEqual(["each colour class is updated in parallel without conflicts", "the stencil loads need no barrier at all"]);
+  });
+
+  it("takes long formulas, as written in LaTeX", () => {
+    expect(explainedPassages("It follows from $$\\Delta E_i = 2\\bar{J}\\,(z_i - 2\\kappa_i) + 2 h\\, s_i$$ and $x$.")).toEqual(["\\Delta E_i = 2\\bar{J}\\,(z_i - 2\\kappa_i) + 2 h\\, s_i"]);
+  });
+
   it("finds nothing in a reply that quotes nothing", () => {
     expect(explainedPassages("Equation 3 is exact because the colouring is proper.")).toEqual([]);
   });

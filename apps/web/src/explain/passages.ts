@@ -17,11 +17,33 @@ const MAX_PASSAGES = 30;
 const squash = (text: string) => text.replace(/\s+/g, " ").trim();
 const isWordChar = (char: string) => /[\p{L}\p{N}]/u.test(char);
 const keyOf = (text: string) => [...text.toLowerCase()].filter(isWordChar).join("");
-const looksLikePassage = (text: string) => text.split(" ").length >= MIN_WORDS && keyOf(text).length >= MIN_KEY_LENGTH;
+/** Prose of a few words, or a formula long enough to name one place. */
+const looksLikePassage = (text: string) => keyOf(text).length >= MIN_KEY_LENGTH && (text.split(" ").length >= MIN_WORDS || text.includes("\\"));
+
+/** Every string inside the JSON code blocks of a reply, as PaperSmith's tutors answer, in order. */
+function jsonStrings(reply: string): string[] {
+  const strings: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") strings.push(value);
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (typeof value === "object" && value !== null) Object.values(value).forEach(collect);
+  };
+  for (const match of reply.matchAll(/```json\s*\n([\s\S]*?)\n```/g)) {
+    try {
+      collect(JSON.parse(match[1]!));
+    } catch {
+      // Not valid JSON: its text is read as it is.
+    }
+  }
+  return strings;
+}
 
 /** The quoted passages of a reply, in order of appearance, each once. */
 export function explainedPassages(reply: string): string[] {
+  const inner = jsonStrings(reply);
+  if (inner.length > 0) return explainedPassages(inner.join("\n\n").concat("\n", reply.replace(/```json\s*\n[\s\S]*?\n```/g, "")));
   const found: Array<{ at: number; text: string }> = [];
+  for (const match of reply.matchAll(/\$\$([\s\S]+?)\$\$|\$([^$\n]+)\$/g)) found.push({ at: match.index, text: (match[1] ?? match[2])! });
   for (const match of reply.matchAll(/`([^`\n]+)`/g)) found.push({ at: match.index, text: match[1]! });
   for (const match of reply.matchAll(/“([^”\n]+)”|"([^"\n]+)"/g)) found.push({ at: match.index, text: (match[1] ?? match[2])! });
   for (const match of reply.matchAll(/(?:^>[ \t]?.*(?:\n|$))+/gm)) found.push({ at: match.index, text: match[0].replace(/^>[ \t]?/gm, " ") });
