@@ -10,6 +10,7 @@ import {
   createSandbox,
   createTectonicCompiler,
   withBuildRecipe,
+  signedInProviders,
   nodeDirectoryWatcher,
   systemClock,
   type DirectoryWatcher,
@@ -270,6 +271,10 @@ function createProjectRuntime(root: string, shared: Shared): ProjectRuntime {
         : ensureUserHome({ fs: options.fs, configHome: shared.personal.configHome, uid: shared.personal.uid, userId: user.id, projectRoot: root }),
     onSignedIn: (user, provider) => agents.turns.noteLogin(provider, "signed_in", user),
   });
+  // The host's own CLI sign-ins serve this project too: say so instead of offering a sign-in that already happened.
+  void signedInProviders(options.fs, options.env).then((providers) => {
+    for (const provider of providers) if (agents.turns.loginOf(provider) === "unknown") agents.turns.noteLogin(provider, "signed_in");
+  }, () => {});
   const projectId = randomUUID();
   const built = createApp(
     {

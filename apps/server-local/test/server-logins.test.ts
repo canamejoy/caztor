@@ -98,6 +98,8 @@ describe("collaborators in the running server", () => {
     const t = await boot();
     const ana = await t.invite("Ana");
     const privateHome = join(t.home, ".config", "caztor", "users", ana.id, "home");
+    // The host signs in with its own token; Ana's sign-in must leave the host's state as it was.
+    const hostBefore = await loginOf(t.host);
     // ldd of the CLI's interpreter, the --version probe in the sandbox, then the sign-in.
     t.spawner.enqueue({ stdout: [""], exit: { code: 0, signal: null } });
     t.spawner.enqueue({ stdout: ["2.1.317 (Claude Code)\n"], exit: { code: 0, signal: null } });
@@ -117,7 +119,7 @@ describe("collaborators in the running server", () => {
     expect(followed.login.text).toContain("https://claude.com/cai/oauth/authorize");
     // The login state is Ana's alone.
     expect(await loginOf(ana.call)).toBe("signed_in");
-    expect(await loginOf(t.host)).toBe("unknown");
+    expect(await loginOf(t.host)).toBe(hostBefore);
     // Nobody else sees, feeds or cancels it.
     expect(((await (await t.host("/api/logins/claude")).json()) as { login: unknown }).login).toBeNull();
     const bo = await t.invite("Bo");
