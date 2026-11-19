@@ -11,6 +11,7 @@ export { createTectonicCompiler, DOWNLOAD_TIME_LIMIT_MS, KILL_GRACE_MS, MAX_STDE
 export type { TectonicCompilerOptions } from "./tectonic/compiler.ts";
 export { buildCompileArgs, buildCompileEnv, COMPILE_ENV_ALLOWLIST } from "./tectonic/command.ts";
 export { signedInProviders } from "./login/credentials.ts";
+export { createProjectAgents, PROJECT_AGENTS_DIR } from "./project-agents.ts";
 export { confirmRecipe, parseRecipe, RECIPE_FILE, RECIPE_TIME_LIMIT_MS, SEAL_FILE, sealOf, withBuildRecipe } from "./tectonic/build-recipe.ts";
 export type { BuildRecipe, BuildRecipeOptions } from "./tectonic/build-recipe.ts";
 export { createUserWriteLog } from "./user-writes.ts";

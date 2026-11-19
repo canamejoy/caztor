@@ -440,9 +440,11 @@ describe("slash commands in the chat", () => {
   it("/provider moves to an installed provider, and explains an unknown one", async () => {
     const { fake } = await setup(installed);
     await type("/provider nope");
-    expect(await screen.findByRole("alert")).toHaveTextContent(/claude.*opencode.*codex.*antigravity/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/opencode.*claude.*pi.*antigravity/);
     await type("/provider codex");
-    await waitFor(() => expect(fake.calls).toContain("selectProvider codex"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Name a provider");
+    await type("/provider pi");
+    await waitFor(() => expect(fake.calls).toContain("selectProvider pi"));
   });
 
   it("/new starts a new chat and /recheck looks for the providers again", async () => {
@@ -453,3 +455,34 @@ describe("slash commands in the chat", () => {
     expect(fake.chat.starts).toEqual([]);
   });
 });
+
+describe("PaperSmith agents in the slash menu", () => {
+  const listing = { selected: "claude" as const, providers: [{ id: "claude" as const, installed: true, requiresModel: false, model: null }] };
+  const agents = [
+    { name: "experiments-tutor", description: "Tutor for the experiments." },
+    { name: "math-tutor", description: "Socratic math tutor." },
+  ];
+
+  it("offers the workspace's agents after Caztor's commands, with their descriptions", async () => {
+    await setup({ providers: listing, agents });
+    await userEvent.type(box(), "/");
+    const menu = await screen.findByRole("listbox", { name: "Commands" });
+    const names = within(menu).getAllByRole("option").map((option) => option.textContent ?? "");
+    expect(names.some((text) => text.startsWith("/math-tutor") && text.includes("Socratic math tutor."))).toBe(true);
+    expect(names.some((text) => text.startsWith("/experiments-tutor"))).toBe(true);
+  });
+
+  it("sends the agent's name and the message, so the server runs it as that agent", async () => {
+    const { fake } = await setup({ providers: listing, agents });
+    await userEvent.type(box(), "/math-tutor why is equation 3 exact?{Enter}");
+    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/math-tutor why is equation 3 exact?" }]));
+  });
+
+  it("lists the providers the selector shows in the /provider hint", async () => {
+    await setup({ providers: listing, agents });
+    await userEvent.type(box(), "/prov");
+    const menu = await screen.findByRole("listbox", { name: "Commands" });
+    expect(within(menu).getByRole("option").textContent).toContain("opencode|claude|pi|antigravity");
+  });
+});
+

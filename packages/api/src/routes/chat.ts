@@ -185,6 +185,13 @@ export function chatRoutes(app: Hono, deps: ApiDeps): void {
     return c.json(result.value);
   });
 
+  /** `GET /api/chat/agents`: the project's own agents, by name and description, for the chat's slash menu. */
+  app.get("/api/chat/agents", async (c: Context) => {
+    if (agents === undefined) return unavailable(c);
+    const listed = (await agents.projectAgents?.list().catch(() => [])) ?? [];
+    return c.json({ agents: listed.map(({ name, description }) => ({ name, description })) });
+  });
+
   app.get("/api/chat/history", async (c: Context) => {
     if (agents === undefined) return unavailable(c);
     const person = personOf(c, deps);

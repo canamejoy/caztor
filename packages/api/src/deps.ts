@@ -1,6 +1,7 @@
 import type { EventHub, HeartbeatClock } from "./sse.ts";
 import type { RateLimiter } from "./users.ts";
 import type {
+  ProjectAgentsPort,
   AgentRunnerPort,
   ChatHistoryPort,
   CompileCoordinator,
@@ -158,5 +159,7 @@ export interface ApiDeps {
     runners: Partial<Record<ProviderId, AgentRunnerPort>>;
     /** The turn whose undo is available now (the top of the undo stack), or null. */
     undoable(): Promise<Result<string | null, { message: string }>>;
+    /** The project's own agents (PaperSmith's), offered in the chat as `/<name>`. */
+    projectAgents?: ProjectAgentsPort;
   };
 }

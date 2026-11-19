@@ -1,4 +1,4 @@
-import {
+import { createProjectAgents,
   createBuiltInGuideSource,
   createChatHistory,
   createProvisioner,
@@ -52,6 +52,7 @@ export function createAgentServices(options: AgentServicesOptions): NonNullable<
   const guides = options.guides === undefined ? builtIn : withFallback(options.guides, builtIn);
   const provisioner = createProvisioner({ fs, root, state, store, agentsDir: options.agentsDir ?? defaultAgentsDir(), guides });
   const history = createChatHistory({ fs, root });
+  const projectAgents = createProjectAgents({ fs, root });
   const turns = createTurnService({
     runners,
     provisioner,
@@ -60,9 +61,10 @@ export function createAgentServices(options: AgentServicesOptions): NonNullable<
     userWrites,
     rescan: () => store.rescan(),
     history,
+    projectAgents,
     ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.turnOwner === undefined ? {} : { turnOwner: options.turnOwner }),
   });
-  return { turns, history, runners, undoable: () => snapshots.undoable() };
+  return { turns, history, runners, undoable: () => snapshots.undoable(), projectAgents };
 }

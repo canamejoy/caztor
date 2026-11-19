@@ -3,7 +3,8 @@ import { ApiError } from "../api/client.ts";
 import type { ApiClient, AuthMode, ProviderId, ProvidersListing, TurnEvent, TurnStreamRequest, UndoConflict, UndoMode } from "../api/types.ts";
 
 type ChatApi = Pick<ApiClient, "listProviders" | "chatHistory" | "streamTurn" | "stopTurn" | "recheckProviders" | "selectProvider" | "setProviderModel" | "setAuthMode" | "saveCredential" | "deleteCredential" | "trustProjectConfig" | "resetChat" | "undoTurn" | "replaceDefinition"> &
-  Partial<LoginApi>;
+  Partial<LoginApi> &
+  Partial<Pick<ApiClient, "listAgents">>;
 
 /** Signing in to a provider's CLI from the browser. */
 export type LoginApi = Pick<ApiClient, "startLogin" | "followLogin" | "sendLogin" | "cancelLogin">;
@@ -107,6 +108,15 @@ export class ChatController {
 
   setDraft(provider: ProviderId, text: string): void {
     this.patch({ drafts: { ...this.view.drafts, [provider]: text } });
+  }
+
+  /** The project's own agents for the slash menu; none when they cannot be read. */
+  async agents(): Promise<Array<{ name: string; description: string }>> {
+    try {
+      return (await this.api.listAgents?.()) ?? [];
+    } catch {
+      return [];
+    }
   }
 
   /** Adds text to the shown provider's message box, after a blank line when something is typed already. False without a provider. */

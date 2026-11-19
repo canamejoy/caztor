@@ -245,6 +245,8 @@ export interface ApiClient {
   subscribeEvents(listener: (event: ServerEvent) => void): () => void;
   listProviders(): Promise<ProvidersListing>;
   chatHistory(provider: ProviderId): Promise<ChatHistory>;
+  /** The project's own agents (PaperSmith's), which a message can name with `/<name>`. */
+  listAgents(): Promise<Array<{ name: string; description: string }>>;
   /**
    * Reads a turn's event stream: `onEvent` gets each event with its sequence number. Resolves when the server ends the
    * stream. A refused start fails with an `ApiError` carrying the server's message (status 400 or 409); a dropped

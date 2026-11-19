@@ -225,6 +225,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     },
     listProviders: () => request<ProvidersListing>("GET", "/api/providers"),
     chatHistory: (provider) => request<ChatHistory>("GET", `/api/chat/history?${query({ provider })}`),
+    listAgents: async () => (await request<{ agents: Array<{ name: string; description: string }> }>("GET", "/api/chat/agents")).agents,
     recheckProviders: () => request<ProvidersListing>("POST", "/api/providers/recheck", json({})),
     selectProvider: (provider) => request<ProvidersListing>("PUT", "/api/providers/selected", json({ provider })),
     trustProjectConfig: (provider, fingerprint) =>

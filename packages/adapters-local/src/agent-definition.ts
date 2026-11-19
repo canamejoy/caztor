@@ -9,7 +9,7 @@ type Frontmatter = Record<string, string | Record<string, string>>;
  * Reads the flat `key: value` frontmatter these definitions use, with one level of nested keys. Returns null when
  * the text has no frontmatter block or a line this small reader does not understand.
  */
-function parseFrontmatter(text: string): { data: Frontmatter; body: string } | null {
+export function parseFrontmatter(text: string): { data: Frontmatter; body: string } | null {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
   if (match === null) return null;
   const data: Frontmatter = {};

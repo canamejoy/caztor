@@ -76,7 +76,9 @@ Each provider's availability, version and (for opencode) model list are detected
 
 ### Commands
 
-Type `/` at the start of the message box to see the commands: `/new`, `/model [name]`, `/provider <name>`, `/login`, `/recheck`, `/compile` and `/stop`. Move with the arrows, run with Enter, complete with Tab, close with Escape. They run in Caztor and never reach the assistant. The CLIs' own slash commands are not available, because a turn turns them off. Text after a slash that names no command, such as a path, is sent as a normal message.
+Type `/` at the start of the message box to see the commands: `/new`, `/model [name]`, `/provider <name>` (opencode, claude, pi or antigravity), `/login`, `/recheck`, `/compile` and `/stop`. Move with the arrows, run with Enter, complete with Tab, close with Escape. They run in Caztor and never reach the assistant. The CLIs' own slash commands are not available, because a turn turns them off. Text after a slash that names no command, such as a path, is sent as a normal message.
+
+**The project's own agents.** In a project with `.claude/agents/<name>.md` files, such as a PaperSmith workspace (`math-tutor`, `experiments-tutor`, `paper-reviewer` and the rest), the menu also lists each agent with the first sentence of its description. `/math-tutor <message>` sends the message as that agent: the server puts the agent's instructions before your message, so it works with every provider, and the chat shows what you typed. The turn keeps Caztor's rules and file tools; an agent that expects to run commands only reads and edits files here. When `.claude/skills` is PaperSmith's link to the workspace's `skills/`, the skill paths in the instructions are given through `skills/`, which Caztor's agent may read. Caztor's own agent (`caztor.md`) is not listed, and an agent never replaces a command of the same name.
 
 ### Account or API key
 

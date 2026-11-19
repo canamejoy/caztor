@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../components/Dialog.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
-import { PROVIDER_IDS } from "@caztor/core";
+import { PROVIDER_ORDER } from "./providers.ts";
 import { Composer, type SlashCommand } from "./Composer.tsx";
 import { LoginHint } from "./LoginHint.tsx";
 import type { ChatController } from "./controller.ts";
@@ -21,6 +21,15 @@ interface ChatPanelProps {
   onCompile?: () => void;
 }
 
+/** Caztor's own commands: an agent with one of these names cannot shadow it. */
+const BUILT_IN: ReadonlySet<string> = new Set(["new", "model", "provider", "login", "recheck", "compile", "stop"]);
+
+/** The first sentence of an agent's description, short enough for one line of the menu. */
+function shortHint(description: string): string {
+  const first = description.split(/(?<=[.:;])\s/)[0] ?? description;
+  return first.length > 110 ? `${first.slice(0, 107)}...` : first;
+}
+
 /** The body of the chat pane: the conversation, what went wrong, and the message box. */
 export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps) {
   const [loginNote, setLoginNote] = useState<string | null>(null);
@@ -34,6 +43,19 @@ export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps)
   const [trustProblem, setTrustProblem] = useState<string | null>(null);
 
   useEffect(() => () => controller.dispose(), [controller]);
+
+  // The workspace's own agents (PaperSmith's): `/<name> message` runs the message as that agent.
+  // Asked once the providers are in, so a failing first load is the providers' own.
+  const [agents, setAgents] = useState<Array<{ name: string; description: string }>>([]);
+  const loaded = !view.loading && view.loadError === null;
+  useEffect(() => {
+    if (!loaded) return;
+    let live = true;
+    void controller.agents().then((listed) => live && setAgents(listed));
+    return () => {
+      live = false;
+    };
+  }, [controller, loaded]);
 
   if (view.loadError !== null) {
     return (
@@ -62,15 +84,20 @@ export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps)
   const commands: SlashCommand[] = [
     { name: "new", hint: "Start a new chat" },
     { name: "model", argument: "[name]", hint: "Set the model; with no name, the provider's default" },
-    { name: "provider", argument: PROVIDER_IDS.join("|"), hint: "Change the provider" },
+    { name: "provider", argument: PROVIDER_ORDER.join("|"), hint: "Change the provider" },
     { name: "login", hint: "How to sign in to this provider" },
     { name: "recheck", hint: "Look for the installed providers again" },
     ...(onCompile === undefined ? [] : [{ name: "compile", hint: "Compile the project" }]),
     { name: "stop", hint: "Stop the running turn" },
+    ...agents.filter((agent) => !BUILT_IN.has(agent.name)).map((agent) => ({ name: agent.name, argument: "[message]", hint: shortHint(agent.description) })),
   ];
 
-  /** Runs a command typed in the message box. Nothing here reaches the assistant. */
+  /** Runs a command typed in the message box. Only an agent's command reaches the assistant, as a message. */
   async function runCommand(name: string, argument: string): Promise<void> {
+    if (agents.some((agent) => agent.name === name) && !BUILT_IN.has(name)) {
+      await controller.send(argument === "" ? `/${name}` : `/${name} ${argument}`);
+      return;
+    }
     if (provider !== null) controller.setDraft(provider, "");
     setCommandProblem(null);
     setLoginNote(null);
@@ -93,8 +120,8 @@ export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps)
             : info.auth.loginHint,
       );
     } else if (name === "provider") {
-      const wanted = PROVIDER_IDS.find((id) => id === argument);
-      if (wanted === undefined) setCommandProblem(`Name a provider: ${PROVIDER_IDS.join(", ")}.`);
+      const wanted = PROVIDER_ORDER.find((id) => id === argument);
+      if (wanted === undefined) setCommandProblem(`Name a provider: ${PROVIDER_ORDER.join(", ")}.`);
       else await controller.selectProvider(wanted);
     } else if (name === "model" && provider !== null) {
       setCommandProblem(await controller.setModel(provider, argument === "" ? null : argument));

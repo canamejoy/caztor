@@ -16,6 +16,8 @@ export interface FakeApiInit {
   pdf?: Uint8Array;
   /** The providers the server lists. Default: claude installed and selected, opencode and codex not installed. */
   providers?: ProvidersListing;
+  /** The project's own agents (PaperSmith's), as the slash menu lists them. */
+  agents?: Array<{ name: string; description: string }>;
   /** What the project navigator lists. Default: nothing. */
   projects?: ProjectEntry[];
   /** Set to act as a PaperSmith workspace. */
@@ -418,6 +420,10 @@ export function createFakeApi(init: FakeApiInit = {}): FakeApi {
       await begin("readLog");
       if (compile.log === null) throw apiError("no_log", "There is no compile log yet.", 404);
       return compile.log;
+    },
+    async listAgents() {
+      await begin("listAgents");
+      return structuredClone(init.agents ?? []);
     },
     async listProviders() {
       await begin("listProviders");

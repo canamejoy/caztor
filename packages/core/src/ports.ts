@@ -102,6 +102,20 @@ export interface CompileResult {
   durationMs: number;
   logAvailable: boolean;
 }
+/** An agent the project defines itself, such as PaperSmith's `.claude/agents/<name>.md`. */
+export interface ProjectAgent {
+  name: string;
+  description: string;
+  /** The agent's instructions: its file without the frontmatter. */
+  prompt: string;
+  /** Where it is defined, relative to the project folder. */
+  file: string;
+}
+
+export interface ProjectAgentsPort {
+  list(): Promise<ProjectAgent[]>;
+}
+
 /** How many files a turn names as not protected by undo; the rest are only counted, so the event stays small. */
 export const MAX_NAMED_UNPROTECTED = 20;
 

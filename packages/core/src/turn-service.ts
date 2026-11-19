@@ -2,10 +2,11 @@ import { GUIDES_DIR, isGuideTarget } from "./agent-targets.ts";
 import { authModeOf, credentialSlot } from "./auth.ts";
 import { compactEvents, type ChatHistoryPort } from "./chat-history.ts";
 import { createReplayBuffer, validateAgentEvent, type ReplayBuffer } from "./turn-events.ts";
-import { buildPrompt } from "./prompt.ts";
+import { buildPrompt, expandAgentCommand } from "./prompt.ts";
 import { MAX_NAMED_UNPROTECTED, PROVIDER_IDS } from "./ports.ts";
 import { HOST_TURN_USER, type PeoplePort, type PersonalPorts, type TurnUser } from "./people.ts";
 import type {
+  ProjectAgentsPort,
   AgentDefinition,
   AgentRunnerPort,
   AuthMode,
@@ -64,6 +65,8 @@ export interface TurnServiceDeps {
   /** Makes the project store look at the disk now, so the editor learns what the agent changed. */
   rescan(): Promise<void>;
   history?: ChatHistoryPort;
+  /** The project's own agents, which a message can name with `/<name>`. */
+  projectAgents?: ProjectAgentsPort;
   /** Tells whether an API key is stored; without it a turn in api mode is refused. The key itself never reaches the service. */
   credentials?: Pick<CredentialStorePort, "status">;
   /** Each collaborator's own state, history, keys and run environment. Without it a collaborator's turn is refused. */
@@ -472,7 +475,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
 
       if (signal.aborted) emit(turn, { type: "done", reason: "cancelled" });
       else {
-        const prompt = buildPrompt(turn.prompt, reverted);
+        const agents = (await deps.projectAgents?.list().catch(() => [])) ?? [];
+        const prompt = buildPrompt(expandAgentCommand(turn.prompt, agents), reverted);
         reverted = [];
         await runAgent(turn, runner, agent, model, sessionId, prompt);
       }

@@ -1,4 +1,4 @@
-import type { RelPath } from "./ports.ts";
+import type { ProjectAgent, RelPath } from "./ports.ts";
 
 /** The first line of the note that tells the agent about an undo; also how a test or a reader recognises it. */
 export const REVERT_NOTE_HEADER = "[Note from Caztor: the user undid your previous changes. These files were restored to their earlier content:";
@@ -23,4 +23,22 @@ export function buildPrompt(userText: string, revertedFiles: readonly RelPath[])
     "Do not assume your earlier edits to them still exist; read them again before you change them.]",
   ];
   return `${lines.join("\n")}\n\n${userText}`;
+}
+
+/**
+ * A message that starts with `/<name>` for one of the project's own agents is run as that agent: its instructions come
+ * first, then the user's message. The turn keeps Caztor's own rules and tools; the instructions only steer it. Any
+ * other message is returned unchanged.
+ */
+export function expandAgentCommand(userText: string, agents: readonly ProjectAgent[]): string {
+  const match = /^\/([a-z0-9][a-z0-9-]*)(?:[ \t]+([\s\S]*))?$/.exec(userText);
+  const agent = match === null ? undefined : agents.find((candidate) => candidate.name === match[1]);
+  if (match === null || agent === undefined) return userText;
+  const message = (match[2] ?? "").trim();
+  return [
+    `[For this message, act as the PaperSmith agent "${agent.name}" of this workspace, defined in ${agent.file}. Its instructions follow; files and skills they name are read from the workspace. Caztor's own rules and tools still apply.]`,
+    agent.prompt,
+    "[The user's message]",
+    message === "" ? "(No message: begin as your instructions say.)" : message,
+  ].join("\n\n");
 }
