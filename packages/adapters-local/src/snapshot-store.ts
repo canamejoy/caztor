@@ -3,7 +3,7 @@ import type { ChangedFile, ContentHash, RelPath, RestoreResult, Result, Snapshot
 import { codeOf, joinPath } from "./containment.ts";
 import type { Clock, FileSystem, FsStats } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
-import { MAX_FILE_BYTES, TEMP_PREFIX } from "./project-store.ts";
+import { MAX_FILE_BYTES, TEMP_PREFIX, UNLISTED_FOLDERS } from "./project-store.ts";
 import type { ProjectStore } from "./project-store.ts";
 import { blobName, isTurnId, parseManifest, serializeManifest } from "./snapshot-manifest.ts";
 import type { Manifest, ManifestFile, StoredChange } from "./snapshot-manifest.ts";
@@ -166,6 +166,8 @@ export function createSnapshotStore(options: SnapshotStoreOptions): Pick<Snapsho
       for (const entry of entries) {
         const lower = entry.name.toLowerCase();
         if (EXCLUDED_ANYWHERE.includes(lower) || (prefix === "" && EXCLUDED_AT_ROOT.includes(lower))) continue;
+        // Environments and caches are not the user's work: walking them made every turn slow and its event huge.
+        if (entry.isDirectory() && UNLISTED_FOLDERS.has(entry.name)) continue;
         if (entry.name.startsWith(TEMP_PREFIX) || entry.isSymbolicLink()) continue;
         if (skipAgents && prefix === "" && entry.name === "AGENTS.md") continue;
         const path = prefix + entry.name;

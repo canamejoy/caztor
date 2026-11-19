@@ -1,4 +1,4 @@
-import type { ChatHistoryPort, ChatTurnRecord, ProviderId, TurnEvent } from "@caztor/core";
+import { MAX_NAMED_UNPROTECTED, type ChatHistoryPort, type ChatTurnRecord, type ProviderId, type TurnEvent } from "@caztor/core";
 import { isSafeUserId, PROVIDER_IDS } from "@caztor/core";
 import type { FileSystem } from "./infra.ts";
 import { createKeyedLock } from "./keyed-lock.ts";
@@ -80,9 +80,15 @@ function capEvents(events: TurnEvent[]): TurnEvent[] {
   });
 }
 
-/** The JSON line of one turn, shortened step by step until it fits `MAX_STORED_LINE_BYTES`. */
+/** A turn from before the event was bounded can name every unprotected file: keep the first few and the count. */
+function boundedStart(event: TurnEvent): TurnEvent {
+  if (event.type !== "turn_started" || event.unprotected.length <= MAX_NAMED_UNPROTECTED) return event;
+  return { ...event, unprotected: event.unprotected.slice(0, MAX_NAMED_UNPROTECTED), unprotectedCount: event.unprotectedCount ?? event.unprotected.length };
+}
+
+/** The JSON line of one turn, shortened step by step until it fits `MAX_STORED_LINE_BYTES`. The reply's text is the last thing given up. */
 function storedLine(record: ChatTurnRecord): string {
-  let current = limited({ ...record, events: capEvents(record.events) }, MAX_TEXT_CHARS);
+  let current = limited({ ...record, events: capEvents(record.events.map(boundedStart)) }, MAX_TEXT_CHARS);
   let line = JSON.stringify(current);
   for (const textLimit of [10_000, 2_000, 500]) {
     if (line.length <= MAX_STORED_LINE_BYTES) return line;
@@ -90,8 +96,12 @@ function storedLine(record: ChatTurnRecord): string {
     line = JSON.stringify(current);
   }
   if (line.length <= MAX_STORED_LINE_BYTES) return line;
-  current = { ...current, events: current.events.filter((event) => ESSENTIAL.has(event.type)) };
+  current = { ...current, events: current.events.filter((event) => ESSENTIAL.has(event.type) || event.type === "text") };
   line = JSON.stringify(current);
+  if (line.length > MAX_STORED_LINE_BYTES) {
+    current = { ...current, events: current.events.filter((event) => ESSENTIAL.has(event.type)) };
+    line = JSON.stringify(current);
+  }
   return line.length <= MAX_STORED_LINE_BYTES ? line : JSON.stringify({ ...current, events: [], prompt: shorten(current.prompt, 500) });
 }
 

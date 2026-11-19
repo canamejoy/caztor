@@ -3,7 +3,7 @@ import { authModeOf, credentialSlot } from "./auth.ts";
 import { compactEvents, type ChatHistoryPort } from "./chat-history.ts";
 import { createReplayBuffer, validateAgentEvent, type ReplayBuffer } from "./turn-events.ts";
 import { buildPrompt } from "./prompt.ts";
-import { PROVIDER_IDS } from "./ports.ts";
+import { MAX_NAMED_UNPROTECTED, PROVIDER_IDS } from "./ports.ts";
 import { HOST_TURN_USER, type PeoplePort, type PersonalPorts, type TurnUser } from "./people.ts";
 import type {
   AgentDefinition,
@@ -466,7 +466,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
         turnId: turn.id,
         provider: turn.provider,
         snapshotPartial: captured.value.partial,
-        unprotected: captured.value.unprotected,
+        unprotected: captured.value.unprotected.slice(0, MAX_NAMED_UNPROTECTED),
+        ...(captured.value.unprotected.length > MAX_NAMED_UNPROTECTED ? { unprotectedCount: captured.value.unprotected.length } : {}),
       });
 
       if (signal.aborted) emit(turn, { type: "done", reason: "cancelled" });

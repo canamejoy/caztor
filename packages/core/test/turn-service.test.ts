@@ -318,6 +318,14 @@ describe("the order of a turn", () => {
     const { events: seen } = await t.turn();
     expect(seen[0]).toEqual({ type: "turn_started", turnId: "t1", provider: "claude", snapshotPartial: true, unprotected: ["big.pdf"] });
   });
+
+  it("names at most 20 unprotected files and counts the rest, so a large project keeps the event small", async () => {
+    const t = setup();
+    const many = Array.from({ length: 50_000 }, (_, index) => rel(`env/lib/file-${index}.py`));
+    t.snapshots.captureResult = { partial: true, unprotected: many };
+    const { events: seen } = await t.turn();
+    expect(seen[0]).toEqual({ type: "turn_started", turnId: "t1", provider: "claude", snapshotPartial: true, unprotected: many.slice(0, 20), unprotectedCount: 50_000 });
+  });
 });
 
 describe("a snapshot that cannot be taken", () => {

@@ -23,6 +23,8 @@ export interface ChatTurn {
   files: ChangedFile[] | null;
   snapshotPartial: boolean;
   unprotected: RelPath[];
+  /** Set when more files are unprotected than `unprotected` names. */
+  unprotectedCount?: number;
   /** Names Caztor cannot read: not in `files`, and undo does not cover them. */
   notCovered: RelPath[];
   usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
@@ -97,7 +99,7 @@ const closeTools = (items: ChatItem[]): ChatItem[] =>
 function applyToTurn(turn: ChatTurn, event: TurnEvent): ChatTurn {
   switch (event.type) {
     case "turn_started":
-      return { ...turn, turnId: event.turnId, snapshotPartial: event.snapshotPartial, unprotected: event.unprotected };
+      return { ...turn, turnId: event.turnId, snapshotPartial: event.snapshotPartial, unprotected: event.unprotected, ...(event.unprotectedCount === undefined ? {} : { unprotectedCount: event.unprotectedCount }) };
     case "text_delta":
     case "text": {
       const at = turn.items.findIndex((item) => item.kind === "text" && item.id === event.messageId);

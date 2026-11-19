@@ -34,6 +34,25 @@ describe.each(implementations)("chat history: %s", (_name, create) => {
   describe("size bounds", () => {
     const update = (index: number): TurnEvent => ({ type: "tool_update", toolId: "t", title: `step ${index}` });
 
+    it("keeps the assistant's reply when the turn names a huge list of unprotected files", async () => {
+      const { history, file, fs } = await setup();
+      const unprotected = Array.from({ length: 100_000 }, (_, index) => `.micromamba/envs/papersmith/lib/python3.12/site-packages/pkg/module_${index}.py`);
+      const events = [
+        { type: "turn_started", turnId: "env", provider: "claude", snapshotPartial: true, unprotected },
+        { type: "text", messageId: "m1", text: "The paper introduces exact colourings." },
+        { type: "done", reason: "completed" },
+      ] as TurnEvent[];
+
+      await history.append(record("env", { events }));
+
+      expect(decode(await fs.readFile(file("claude"))).length).toBeLessThanOrEqual(MAX_STORED_LINE_BYTES + 1);
+      const [turn] = await history.load("claude");
+      expect(turn?.events.find((event) => event.type === "text")).toEqual({ type: "text", messageId: "m1", text: "The paper introduces exact colourings." });
+      const started = turn?.events[0] as Extract<TurnEvent, { type: "turn_started" }>;
+      expect(started.unprotected).toHaveLength(20);
+      expect(started.unprotectedCount).toBe(100_000);
+    });
+
     it("keeps one turn with 300,000 tool updates within the line limit and keeps the end of the turn", async () => {
       const { history, file, fs } = await setup();
       const events: TurnEvent[] = [{ type: "turn_started", turnId: "big", provider: "claude", snapshotPartial: false, unprotected: [] }];

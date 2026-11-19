@@ -21,6 +21,15 @@ describe.each(implementations)("snapshot limits: %s", (_name, create) => {
     expect(await t.fs.readdir(`${t.project}/.caztor/snapshots/blobs`)).toHaveLength(1);
   });
 
+  it("leaves environment, dependency and cache folders out of the snapshot at any depth", async () => {
+    const t = await setupSnapshots(create);
+    await t.put("main.tex", "paper");
+    for (const path of [".micromamba/envs/a.py", "code/.venv/lib/b.py", "code/src/__pycache__/c.pyc", "code/.mypy_cache/d.json"]) await t.put(path, "tool file");
+    const result = await t.snapshots.capture("t1");
+    expect(result).toEqual({ ok: true, value: { partial: false, unprotected: [] } });
+    expect(Object.keys((await t.manifest("t1"))["files"] as FilesRecord)).toEqual(["main.tex"]);
+  });
+
   it("copies a file of exactly 5 MB", async () => {
     const t = await setupSnapshots(create);
     await t.put("edge.bin", new Uint8Array(5 * 1024 * 1024).fill(1));

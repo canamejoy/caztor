@@ -102,6 +102,9 @@ export interface CompileResult {
   durationMs: number;
   logAvailable: boolean;
 }
+/** How many files a turn names as not protected by undo; the rest are only counted, so the event stays small. */
+export const MAX_NAMED_UNPROTECTED = 20;
+
 export type CompileEvent =
   | { type: "started"; compileId: string }
   | { type: "phase"; phase: "downloading" | "typesetting" | "bibliography" | "finalizing" }
@@ -305,7 +308,8 @@ export interface StatePort {
 
 export type TurnEvent =
   | AgentEvent
-  | { type: "turn_started"; turnId: string; provider: ProviderId; snapshotPartial: boolean; unprotected: RelPath[] }
+  /** `unprotected` names at most `MAX_NAMED_UNPROTECTED` files; `unprotectedCount` is set when there are more. */
+  | { type: "turn_started"; turnId: string; provider: ProviderId; snapshotPartial: boolean; unprotected: RelPath[]; unprotectedCount?: number }
   /** An empty list means "No files changed". */
   | {
       type: "files_changed";
