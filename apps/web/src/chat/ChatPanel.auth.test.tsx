@@ -262,7 +262,7 @@ describe("Pi in the header", () => {
     await setup([provider("claude"), provider("pi", piAuth)], "pi");
     const header = screen.getByRole("group", { name: "Assistant" });
     expect(within(header).getByText("Pi", { selector: ".provider-logo--large" })).toBeInTheDocument();
-    expect(within(header).getByRole("combobox", { name: "More providers" })).toHaveValue("pi");
+    expect(within(header).getByRole("radio", { name: "Pi" })).toHaveAttribute("aria-checked", "true");
     expect(within(signIn()).getAllByRole("radio")).toHaveLength(2);
     expect(within(screen.getByTestId("login-hint")).getByText("pi", { selector: "code" })).toBeInTheDocument();
   });
@@ -275,10 +275,10 @@ describe("Pi in the header", () => {
     expect(screen.queryByRole("note", { name: "Antigravity isolation" })).toBeNull();
   });
 
-  it("is chosen from the dropdown", async () => {
+  it("is chosen from its radio, where Codex used to be", async () => {
     const { fake } = await setup([provider("claude"), provider("pi", piAuth)], "claude");
     expect(screen.queryByRole("note", { name: "Pi isolation" })).toBeNull();
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "More providers" }), "pi");
+    await userEvent.click(screen.getByRole("radio", { name: "Pi" }));
     await waitFor(() => expect(fake.calls).toContain("selectProvider pi"));
   });
 });

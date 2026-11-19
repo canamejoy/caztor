@@ -1,6 +1,6 @@
 # Caztor
 
-Caztor is a local web app for writing LaTeX papers with an AI assistant beside you. You open a project folder, edit it, compile it with Tectonic, read the PDF, and ask a command-line assistant (Claude Code, opencode or Codex) to change the text. Every assistant turn is snapshotted first, so you can undo it.
+Caztor is a local web app for writing LaTeX papers with an AI assistant beside you. You open a project folder, edit it, compile it with Tectonic, read the PDF, and ask a command-line assistant (Claude Code, opencode, Pi or Antigravity) to change the text. Every assistant turn is snapshotted first, so you can undo it.
 
 It runs on your computer, as your user, for one project folder at a time. Read [Disclosed limits](#disclosed-limits) before you open a project you did not write.
 
@@ -68,9 +68,9 @@ Pick a provider in the chat header. Caztor starts the assistant's own command-li
 |---|---|
 | Claude Code (`claude`) | Tested with 2.1.296. The model list holds the current and recent `claude-` models known to Claude Code 2.1.317, since the CLI cannot list them; without a choice Caztor uses `claude-sonnet-5-5`. Another model name can be set with `/model <name>`. |
 | opencode (`opencode`) | Tested with 1.19.0. A model is **required**, written `provider/model`, for example `openai/gpt-5.6-terra`. Some models are rejected for ChatGPT-account sign-ins; the chat then says the model is not available and asks you to choose another. |
-| Codex (`codex`) | **Built from documentation and untested**: `codex` was not installed during development, so its command line and output parsing come from published documentation and fixtures that are labelled as such. It runs without a model flag. Run the opt-in check below before relying on it. |
+| Codex (`codex`) | **Not offered in the chat**: no PaperSmith harness drives it, so the selector leaves it out; the server code stays. **Built from documentation and untested**: `codex` was not installed during development, so its command line and output parsing come from published documentation and fixtures that are labelled as such. It runs without a model flag. Run the opt-in check below before relying on it. |
 | Antigravity (`agy`) | Tested with 1.4.12 and Gemini 3.8 Flash. Signs in with your Google account only. The model is optional and the list comes from `agy models`. Runs with [partial isolation](#antigravity-partial-isolation). |
-| Pi (`pi`) | Built for 1.4.0 from its documentation; no real turn was run during development. Chosen from the **More providers** dropdown next to the four logos. Signs in with Pi's own login or with a per-vendor API key. The model is optional in account mode and written `provider/model`, for example `anthropic/claude-sonnet-4-5`; the list comes from `pi --list-models`, which shows only the providers you are signed in to. Runs with [partial isolation](#pi-partial-isolation). |
+| Pi (`pi`) | Built for 1.4.0 from its documentation; no real turn was run during development. Chosen from its own button, in the place Codex had among the four providers. Signs in with Pi's own login or with a per-vendor API key. The model is optional in account mode and written `provider/model`, for example `anthropic/claude-sonnet-4-5`; the list comes from `pi --list-models`, which shows only the providers you are signed in to. Runs with [partial isolation](#pi-partial-isolation). |
 
 Each provider's availability, version and (for opencode) model list are detected when the page opens; the header has a re-check action.
 

@@ -211,13 +211,13 @@ describe("ChatPanel header", () => {
         providers: [
           { id: "claude", installed: true, requiresModel: false, model: null },
           { id: "opencode", installed: true, requiresModel: true, note: "Models from providers you defined yourself are not available here: ollama.", model: "a/b" },
-          { id: "codex", installed: true, requiresModel: false, supportsModel: false, model: null },
+          { id: "pi", installed: true, requiresModel: false, supportsModel: false, model: null },
         ],
       },
     });
     expect(screen.getByText("Models from providers you defined yourself are not available here: ollama.")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Model" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("radio", { name: "Codex" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Pi" }));
     expect(screen.queryByRole("textbox", { name: "Model" })).toBeNull();
     expect(screen.queryByText(/ollama/)).toBeNull();
   });

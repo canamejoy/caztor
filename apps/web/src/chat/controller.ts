@@ -38,7 +38,7 @@ export interface ChatViewState {
 }
 
 /** The order in which an unchosen provider is picked. */
-const FIRST_CHOICE: readonly ProviderId[] = ["claude", "opencode", "codex"];
+const FIRST_CHOICE: readonly ProviderId[] = ["claude", "opencode", "pi"];
 const FIRST_RETRY_MS = 500;
 const LONGEST_RETRY_MS = 5000;
 const MAX_RECONNECTS = 8;

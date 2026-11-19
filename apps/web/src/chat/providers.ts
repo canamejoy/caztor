@@ -27,11 +27,14 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
   pi: { id: "pi", name: "Pi", command: "pi", logo: null },
 };
 
-/** The main providers, in the order the selector shows them as radio buttons. */
-export const PROVIDER_ORDER: readonly ProviderId[] = ["opencode", "claude", "codex", "antigravity"];
+/**
+ * The providers, in the order the selector shows them as radio buttons. Codex is not offered: no PaperSmith harness
+ * drives it, so a workspace has nothing to hand it. The server still knows it.
+ */
+export const PROVIDER_ORDER: readonly ProviderId[] = ["opencode", "claude", "pi", "antigravity"];
 
-/** The other providers, offered in the selector's "More providers" dropdown, in this order. */
-export const EXTRA_PROVIDER_ORDER: readonly ProviderId[] = ["pi"];
+/** Providers offered in the selector's "More providers" dropdown, in this order. None at the moment. */
+export const EXTRA_PROVIDER_ORDER: readonly ProviderId[] = [];
 
 /** Shown for as long as Antigravity is the active provider. */
 export const ANTIGRAVITY_ISOLATION_NOTICE =
