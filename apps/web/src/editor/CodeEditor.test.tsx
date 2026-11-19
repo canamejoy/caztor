@@ -160,3 +160,28 @@ describe("CodeEditor", () => {
     });
   });
 });
+
+describe("CodeEditor explained passages", () => {
+  const text = "Intro.\nEach colour class is updated in parallel without conflicts.\nEnd.";
+  const passage = ["each colour class is updated in parallel without conflicts"];
+  const marked = (container: HTMLElement) => [...container.querySelectorAll(".cm-explained")].map((element) => element.textContent).join("");
+
+  it("marks the passages it is given, follows new ones, and removes the marks when given none", () => {
+    const { container, rerender } = render(<CodeEditor path="main.tex" text={text} label="main.tex" onChange={() => {}} highlights={passage} />);
+    expect(marked(container)).toBe("Each colour class is updated in parallel without conflicts");
+    rerender(<CodeEditor path="main.tex" text={text} label="main.tex" onChange={() => {}} highlights={[]} />);
+    expect(container.querySelector(".cm-explained")).toBeNull();
+  });
+
+  it("marks nothing without the prop, as before", () => {
+    const { container } = render(<CodeEditor path="main.tex" text={text} label="main.tex" onChange={() => {}} />);
+    expect(container.querySelector(".cm-explained")).toBeNull();
+  });
+
+  it("finds the passage again in a file opened later", () => {
+    const { container, rerender } = render(<CodeEditor path="a.tex" text="nothing here" label="a.tex" onChange={() => {}} highlights={passage} />);
+    expect(container.querySelector(".cm-explained")).toBeNull();
+    rerender(<CodeEditor path="main.tex" text={text} label="main.tex" onChange={() => {}} highlights={passage} />);
+    expect(marked(container)).toContain("Each colour class");
+  });
+});

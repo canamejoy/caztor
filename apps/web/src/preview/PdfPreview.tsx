@@ -18,6 +18,8 @@ interface PdfPreviewProps {
   prefs: PrefsStore;
   /** Makes the text selectable and reports each selection. */
   onTextSelected?: (selection: PdfSelection) => void;
+  /** Passages to mark in soft yellow on the pages. */
+  highlights?: readonly string[];
 }
 
 /** Wait after the last scroll before the position is written to storage. */
@@ -28,7 +30,7 @@ function messageOf(error: unknown, fallback: string): string {
 }
 
 /** The preview pane: the latest PDF on canvas, zoom controls, and the empty, out-of-date and error states. */
-export function PdfPreview({ api, engine, compile, prefs, onTextSelected }: PdfPreviewProps) {
+export function PdfPreview({ api, engine, compile, prefs, onTextSelected, highlights }: PdfPreviewProps) {
   const initial = useMemo(() => prefs.load(), [prefs]);
   const [state, dispatch] = useReducer(previewReducer, INITIAL_PREVIEW_STATE);
   const [doc, setDoc] = useState<PdfDocument | null>(null);
@@ -162,6 +164,7 @@ export function PdfPreview({ api, engine, compile, prefs, onTextSelected }: PdfP
             }}
             onScaleChange={setFitPercent}
             {...(onTextSelected === undefined ? {} : { onTextSelected })}
+            {...(highlights === undefined ? {} : { highlights })}
           />
         )}
       </div>

@@ -582,3 +582,55 @@ describe("embedded in a PaperSmith dashboard", () => {
     await waitFor(() => expect(box().value).toBe("Hello.\n\nApply the annotations."));
   });
 });
+
+describe("explained passages", () => {
+  const files = [{ path: "paper" as RelPath, kind: "dir" as const, size: 0 }, { path: "paper/main.tex" as RelPath, kind: "file" as const, size: 80 }];
+  const text = "Intro.\nEach colour class is updated in parallel without conflicts.\nEnd.";
+  function withReply() {
+    const fake = createFakeApi({
+      settings: { disclosureAcknowledged: true },
+      files,
+      contents: { "paper/main.tex": text },
+      papersmith: { main: "paper/main.tex", exists: true },
+      providers: { selected: "claude", providers: [{ id: "claude", installed: true, requiresModel: false, model: null }] },
+    });
+    fake.chat.history.claude = {
+      provider: "claude",
+      turns: [
+        {
+          turnId: "t1",
+          provider: "claude",
+          prompt: "/math-tutor explain the update",
+          startedAt: 1,
+          events: [
+            { type: "turn_started", turnId: "t1", provider: "claude", snapshotPartial: false, unprotected: [] },
+            { type: "text", messageId: "m1", text: "The key sentence is `each colour class is updated in parallel without conflicts`." },
+            { type: "done", reason: "completed" },
+          ],
+        },
+      ],
+      undoableTurnId: null,
+      undoProblem: null,
+      running: false,
+      currentTurnId: null,
+    };
+    return fake;
+  }
+
+  afterEach(() => window.localStorage.removeItem("caztor.explain.v1"));
+
+  it("marks in the editor the passage the last reply explains, and the chat's switch turns the marks off and on", async () => {
+    const fake = withReply();
+    const { container } = render(<App api={fake.api} layoutStore={layoutStore()} previewStorage={window.localStorage} />);
+    const toggle = await screen.findByRole("button", { name: /highlight explained passages/i });
+    await waitFor(() => expect(container.querySelector(".cm-explained")?.textContent).toContain("Each colour class"));
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(container.querySelector(".cm-explained")).toBeNull());
+    expect(window.localStorage.getItem("caztor.explain.v1")).toBe("off");
+    await userEvent.click(toggle);
+    await waitFor(() => expect(container.querySelector(".cm-explained")).not.toBeNull());
+  });
+});
+

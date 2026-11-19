@@ -80,3 +80,9 @@
   cursor: default;
   user-select: none;
 }
+
+/* The passages the assistant's last reply explains: the text layer is transparent, so the mark shows over the page. */
+.pdf-viewer__text.textLayer .pdf-viewer__explained {
+  background-color: rgb(253 224 71 / 0.42);
+  border-radius: 2px;
+}

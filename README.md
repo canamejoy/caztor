@@ -49,6 +49,10 @@ The theme control in the header offers System, Light and Dark. The PDF page stay
 
 From left to right: the **file tree** (create, rename, delete, upload, folders), the **editor** (LaTeX and BibTeX highlighting, autosave, a banner and a compare view when a file changes on disk while you edit), the **PDF preview** (zoom and scroll are kept across compiles; a mark shows when the PDF is out of date) and the **chat**. The pane order is fixed and the sizes are remembered by the browser.
 
+### Explained passages
+
+When a reply quotes the paper (inline code, a `>` quote or text in quotation marks), those passages are marked in soft yellow in the editor and on the PDF pages. **Highlight explained passages**, above the message box, turns the marks off and on; the choice is remembered by the browser. Only the latest reply counts. Matching compares letters and digits, so line breaks, hyphenation and punctuation do not matter; on the PDF, LaTeX commands are read as printed (`\cite{...}` dropped, `\textbf{x}` as `x`). A quotation shorter than 20 letters is taken for a name or a path and not marked.
+
 ## Compiling
 
 Compile with the toolbar button. Tectonic runs in the project folder and writes only under `.caztor/build/`. When the file open in the editor is a `.tex` file other than the main one, a second button, **Compile <file>**, compiles that file instead; Compile and auto-compile keep using the main file.

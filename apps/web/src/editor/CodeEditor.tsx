@@ -3,6 +3,8 @@ import { bracketMatching } from "@codemirror/language";
 import { Annotation, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
+import { explainedPassages, setExplained } from "../explain/editor-highlight.ts";
+import { findPassages } from "../explain/passages.ts";
 import { minimalChange } from "./diff.ts";
 import { languageFor } from "./languages.ts";
 import { protectPaperMarkers } from "./markers.ts";
@@ -22,6 +24,8 @@ interface CodeEditorProps {
   onSave?: () => void;
   /** Moves the cursor to the start of `line` (1-based) and scrolls it into view. A request is applied once, whatever the `id`. */
   reveal?: { line: number; id: number };
+  /** Passages to mark in soft yellow wherever the text holds them; none or an empty list marks nothing. */
+  highlights?: readonly string[];
 }
 
 /** Marks a change that came from outside the user's typing, so it is not reported back as an edit. */
@@ -44,6 +48,7 @@ function baseExtensions(path: string, label: string, save: () => void): Extensio
     ]),
     EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
     editorTheme,
+    explainedPassages,
     ...(language === null ? [] : [language]),
     ...(path.toLowerCase().endsWith(".tex") ? [protectPaperMarkers((transaction) => transaction.annotation(External) === true)] : []),
   ];
@@ -53,7 +58,7 @@ function baseExtensions(path: string, label: string, save: () => void): Extensio
  * A thin wrapper around a CodeMirror 6 view. It owns the view and nothing else: documents, hashes and saving
  * live in the editor session, which feeds this component `text` and listens to `onChange`.
  */
-export function CodeEditor({ path, text, onChange, label, onSave, reveal }: CodeEditorProps) {
+export function CodeEditor({ path, text, onChange, label, onSave, reveal, highlights }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const shown = useRef({ path, text });
@@ -125,6 +130,15 @@ export function CodeEditor({ path, text, onChange, label, onSave, reveal }: Code
     editor.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
     editor.focus();
   }, [reveal, path, text]);
+
+  // Mark the explained passages in what is shown now: after the file, its text or the passages change.
+  const wanted = (highlights ?? []).join("\n");
+  useEffect(() => {
+    const editor = view.current;
+    if (editor === null) return;
+    const passages = wanted === "" ? [] : wanted.split("\n");
+    editor.dispatch({ effects: setExplained.of(passages.length === 0 ? [] : findPassages(editor.state.doc.toString(), passages)) });
+  }, [wanted, path, text]);
 
   return <div ref={host} className="code-editor" />;
 }

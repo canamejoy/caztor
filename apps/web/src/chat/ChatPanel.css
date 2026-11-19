@@ -95,3 +95,42 @@
   padding: var(--space-1) var(--space-2);
   flex: none;
 }
+
+.chat-panel__explain {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.chat-panel__explain-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px var(--space-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-panel__explain-toggle[aria-pressed="true"] {
+  color: var(--color-text);
+  border-color: rgb(234 179 8 / 0.7);
+}
+
+.chat-panel__explain-swatch {
+  width: 0.8em;
+  height: 0.8em;
+  border-radius: 2px;
+  background: rgb(253 224 71 / 0.7);
+}
+
+.chat-panel__explain-toggle[aria-pressed="false"] .chat-panel__explain-swatch {
+  background: transparent;
+  outline: 1px dashed currentColor;
+}

@@ -20,6 +20,7 @@ import { PreviewPane } from "../preview/PreviewPane.tsx";
 import type { StorageLike } from "../layout/storage.ts";
 import { ProjectRail } from "../projects/ProjectRail.tsx";
 import { listenForCompose, listenForTheme, postReady, postSelection } from "../embed/bridge.ts";
+import { useExplained } from "../explain/useExplained.ts";
 import { createThemeStore, type ThemeStore } from "../theme/theme.ts";
 import { ThemeControl } from "../theme/ThemeControl.tsx";
 import { CollaboratorsDialog } from "../users/CollaboratorsDialog.tsx";
@@ -130,6 +131,10 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
   useEffect(() => {
     void chat.load();
   }, [chat]);
+
+  // The passages the latest reply explains, marked in the editor and the PDF while the chat's switch is on.
+  const explained = useExplained(chat, previewStorage);
+  const highlights = explained.on ? explained.passages : [];
 
   // Shown inside a PaperSmith dashboard: its change-control panel sends text for the chat box and hears PDF selections.
   const embedOrigin = projectSession.embed?.origin;
@@ -287,11 +292,19 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
                   onSettingsChange={change}
                   prefs={prefs}
                   onOpenDiagnostic={openAt}
+                  highlights={highlights}
                   {...(embedOrigin === undefined ? {} : { onTextSelected: (selection) => postSelection(embedOrigin, selection) })}
                 />
               ),
-              chat: <ChatPanel controller={chat} onOpenFile={(path) => void openAt(path, 1)} onCompile={() => void compiler.start()} />,
-              ...(editing.active === null ? {} : { editor: <EditorPane session={session} /> }),
+              chat: (
+                <ChatPanel
+                  controller={chat}
+                  onOpenFile={(path) => void openAt(path, 1)}
+                  onCompile={() => void compiler.start()}
+                  explain={{ on: explained.on, count: explained.passages.length, onToggle: explained.toggle }}
+                />
+              ),
+              ...(editing.active === null ? {} : { editor: <EditorPane session={session} highlights={highlights} /> }),
             }}
           />
         </main>

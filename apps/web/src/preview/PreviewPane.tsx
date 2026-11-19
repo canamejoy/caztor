@@ -25,10 +25,12 @@ interface PreviewPaneProps {
   onOpenDiagnostic: (file: string, line: number) => Promise<string | null>;
   /** Makes the PDF text selectable and reports each selection. */
   onTextSelected?: (selection: PdfSelection) => void;
+  /** Passages to mark in soft yellow on the pages. */
+  highlights?: readonly string[];
 }
 
 /** The body of the preview pane: compile switches, notices, the PDF and the log panel below it. */
-export function PreviewPane({ api, engine, engineStatus, sandboxStatus, compile, settings, onSettingsChange, prefs, onOpenDiagnostic, onTextSelected }: PreviewPaneProps) {
+export function PreviewPane({ api, engine, engineStatus, sandboxStatus, compile, settings, onSettingsChange, prefs, onOpenDiagnostic, onTextSelected, highlights }: PreviewPaneProps) {
   return (
     <div className="preview-pane">
       <CompileOptions settings={settings} sandbox={sandboxStatus} onChange={onSettingsChange} />
@@ -43,7 +45,7 @@ export function PreviewPane({ api, engine, engineStatus, sandboxStatus, compile,
         </p>
       ) : null}
       <div className="preview-pane__body">
-        <PdfPreview api={api} engine={engine} compile={compile} prefs={prefs} {...(onTextSelected === undefined ? {} : { onTextSelected })} />
+        <PdfPreview api={api} engine={engine} compile={compile} prefs={prefs} {...(onTextSelected === undefined ? {} : { onTextSelected })} {...(highlights === undefined ? {} : { highlights })} />
       </div>
       <LogPanel api={api} last={compile.last} onOpen={onOpenDiagnostic} />
     </div>

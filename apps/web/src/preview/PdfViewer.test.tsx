@@ -205,3 +205,37 @@ describe("PdfViewer text selection", () => {
     expect(container.querySelector(".pdf-viewer__text")).toBeNull();
   });
 });
+
+describe("PdfViewer explained passages", () => {
+  const lines = (doc: FakeDocument, texts: string[][]) => {
+    doc.renderText = (index, container) => {
+      container.replaceChildren(...(texts[index] ?? []).map((text) => Object.assign(window.document.createElement("span"), { textContent: text })));
+      return { done: Promise.resolve(), cancel() {} };
+    };
+  };
+  const marked = (container: HTMLElement) => [...container.querySelectorAll(".pdf-viewer__explained")].map((span) => span.textContent);
+
+  it("marks the text pieces that hold a passage, across pieces and hyphenation, and reads LaTeX as printed", async () => {
+    const doc = fakeDocument("a", 2);
+    lines(doc, [["Intro.", "Each colour class is up-", "dated in parallel without conflicts.", "Unrelated."], ["Critical points of the Heisenberg model"]]);
+    const { container } = render(
+      <PdfViewer document={doc} zoom={percent(100)} anchor={top} onViewChange={() => {}} highlights={["each colour class is updated in parallel without conflicts", "Critical points~\\cite{chen1993} of the \\textbf{Heisenberg} model"]} />,
+    );
+    await flush();
+    await flush();
+    expect(marked(container)).toEqual(["Each colour class is up-", "dated in parallel without conflicts.", "Critical points of the Heisenberg model"]);
+  });
+
+  it("removes the marks when the passages go away", async () => {
+    const doc = fakeDocument("a", 1);
+    lines(doc, [["Each colour class is updated in parallel without conflicts."]]);
+    const props = { document: doc, zoom: percent(100), anchor: top, onViewChange: () => {} };
+    const { container, rerender } = render(<PdfViewer {...props} highlights={["each colour class is updated in parallel without conflicts"]} />);
+    await flush();
+    await flush();
+    expect(marked(container)).toHaveLength(1);
+    rerender(<PdfViewer {...props} highlights={[]} />);
+    await flush();
+    expect(marked(container)).toEqual([]);
+  });
+});

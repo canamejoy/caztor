@@ -19,6 +19,8 @@ interface ChatPanelProps {
   onOpenFile?: (path: string) => void;
   /** What `/compile` does. */
   onCompile?: () => void;
+  /** The switch that marks, in the editor and the PDF, the passages the latest reply explains. */
+  explain?: { on: boolean; count: number; onToggle: () => void };
 }
 
 /** Caztor's own commands: an agent with one of these names cannot shadow it. */
@@ -31,7 +33,7 @@ function shortHint(description: string): string {
 }
 
 /** The body of the chat pane: the conversation, what went wrong, and the message box. */
-export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps) {
+export function ChatPanel({ controller, onOpenFile, onCompile, explain }: ChatPanelProps) {
   const [loginNote, setLoginNote] = useState<string | null>(null);
   const [commandProblem, setCommandProblem] = useState<string | null>(null);
   const view = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -214,6 +216,15 @@ export function ChatPanel({ controller, onOpenFile, onCompile }: ChatPanelProps)
           <button type="button" className="button chat-panel__dismiss" onClick={() => controller.clearProblem()}>
             Dismiss
           </button>
+        </div>
+      )}
+      {explain === undefined ? null : (
+        <div className="chat-panel__explain">
+          <button type="button" className="chat-panel__explain-toggle" aria-pressed={explain.on} onClick={explain.onToggle} title="Mark in soft yellow, in the editor and the PDF, the passages the last reply quotes">
+            <span className="chat-panel__explain-swatch" aria-hidden="true" />
+            Highlight explained passages
+          </button>
+          <span className="chat-panel__explain-count">{explain.count === 0 ? "none in the last reply" : `${explain.count} in the last reply`}</span>
         </div>
       )}
       <Composer
