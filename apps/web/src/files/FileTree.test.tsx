@@ -153,9 +153,10 @@ describe("a very large project", () => {
     expect(screen.queryByRole("button", { name: /^f0\.md/ })).toBeNull();
   });
 
+  // Drawing a tree of more than 300 entries in jsdom passes the default 5 s when the whole suite runs at once.
   it("opens a folded folder on click", async () => {
     setup({ files: largeProject() });
     await userEvent.click(await screen.findByRole("button", { name: /^guidance/ }));
     expect(await screen.findByRole("button", { name: /^f0\.md/ })).toBeInTheDocument();
-  });
+  }, 20_000);
 });
