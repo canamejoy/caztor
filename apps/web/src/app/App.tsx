@@ -19,7 +19,7 @@ import { createPrefsStore } from "../preview/prefs.ts";
 import { PreviewPane } from "../preview/PreviewPane.tsx";
 import type { StorageLike } from "../layout/storage.ts";
 import { ProjectRail } from "../projects/ProjectRail.tsx";
-import { listenForCompose, postSelection } from "../embed/bridge.ts";
+import { listenForCompose, listenForTheme, postReady, postSelection } from "../embed/bridge.ts";
 import { createThemeStore, type ThemeStore } from "../theme/theme.ts";
 import { ThemeControl } from "../theme/ThemeControl.tsx";
 import { CollaboratorsDialog } from "../users/CollaboratorsDialog.tsx";
@@ -134,6 +134,13 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
   // Shown inside a PaperSmith dashboard: its change-control panel sends text for the chat box and hears PDF selections.
   const embedOrigin = projectSession.embed?.origin;
   useEffect(() => (embedOrigin === undefined ? undefined : listenForCompose(embedOrigin, (text) => void chat.compose(text))), [embedOrigin, chat]);
+  // The dashboard owns the theme: Caztor listens first, then says it is ready, and the dashboard answers with its theme.
+  useEffect(() => {
+    if (embedOrigin === undefined) return;
+    const stop = listenForTheme(embedOrigin, (next) => theme.set(next));
+    postReady(embedOrigin);
+    return stop;
+  }, [embedOrigin, theme]);
 
   // Compile shortly after each successful save while the switch is on.
   const current = useRef({ autoCompile: settings.autoCompile, engine: projectSession.engine.available });
@@ -228,17 +235,19 @@ function Project({ api, layoutStore, previewStorage, pdfEngine, theme, reloadPag
 
   return (
     <div className="app">
-      <header className="app__bar">
-        <span className="app__brand">Caztor</span>
-        <span className="app__project">{projectSession.project.name}</span>
-        {user === undefined ? null : <span className="app__user">{user.name}</span>}
-        {user?.role === "host" ? (
-          <button type="button" className="button app__collaborators" onClick={() => setShowingCollaborators(true)}>
-            Collaborators
-          </button>
-        ) : null}
-        <ThemeControl store={theme} />
-      </header>
+      {embedOrigin !== undefined ? null : (
+        <header className="app__bar">
+          <span className="app__brand">Caztor</span>
+          <span className="app__project">{projectSession.project.name}</span>
+          {user === undefined ? null : <span className="app__user">{user.name}</span>}
+          {user?.role === "host" ? (
+            <button type="button" className="button app__collaborators" onClick={() => setShowingCollaborators(true)}>
+              Collaborators
+            </button>
+          ) : null}
+          <ThemeControl store={theme} />
+        </header>
+      )}
       <div className="app__body">
         {embedOrigin === undefined ? <ProjectRail list={listProjects} onOpen={openProject} onCreate={createProject} storage={previewStorage} /> : null}
         <main className="app__main">

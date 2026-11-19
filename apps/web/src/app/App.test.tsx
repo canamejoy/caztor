@@ -538,6 +538,25 @@ describe("App and who is signed in", () => {
 describe("embedded in a PaperSmith dashboard", () => {
   const SMITH = "http://127.0.0.1:8765";
 
+  it("shows no top bar, and takes its theme from the dashboard after saying it is ready", async () => {
+    const post = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
+    const fake = createFakeApi({ settings: { disclosureAcknowledged: true }, embed: { origin: SMITH } });
+    render(<App api={fake.api} layoutStore={layoutStore()} />);
+    await screen.findByRole("textbox", { name: "Message to the assistant" });
+    expect(document.querySelector(".app__bar")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: /theme/i })).toBeNull();
+    await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "caztor:ready" }, SMITH));
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "caztor:theme", theme: "dark" }, origin: SMITH, source: window.parent }));
+    });
+    expect(document.documentElement.dataset["theme"]).toBe("dark");
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "caztor:theme", theme: "light" }, origin: SMITH, source: window.parent }));
+    });
+    expect(document.documentElement.dataset["theme"]).toBe("light");
+    post.mockRestore();
+  });
+
   it("hides the project navigator", async () => {
     const fake = createFakeApi({ settings: { disclosureAcknowledged: true }, embed: { origin: SMITH } });
     render(<App api={fake.api} layoutStore={layoutStore()} />);
