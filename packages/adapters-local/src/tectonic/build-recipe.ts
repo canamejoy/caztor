@@ -45,8 +45,20 @@ export function sealOf(key: Uint8Array, root: string, recipe: Uint8Array): strin
   return SEAL_PREFIX + createHmac("sha256", key).update(`caztor-build-recipe\0${root}\0${digest}`).digest("base64url");
 }
 
+/** Whether `.caztor`, the recipe and its seal are plain entries of the project, never links that could lead elsewhere. */
+async function plainRecipePaths(fs: FileSystem, root: string): Promise<boolean> {
+  const folder = await fs.lstat(`${root}/.caztor`).catch(() => null);
+  if (folder === null || folder.isSymbolicLink() || !folder.isDirectory()) return false;
+  for (const file of [RECIPE_FILE, SEAL_FILE]) {
+    const stats = await fs.lstat(`${root}/${file}`).catch(() => null);
+    if (stats !== null && (stats.isSymbolicLink() || !stats.isFile())) return false;
+  }
+  return true;
+}
+
 /** `trust-build`: checks the recipe and records the host's confirmation of it. Returns the recipe confirmed. */
 export async function confirmRecipe(options: { fs: FileSystem; root: string; trustKey: () => Promise<Uint8Array | null> }): Promise<{ ok: true; recipe: BuildRecipe } | { ok: false; message: string }> {
+  if (!(await plainRecipePaths(options.fs, options.root))) return { ok: false, message: `.caztor, ${RECIPE_FILE} and ${SEAL_FILE} must be plain files and folders of the project, not links.` };
   let bytes: Uint8Array;
   try {
     bytes = await options.fs.readFile(`${options.root}/${RECIPE_FILE}`);
@@ -91,6 +103,9 @@ export function withBuildRecipe(inner: CompilerPort, options: BuildRecipeOptions
   const limit = options.timeoutMs ?? RECIPE_TIME_LIMIT_MS;
 
   async function load(): Promise<(Parsed & { bytes: Uint8Array }) | null> {
+    const recipe = await fs.lstat(`${root}/${RECIPE_FILE}`).catch(() => null);
+    if (recipe === null) return null;
+    if (!(await plainRecipePaths(fs, root))) return { ok: false, message: "it, its seal or .caztor is a link", bytes: new Uint8Array() };
     let bytes: Uint8Array;
     try {
       bytes = await fs.readFile(`${root}/${RECIPE_FILE}`);

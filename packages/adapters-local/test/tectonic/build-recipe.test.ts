@@ -167,4 +167,19 @@ describe("build recipe (.caztor/build.json)", () => {
       expect(inner.asked).toEqual([]);
     }
   });
+
+  it("never follows links: a seal or recipe that is a link is refused, and the linked file is left alone", async () => {
+    const { symlinkSync } = await import("node:fs");
+    const root = await project(touching, false);
+    const victim = join(root, "victim.txt");
+    writeFileSync(victim, "keep me");
+    symlinkSync(victim, join(root, ".caztor", "build.seal"));
+    const confirmed = await confirmRecipe({ fs: nodeFileSystem, root, trustKey });
+    expect(confirmed.ok).toBe(false);
+    expect(readFileSync(victim, "utf8")).toBe("keep me");
+    const inner = innerCompiler();
+    expect(finished(await run(wrap(root, inner), "paper/main.tex")).result.status).toBe("failed");
+    expect(inner.asked).toEqual([]);
+  });
 });
+
