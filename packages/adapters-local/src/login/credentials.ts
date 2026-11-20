@@ -13,6 +13,7 @@ export async function signedInProviders(fs: FileSystem, env: Readonly<Record<str
     ["claude", `${env["CLAUDE_CONFIG_DIR"] || `${home}/.claude`}/.credentials.json`],
     ["pi", `${env["PI_CODING_AGENT_DIR"] || `${home}/.pi/agent`}/auth.json`],
     ["opencode", `${env["XDG_DATA_HOME"] || `${home}/.local/share`}/opencode/auth.json`],
+    ["antigravity", `${home}/.gemini/antigravity-cli/antigravity-oauth-token`],
   ];
   const found: ProviderId[] = [];
   for (const [provider, file] of files) {

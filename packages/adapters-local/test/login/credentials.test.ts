@@ -22,12 +22,13 @@ function put(path: string, text = "{}"): void {
 }
 
 describe("providers signed in on this computer", () => {
-  it("names Claude Code, Pi and opencode when their own sign-in files exist, without reading them", async () => {
+  it("names Claude Code, Pi, opencode and Antigravity when their own sign-in files exist, without reading them", async () => {
     const h = home();
     put(`${h}/.claude/.credentials.json`);
     put(`${h}/.pi/agent/auth.json`);
     put(`${h}/.local/share/opencode/auth.json`);
-    expect(await signedInProviders(nodeFileSystem, { HOME: h })).toEqual(["claude", "pi", "opencode"]);
+    put(`${h}/.gemini/antigravity-cli/antigravity-oauth-token`, "token");
+    expect(await signedInProviders(nodeFileSystem, { HOME: h })).toEqual(["claude", "pi", "opencode", "antigravity"]);
   });
 
   it("names none in a home without sign-ins, and ignores empty files, folders and links", async () => {
