@@ -68,3 +68,13 @@
 .tool-group[open] > summary {
   margin-bottom: var(--space-1);
 }
+
+.message__agent {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}

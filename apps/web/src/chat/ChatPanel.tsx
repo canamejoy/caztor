@@ -10,6 +10,8 @@ import { ProviderHeader } from "./ProviderHeader.tsx";
 import { ANTIGRAVITY_ISOLATION_NOTICE, PI_ISOLATION_NOTICE } from "./providers.ts";
 import "./NoticeBanner.css";
 import { UndoConflictDialog } from "./UndoConflictDialog.tsx";
+import { AgentBar } from "./AgentBar.tsx";
+import { addressed, CHAT_AGENTS } from "./papersmith-agents.ts";
 import { ProviderUnavailable } from "./ProviderUnavailable.tsx";
 import "./ChatPanel.css";
 
@@ -21,15 +23,6 @@ interface ChatPanelProps {
   onCompile?: () => void;
   /** The switch that marks, in the editor and the PDF, the passages the latest reply explains. */
   explain?: { on: boolean; count: number; onToggle: () => void };
-}
-
-/** Caztor's own commands: an agent with one of these names cannot shadow it. */
-const BUILT_IN: ReadonlySet<string> = new Set(["new", "model", "provider", "login", "recheck", "compile", "stop"]);
-
-/** The first sentence of an agent's description, short enough for one line of the menu. */
-function shortHint(description: string): string {
-  const first = description.split(/(?<=[.:;])\s/)[0] ?? description;
-  return first.length > 110 ? `${first.slice(0, 107)}...` : first;
 }
 
 /** The body of the chat pane: the conversation, what went wrong, and the message box. */
@@ -46,9 +39,10 @@ export function ChatPanel({ controller, onOpenFile, onCompile, explain }: ChatPa
 
   useEffect(() => () => controller.dispose(), [controller]);
 
-  // The workspace's own agents (PaperSmith's): `/<name> message` runs the message as that agent.
+  // The workspace's own agents (PaperSmith's) the chat offers as switches; while one is active, every message goes to it.
   // Asked once the providers are in, so a failing first load is the providers' own.
   const [agents, setAgents] = useState<Array<{ name: string; description: string }>>([]);
+  const [activeAgent, setActiveAgent] = useState<string | null>(null);
   const loaded = !view.loading && view.loadError === null;
   useEffect(() => {
     if (!loaded) return;
@@ -91,15 +85,12 @@ export function ChatPanel({ controller, onOpenFile, onCompile, explain }: ChatPa
     { name: "recheck", hint: "Look for the installed providers again" },
     ...(onCompile === undefined ? [] : [{ name: "compile", hint: "Compile the project" }]),
     { name: "stop", hint: "Stop the running turn" },
-    ...agents.filter((agent) => !BUILT_IN.has(agent.name)).map((agent) => ({ name: agent.name, argument: "[message]", hint: shortHint(agent.description) })),
   ];
+  const chatAgents = CHAT_AGENTS.filter((offered) => agents.some((agent) => agent.name === offered.name));
+  const active = chatAgents.some((agent) => agent.name === activeAgent) ? activeAgent : null;
 
-  /** Runs a command typed in the message box. Only an agent's command reaches the assistant, as a message. */
+  /** Runs a command typed in the message box, in Caztor; none reaches the assistant. */
   async function runCommand(name: string, argument: string): Promise<void> {
-    if (agents.some((agent) => agent.name === name) && !BUILT_IN.has(name)) {
-      await controller.send(argument === "" ? `/${name}` : `/${name} ${argument}`);
-      return;
-    }
     if (provider !== null) controller.setDraft(provider, "");
     setCommandProblem(null);
     setLoginNote(null);
@@ -227,10 +218,17 @@ export function ChatPanel({ controller, onOpenFile, onCompile, explain }: ChatPa
           <span className="chat-panel__explain-count">{explain.count === 0 ? "none in the last reply" : `${explain.count} in the last reply`}</span>
         </div>
       )}
+      <AgentBar
+        agents={chatAgents}
+        active={active}
+        onChange={setActiveAgent}
+        onStart={() => active !== null && void controller.send(addressed(active, ""))}
+        busy={view.chat.running || disabledReason !== null}
+      />
       <Composer
         draft={provider === null ? "" : (view.drafts[provider] ?? "")}
         onDraftChange={(text) => provider !== null && controller.setDraft(provider, text)}
-        onSend={(text) => void controller.send(text)}
+        onSend={(text) => void controller.send(active === null ? text : addressed(active, text))}
         onStop={() => void controller.stop()}
         running={view.chat.running}
         disabledReason={disabledReason}

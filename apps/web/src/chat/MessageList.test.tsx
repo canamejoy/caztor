@@ -114,6 +114,22 @@ describe("MessageList steps", () => {
   });
 });
 
+describe("MessageList messages to a PaperSmith agent", () => {
+  it("names the agent above the user's words instead of showing its command", () => {
+    const { container } = render(<MessageList timeline={play([begin], "/math-tutor why is eq. 3 exact?").timeline} />);
+    const sent = container.querySelector(".message--user")!;
+    expect(sent.querySelector(".message__agent")?.textContent).toBe("Math tutor");
+    expect(sent).toHaveTextContent("why is eq. 3 exact?");
+    expect(sent).not.toHaveTextContent("/math-tutor");
+  });
+
+  it("shows a message with no words as the agent's beginning, and leaves any other slash as typed", () => {
+    expect(render(<MessageList timeline={play([begin], "/experiments-tutor").timeline} />).container.querySelector(".message--user")).toHaveTextContent("Experiments tutorBegin");
+    const other = render(<MessageList timeline={play([begin], "/paper/main.tex has a typo").timeline} />).container.querySelector(".message--user")!;
+    expect(other.textContent).toBe("/paper/main.tex has a typo");
+  });
+});
+
 describe("MessageList PaperSmith tutor answers", () => {
   const answer = {
     image_reading: "",

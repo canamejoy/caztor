@@ -6,6 +6,7 @@ import { NoticeBanner } from "./NoticeBanner.tsx";
 import { TurnSummary } from "./TurnSummary.tsx";
 import { ToolActivityCard } from "./ToolActivityCard.tsx";
 import { splitTutorAnswer, TutorReply } from "./TutorReply.tsx";
+import { splitAddressed } from "./papersmith-agents.ts";
 import "./MessageList.css";
 
 /** How close to the end the reader must be for new output to keep the view at the end. */
@@ -101,11 +102,22 @@ interface TurnProps {
   undone: boolean;
 }
 
+/** What the user sent; a message to a PaperSmith agent names that agent instead of showing its command. */
+function UserMessage({ prompt }: { prompt: string }) {
+  const { agent, text } = splitAddressed(prompt);
+  return (
+    <div className="message message--user">
+      {agent === null ? null : <span className="message__agent">{agent.label}</span>}
+      {agent === null ? prompt : text === "" ? <em>Begin</em> : text}
+    </div>
+  );
+}
+
 function Turn({ turn, canUndo, undone, onUndo, onOpenFile, onReplaceDefinition, signIn }: TurnProps) {
   const waiting = turn.status === "running" && turn.items.length === 0;
   return (
     <section className="turn">
-      {turn.prompt === null ? null : <div className="message message--user">{turn.prompt}</div>}
+      {turn.prompt === null ? null : <UserMessage prompt={turn.prompt} />}
       {groupSteps(turn.items).map((entry, index) =>
         entry.kind === "steps" ? (
           <ToolGroup key={`steps-${entry.tools[0]!.toolId}`} tools={entry.tools} />

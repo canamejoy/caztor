@@ -456,26 +456,72 @@ describe("slash commands in the chat", () => {
   });
 });
 
-describe("PaperSmith agents in the slash menu", () => {
+describe("PaperSmith agents as switches", () => {
   const listing = { selected: "claude" as const, providers: [{ id: "claude" as const, installed: true, requiresModel: false, model: null }] };
   const agents = [
     { name: "experiments-tutor", description: "Tutor for the experiments." },
     { name: "math-tutor", description: "Socratic math tutor." },
+    { name: "paper-reviewer", description: "Reviewer." },
+    { name: "ai-auditor", description: "Auditor." },
+    { name: "sota-scout", description: "Scout." },
   ];
 
-  it("offers the workspace's agents after Caztor's commands, with their descriptions", async () => {
+  it("shows the two tutors as buttons, the reviewer and the auditor under More, and no other agent", async () => {
     await setup({ providers: listing, agents });
-    await userEvent.type(box(), "/");
-    const menu = await screen.findByRole("listbox", { name: "Commands" });
-    const names = within(menu).getAllByRole("option").map((option) => option.textContent ?? "");
-    expect(names.some((text) => text.startsWith("/math-tutor") && text.includes("Socratic math tutor."))).toBe(true);
-    expect(names.some((text) => text.startsWith("/experiments-tutor"))).toBe(true);
+    const group = await screen.findByRole("group", { name: "PaperSmith agents" });
+    expect(within(group).getAllByRole("button").map((button) => button.textContent)).toEqual(["Math tutor", "Experiments tutor", "More ▾"]);
+    await userEvent.click(within(group).getByRole("button", { name: "More ▾" }));
+    expect(screen.getAllByRole("menuitemcheckbox").map((item) => item.textContent)).toEqual(["Paper reviewer", "Writing auditor"]);
+    expect(screen.queryByText(/Scout/)).toBeNull();
   });
 
-  it("sends the agent's name and the message, so the server runs it as that agent", async () => {
+  it("offers only the agents the workspace has, and none when it has none", async () => {
+    await setup({ providers: listing, agents: [{ name: "math-tutor", description: "Tutor." }] });
+    const group = await screen.findByRole("group", { name: "PaperSmith agents" });
+    expect(within(group).getAllByRole("button").map((button) => button.textContent)).toEqual(["Math tutor"]);
+  });
+
+  it("no longer lists the agents in the slash menu", async () => {
+    await setup({ providers: listing, agents });
+    await screen.findByRole("group", { name: "PaperSmith agents" });
+    await userEvent.type(box(), "/");
+    const menu = await screen.findByRole("listbox", { name: "Commands" });
+    expect(within(menu).getAllByRole("option").some((option) => (option.textContent ?? "").includes("tutor"))).toBe(false);
+  });
+
+  it("while a tutor is on, sends every message to it, and stops when switched off", async () => {
     const { fake } = await setup({ providers: listing, agents });
-    await userEvent.type(box(), "/math-tutor why is equation 3 exact?{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Math tutor" }));
+    expect(screen.getByRole("button", { name: "Math tutor" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("status").textContent).toContain("Math tutor");
+    await userEvent.type(box(), "why is equation 3 exact?{Enter}");
     await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/math-tutor why is equation 3 exact?" }]));
+    await waitFor(() => expect(fake.chat.starts).toHaveLength(1));
+  });
+
+  it("lets the active agent begin without a message", async () => {
+    const { fake } = await setup({ providers: listing, agents });
+    await userEvent.click(await screen.findByRole("button", { name: "Experiments tutor" }));
+    await userEvent.click(screen.getByRole("button", { name: "Let it begin" }));
+    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/experiments-tutor" }]));
+  });
+
+  it("sends a plain message once the agent is switched off", async () => {
+    const { fake } = await setup({ providers: listing, agents });
+    await userEvent.click(await screen.findByRole("button", { name: "Math tutor" }));
+    await userEvent.click(screen.getByRole("button", { name: "Math tutor" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    await userEvent.type(box(), "fix the typo{Enter}");
+    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "fix the typo" }]));
+  });
+
+  it("chooses the reviewer from the More menu", async () => {
+    const { fake } = await setup({ providers: listing, agents });
+    await userEvent.click(await screen.findByRole("button", { name: "More ▾" }));
+    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Paper reviewer" }));
+    expect(screen.getByRole("button", { name: "Paper reviewer ▾" }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.type(box(), "review section 2{Enter}");
+    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/paper-reviewer review section 2" }]));
   });
 
   it("lists the providers the selector shows in the /provider hint", async () => {
@@ -495,13 +541,6 @@ describe("a command sent with the Send button", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(fake.calls).toContain("recheckProviders"));
     expect(fake.chat.starts).toEqual([]);
-  });
-
-  it("still sends an agent's command as that agent's message", async () => {
-    const { fake } = await setup({ providers: listing, agents: [{ name: "math-tutor", description: "Tutor." }] });
-    fireEvent.change(box(), { target: { value: "/math-tutor explain eq 3" } });
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/math-tutor explain eq 3" }]));
   });
 
   it("sends a slash that names no command as a normal message", async () => {

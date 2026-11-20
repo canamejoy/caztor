@@ -26,6 +26,13 @@ export function buildPrompt(userText: string, revertedFiles: readonly RelPath[])
 }
 
 /**
+ * PaperSmith's dashboard panels hand an agent their own view (the paper's mathematics, the novelty card, the
+ * experiments protocol). Caztor's chat has no such panel, so the agent is told where that view comes from instead.
+ */
+export const AGENT_CONTEXT_NOTE =
+  "[You run in Caztor's chat, not in a PaperSmith dashboard panel: no panel view, message mode or decision area reaches you. Where your instructions expect what a panel supplies, read it from the workspace yourself, and never invent it: the paper's mathematics and novelty from the highest-numbered `proposals/research-concept-*-rNN.md` and `.papersmith/model_spec.json`; the experiments from the latest protocol under `experiments/` and its approvals; the manuscript from `paper/main.tex` and the files it inputs. Choose the mode and the decision area that fit the user's message. When the files you need are absent, say which ones.]";
+
+/**
  * A message that starts with `/<name>` for one of the project's own agents is run as that agent: its instructions come
  * first, then the user's message. The turn keeps Caztor's own rules and tools; the instructions only steer it. Any
  * other message is returned unchanged.
@@ -37,6 +44,7 @@ export function expandAgentCommand(userText: string, agents: readonly ProjectAge
   const message = (match[2] ?? "").trim();
   return [
     `[For this message, act as the PaperSmith agent "${agent.name}" of this workspace, defined in ${agent.file}. Its instructions follow; files and skills they name are read from the workspace. Caztor's own rules and tools still apply. When you explain a passage of the paper, quote it word for word from the paper's LaTeX source in a \`>\` block, so the editor can highlight it.]`,
+    AGENT_CONTEXT_NOTE,
     agent.prompt,
     "[The user's message]",
     message === "" ? "(No message: begin as your instructions say.)" : message,

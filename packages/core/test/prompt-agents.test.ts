@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandAgentCommand } from "../src/prompt.ts";
+import { AGENT_CONTEXT_NOTE, expandAgentCommand } from "../src/prompt.ts";
 
 const tutor = { name: "math-tutor", description: "Socratic math tutor", prompt: "Ask one question per turn.", file: ".claude/agents/math-tutor.md" };
 
@@ -12,6 +12,15 @@ describe("a PaperSmith agent named at the start of a message", () => {
     expect(text.endsWith("Why is eq. 3 exact?")).toBe(true);
     expect(text.indexOf("Ask one question per turn.")).toBeLessThan(text.indexOf("Why is eq. 3 exact?"));
     expect(text).toContain("quote it word for word from the paper's LaTeX source in a `>` block");
+  });
+
+  it("tells the agent no dashboard panel reaches it and where to read the paper's mathematics and experiments", () => {
+    const text = expandAgentCommand("/math-tutor", [tutor]);
+    expect(text).toContain(AGENT_CONTEXT_NOTE);
+    expect(AGENT_CONTEXT_NOTE).toContain("proposals/research-concept-*-rNN.md");
+    expect(AGENT_CONTEXT_NOTE).toContain("experiments/");
+    expect(AGENT_CONTEXT_NOTE).toContain("paper/main.tex");
+    expect(text.indexOf(AGENT_CONTEXT_NOTE)).toBeLessThan(text.indexOf("Ask one question per turn."));
   });
 
   it("keeps a multi-line message whole, and says when there is none", () => {
