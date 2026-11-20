@@ -83,3 +83,21 @@
   color: var(--color-warning);
   font-size: var(--text-xs);
 }
+
+.turn-summary__unprotected {
+  margin-top: var(--space-1);
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.turn-summary__unprotected summary {
+  cursor: pointer;
+}
+
+.turn-summary__unprotected ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  max-height: 10rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

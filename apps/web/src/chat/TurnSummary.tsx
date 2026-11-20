@@ -49,12 +49,23 @@ export function TurnSummary({ turn, canUndo, undone, onUndo, onOpenFile }: TurnS
         </ul>
       )}
       {turn.notCovered.length === 0 ? null : <p className="turn-summary__warning">Not covered by undo (names Caztor cannot read): {turn.notCovered.join(", ")}</p>}
-      {turn.unprotected.length === 0 ? null : (
-        <p className="turn-summary__warning">
-          Not protected by undo: {turn.unprotected.join(", ")}
-          {turn.unprotectedCount !== undefined && turn.unprotectedCount > turn.unprotected.length ? ` and ${turn.unprotectedCount - turn.unprotected.length} more` : ""}
-        </p>
-      )}
+      {files.length === 0 || turn.unprotected.length === 0 ? null : <Unprotected named={turn.unprotected} total={Math.max(turn.unprotectedCount ?? 0, turn.unprotected.length)} />}
     </div>
+  );
+}
+
+/** The files the turn's snapshot could not protect, folded away: they matter only when the turn changed something. */
+function Unprotected({ named, total }: { named: readonly string[]; total: number }) {
+  const more = total - named.length;
+  return (
+    <details className="turn-summary__unprotected">
+      <summary>{total === 1 ? "1 file not protected by undo" : `${total} files not protected by undo`}</summary>
+      <ul>
+        {named.map((path) => (
+          <li key={path}>{path}</li>
+        ))}
+        {more > 0 ? <li className="turn-summary__more">and {more} more</li> : null}
+      </ul>
+    </details>
   );
 }
