@@ -25,10 +25,20 @@ describe("providers signed in on this computer", () => {
   it("names Claude Code, Pi, opencode and Antigravity when their own sign-in files exist, without reading them", async () => {
     const h = home();
     put(`${h}/.claude/.credentials.json`);
-    put(`${h}/.pi/agent/auth.json`);
+    put(`${h}/.pi/agent/auth.json`, '{"anthropic":{}}');
     put(`${h}/.local/share/opencode/auth.json`);
     put(`${h}/.gemini/antigravity-cli/antigravity-oauth-token`, "token");
     expect(await signedInProviders(nodeFileSystem, { HOME: h })).toEqual(["claude", "pi", "opencode", "antigravity"]);
+  });
+
+  it("does not count Pi as signed in while its auth.json names no provider", async () => {
+    const h = home();
+    put(`${h}/.pi/agent/auth.json`, "{}");
+    expect(await signedInProviders(nodeFileSystem, { HOME: h })).toEqual([]);
+    put(`${h}/.pi/agent/auth.json`, "not json");
+    expect(await signedInProviders(nodeFileSystem, { HOME: h })).toEqual([]);
+    put(`${h}/.pi/agent/auth.json`, JSON.stringify({ anthropic: { type: "oauth" } }));
+    expect(await signedInProviders(nodeFileSystem, { HOME: h })).toEqual(["pi"]);
   });
 
   it("names none in a home without sign-ins, and ignores empty files, folders and links", async () => {
@@ -45,7 +55,7 @@ describe("providers signed in on this computer", () => {
   it("follows CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR and XDG_DATA_HOME, and a Claude token in the environment", async () => {
     const h = home();
     put(`${h}/claude-conf/.credentials.json`);
-    put(`${h}/pi-dir/auth.json`);
+    put(`${h}/pi-dir/auth.json`, '{"anthropic":{}}');
     put(`${h}/data/opencode/auth.json`);
     expect(await signedInProviders(nodeFileSystem, { HOME: h, CLAUDE_CONFIG_DIR: `${h}/claude-conf`, PI_CODING_AGENT_DIR: `${h}/pi-dir`, XDG_DATA_HOME: `${h}/data` })).toEqual(["claude", "pi", "opencode"]);
     expect(await signedInProviders(nodeFileSystem, { HOME: home(), CLAUDE_CODE_OAUTH_TOKEN: "t" })).toEqual(["claude"]);

@@ -86,7 +86,7 @@ Type `/` at the start of the message box to see the commands: `/new`, `/model [n
 
 ### Account or API key
 
-Each provider signs in with your subscription (**Account**) or with a key (**API key**), chosen in the chat header. The panel folds away once it has nothing left to ask. A provider you already signed in to on this computer counts as signed in from the start, so no sign-in is offered: Caztor checks that its CLI's own sign-in file is there (`~/.claude/.credentials.json` or `CLAUDE_CONFIG_DIR`, or `CLAUDE_CODE_OAUTH_TOKEN`; `~/.pi/agent/auth.json` or `PI_CODING_AGENT_DIR`; `$XDG_DATA_HOME/opencode/auth.json`; `~/.gemini/antigravity-cli/antigravity-oauth-token`), without reading it. A sign-in that expired shows up at the next turn, as before.
+Each provider signs in with your subscription (**Account**) or with a key (**API key**), chosen in the chat header. The panel folds away once it has nothing left to ask. A provider you already signed in to on this computer counts as signed in from the start, so no sign-in is offered: Caztor checks that its CLI's own sign-in file is there (`~/.claude/.credentials.json` or `CLAUDE_CONFIG_DIR`, or `CLAUDE_CODE_OAUTH_TOKEN`; `~/.pi/agent/auth.json` or `PI_CODING_AGENT_DIR`, when it names a provider; `$XDG_DATA_HOME/opencode/auth.json`; `~/.gemini/antigravity-cli/antigravity-oauth-token`), without reading it. A sign-in that expired shows up at the next turn, as before.
 
 | Subscription | Route |
 |---|---|
