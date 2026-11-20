@@ -89,8 +89,3 @@
   cursor: pointer;
   text-decoration: underline;
 }
-
-.agent-bar__link:disabled {
-  color: var(--color-text-muted);
-  cursor: default;
-}

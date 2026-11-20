@@ -7,14 +7,13 @@ interface AgentBarProps {
   agents: readonly ChatAgent[];
   active: string | null;
   onChange: (name: string | null) => void;
-  /** Asks the active agent to begin on its own, with no message. */
-  onStart: () => void;
-  /** No message can be sent now (a turn is running, or the provider is not ready). */
-  busy: boolean;
 }
 
-/** Switches that make the next messages go to one of the workspace's PaperSmith agents, until switched off. */
-export function AgentBar({ agents, active, onChange, onStart, busy }: AgentBarProps) {
+/**
+ * Switches that make the next messages go to one of the workspace's PaperSmith agents, until switched off. Switching
+ * one on sends nothing: the agent waits for the user's question.
+ */
+export function AgentBar({ agents, active, onChange }: AgentBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -68,11 +67,8 @@ export function AgentBar({ agents, active, onChange, onStart, busy }: AgentBarPr
       {current === null ? null : (
         <div className="agent-bar__status" role="status">
           <span>
-            Talking to the <strong>{current.label}</strong>
+            The <strong>{current.label}</strong> answers your next messages
           </span>
-          <button type="button" className="agent-bar__link" onClick={onStart} disabled={busy}>
-            Let it begin
-          </button>
           <button type="button" className="agent-bar__link" onClick={() => onChange(null)}>
             Stop
           </button>

@@ -222,8 +222,6 @@ export function ChatPanel({ controller, onOpenFile, onCompile, explain }: ChatPa
         agents={chatAgents}
         active={active}
         onChange={setActiveAgent}
-        onStart={() => active !== null && void controller.send(addressed(active, ""))}
-        busy={view.chat.running || disabledReason !== null}
       />
       <Composer
         draft={provider === null ? "" : (view.drafts[provider] ?? "")}

@@ -114,6 +114,12 @@ export interface ProjectAgent {
 
 export interface ProjectAgentsPort {
   list(): Promise<ProjectAgent[]>;
+  /**
+   * The workspace files a PaperSmith dashboard panel would hand its agent (latest proposal revision, model spec, latest
+   * experiments protocol, manuscript), those that exist, relative to the project folder. Named to the agent because
+   * its own file search may skip them: PaperSmith workspaces ignore those folders in git.
+   */
+  sources?(): Promise<string[]>;
 }
 
 /** How many files a turn names as not protected by undo; the rest are only counted, so the event stays small. */

@@ -499,11 +499,11 @@ describe("PaperSmith agents as switches", () => {
     await waitFor(() => expect(fake.chat.starts).toHaveLength(1));
   });
 
-  it("lets the active agent begin without a message", async () => {
+  it("sends nothing when a tutor is switched on: it waits for the question", async () => {
     const { fake } = await setup({ providers: listing, agents });
     await userEvent.click(await screen.findByRole("button", { name: "Experiments tutor" }));
-    await userEvent.click(screen.getByRole("button", { name: "Let it begin" }));
-    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/experiments-tutor" }]));
+    expect(screen.getByRole("status").textContent).toContain("Experiments tutor answers your next messages");
+    expect(fake.chat.starts).toEqual([]);
   });
 
   it("sends a plain message once the agent is switched off", async () => {

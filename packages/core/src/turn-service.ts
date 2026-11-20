@@ -476,7 +476,8 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
       if (signal.aborted) emit(turn, { type: "done", reason: "cancelled" });
       else {
         const agents = (await deps.projectAgents?.list().catch(() => [])) ?? [];
-        const prompt = buildPrompt(expandAgentCommand(turn.prompt, agents), reverted);
+        const sources = agents.length === 0 ? [] : ((await deps.projectAgents?.sources?.().catch(() => [])) ?? []);
+        const prompt = buildPrompt(expandAgentCommand(turn.prompt, agents, sources), reverted);
         reverted = [];
         await runAgent(turn, runner, agent, model, sessionId, prompt);
       }

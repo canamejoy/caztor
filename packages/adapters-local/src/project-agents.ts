@@ -40,5 +40,27 @@ export function createProjectAgents(options: { fs: FileSystem; root: string }): 
       }
       return agents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     },
+    async sources(): Promise<string[]> {
+      const isFile = async (path: string) => (await fs.lstat(`${root}/${path}`).catch(() => null))?.isFile() === true;
+      /** The file of `dir` matching `pattern` with the highest revision number, captured by its first group. */
+      const latest = async (dir: string, pattern: RegExp): Promise<string | null> => {
+        const entries = await fs.readdir(`${root}/${dir}`).catch(() => []);
+        let best: { name: string; revision: number } | null = null;
+        for (const entry of entries) {
+          const match = pattern.exec(entry.name);
+          if (!entry.isFile() || entry.isSymbolicLink() || match === null) continue;
+          const revision = Number(match[1]);
+          if (best === null || revision > best.revision) best = { name: entry.name, revision };
+        }
+        return best === null ? null : `${dir}/${best.name}`;
+      };
+      const found = [
+        await latest("proposals", /^research-concept-(?:.+-)?r(\d+)\.md$/),
+        (await isFile(".papersmith/model_spec.json")) ? ".papersmith/model_spec.json" : null,
+        await latest("experiments", /^experiments-.+-v(\d+)\.md$/),
+        (await isFile("paper/main.tex")) ? "paper/main.tex" : null,
+      ];
+      return found.filter((path): path is string => path !== null);
+    },
   };
 }

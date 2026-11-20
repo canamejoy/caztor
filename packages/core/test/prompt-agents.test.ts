@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_CONTEXT_NOTE, expandAgentCommand } from "../src/prompt.ts";
+import { AGENT_CONTEXT_HEADER, expandAgentCommand } from "../src/prompt.ts";
 
 const tutor = { name: "math-tutor", description: "Socratic math tutor", prompt: "Ask one question per turn.", file: ".claude/agents/math-tutor.md" };
 
@@ -14,18 +14,19 @@ describe("a PaperSmith agent named at the start of a message", () => {
     expect(text).toContain("quote it word for word from the paper's LaTeX source in a `>` block");
   });
 
-  it("tells the agent no dashboard panel reaches it and where to read the paper's mathematics and experiments", () => {
-    const text = expandAgentCommand("/math-tutor", [tutor]);
-    expect(text).toContain(AGENT_CONTEXT_NOTE);
-    expect(AGENT_CONTEXT_NOTE).toContain("proposals/research-concept-*-rNN.md");
-    expect(AGENT_CONTEXT_NOTE).toContain("experiments/");
-    expect(AGENT_CONTEXT_NOTE).toContain("paper/main.tex");
-    expect(text.indexOf(AGENT_CONTEXT_NOTE)).toBeLessThan(text.indexOf("Ask one question per turn."));
+  it("tells the agent no dashboard panel reaches it and names the workspace files that hold the panel's view", () => {
+    const sources = ["proposals/research-concept-x-r15.md", ".papersmith/model_spec.json", "paper/main.tex"];
+    const text = expandAgentCommand("/math-tutor why?", [tutor], sources);
+    expect(text).toContain(AGENT_CONTEXT_HEADER);
+    for (const path of sources) expect(text).toContain(`\`${path}\``);
+    expect(text).toContain("by these exact paths");
+    expect(text.indexOf(AGENT_CONTEXT_HEADER)).toBeLessThan(text.indexOf("Ask one question per turn."));
+    expect(expandAgentCommand("/math-tutor why?", [tutor])).toContain("holds none of the files a panel reads");
   });
 
   it("keeps a multi-line message whole, and says when there is none", () => {
     expect(expandAgentCommand("/math-tutor first line\nsecond line", [tutor]).endsWith("first line\nsecond line")).toBe(true);
-    expect(expandAgentCommand("/math-tutor", [tutor])).toContain("(No message: begin as your instructions say.)");
+    expect(expandAgentCommand("/math-tutor", [tutor])).toContain("Do not read files or start tutoring: reply with one short sentence saying you are ready");
   });
 
   it("leaves any other message unchanged, including an unknown name and a path", () => {

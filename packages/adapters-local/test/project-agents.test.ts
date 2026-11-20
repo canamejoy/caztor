@@ -63,5 +63,22 @@ describe("the project's own agents (PaperSmith's .claude/agents)", () => {
     const [listed] = await createProjectAgents({ fs: nodeFileSystem, root }).list();
     expect(listed?.prompt).toBe("Skill: `.claude/skills/math-tutor/SKILL.md`.");
   });
-});
 
+  it("names the files a panel would hand its agent, the latest revision of each, and only those that exist", async () => {
+    const root = project();
+    for (const dir of ["proposals", "experiments", "paper", ".papersmith"]) mkdirSync(join(root, dir));
+    for (const file of ["research-concept-spin-r9.md", "research-concept-spin-r15.md", "research-concept-spin-r15.graph.html", "notes.md"]) writeFileSync(join(root, "proposals", file), "");
+    for (const file of ["experiments-validation-v03.md", "experiments-validation-v19.md"]) writeFileSync(join(root, "experiments", file), "");
+    writeFileSync(join(root, ".papersmith", "model_spec.json"), "{}");
+    writeFileSync(join(root, "paper", "main.tex"), "");
+    expect(await createProjectAgents({ fs: nodeFileSystem, root }).sources!()).toEqual([
+      "proposals/research-concept-spin-r15.md",
+      ".papersmith/model_spec.json",
+      "experiments/experiments-validation-v19.md",
+      "paper/main.tex",
+    ]);
+    rmSync(join(root, "paper", "main.tex"));
+    rmSync(join(root, "experiments"), { recursive: true });
+    expect(await createProjectAgents({ fs: nodeFileSystem, root }).sources!()).toEqual(["proposals/research-concept-spin-r15.md", ".papersmith/model_spec.json"]);
+  });
+});
