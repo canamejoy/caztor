@@ -32,6 +32,8 @@ export interface ApiClientOptions {
   wait?: (ms: number) => Promise<void>;
   /** The server moved to another project, so this page must start again. */
   onProjectChanged?: () => void;
+  /** The server refused the launch token: it restarted with a new one, so this page must load again to get it. */
+  onTokenRejected?: () => void;
 }
 
 const FIRST_RETRY_MS = 1000;
@@ -89,6 +91,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       throw new ApiError({ status: 0, code: "network", message: "Cannot reach the Caztor server. Check that it is still running." });
     }
     if (!response.ok) {
+      if (response.status === 401) options.onTokenRejected?.();
       const error = await toApiError(response);
       if (error.code === "project_changed") options.onProjectChanged?.();
       throw error;
@@ -109,6 +112,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     while (!signal.aborted) {
       try {
         const response = await doFetch("/api/events", { headers: { [TOKEN_HEADER]: options.token, Accept: "text/event-stream" }, signal });
+        if (response.status === 401) options.onTokenRejected?.();
         if (!response.ok || response.body === null) throw new Error(`event stream refused (${response.status})`);
         if (attempts > 0) listener({ id: null, event: "stream_resumed", data: null });
         pause = FIRST_RETRY_MS;
@@ -150,6 +154,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (signal.aborted) throw error;
       throw lost();
     }
+    if (response.status === 401) options.onTokenRejected?.();
     if (!response.ok) throw await toApiError(response);
     if (response.body === null) throw lost();
     onOpen?.();

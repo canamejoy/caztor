@@ -196,3 +196,22 @@ describe("api client", () => {
     await expect(createApiClient({ token: TOKEN, fetch: fetchFn }).readPdf("1")).rejects.toMatchObject({ code: "no_pdf", status: 404 });
   });
 });
+
+describe("a launch token the server no longer accepts", () => {
+  it("is reported once per refused request, for ordinary requests and for a turn's stream", async () => {
+    const { fetchFn } = fakeFetch(json({ error: "token_required" }, 401), json({ error: "token_required" }, 401), json({ ok: true }));
+    const rejected: number[] = [];
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn, onTokenRejected: () => rejected.push(1) });
+    await expect(client.listProviders()).rejects.toMatchObject({ status: 401 });
+    await expect(client.streamTurn({ kind: "start", provider: "claude", prompt: "hi" }, () => {}, new AbortController().signal)).rejects.toMatchObject({ status: 401 });
+    expect(rejected).toHaveLength(2);
+  });
+
+  it("is not reported for other errors", async () => {
+    const { fetchFn } = fakeFetch(json({ error: "busy", message: "Busy." }, 409));
+    const rejected: number[] = [];
+    const client = createApiClient({ token: TOKEN, fetch: fetchFn, onTokenRejected: () => rejected.push(1) });
+    await expect(client.listProviders()).rejects.toMatchObject({ status: 409 });
+    expect(rejected).toEqual([]);
+  });
+});
