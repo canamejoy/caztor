@@ -113,3 +113,38 @@ describe("MessageList steps", () => {
     expect(fold.querySelector("summary")?.textContent).toBe("2 steps: find 1, read 1 (1 failed)");
   });
 });
+
+describe("MessageList PaperSmith tutor answers", () => {
+  const answer = {
+    image_reading: "",
+    reply: "Equation 3 is exact because the **colouring** is proper.",
+    question: "Which bond would break it?",
+    latex: ["w=\\min(4, 2^{v_2(B)})"],
+    assessment: { level: 1, label: "partial", evidence: "You named the colouring.", gaps: ["detailed balance"] },
+    novelty_link: "Pillar P2 rests on it.",
+    next_step: "Draw a small lattice.",
+  };
+  const text = "I will load the skill.\n```json\n" + JSON.stringify(answer, null, 2) + "\n```";
+
+  it("shows the answer as readable sections and keeps the raw JSON folded", () => {
+    const state = play([begin, { type: "text", messageId: "m", text }, { type: "done", reason: "completed" }]);
+    const { container } = render(<MessageList timeline={state.timeline} />);
+    const reply = container.querySelector(".message--assistant")!;
+    expect(reply).toHaveTextContent("I will load the skill.");
+    expect(reply.querySelector(".tutor-reply strong")?.textContent).toBe("colouring");
+    const sections = [...reply.querySelectorAll(".tutor-reply__label")].map((label) => label.textContent);
+    expect(sections).toEqual(["Question", "Formulas", "Assessment", "Why it matters for the novelty", "Next step"]);
+    expect(reply).toHaveTextContent("partial (level 1)");
+    expect(reply).toHaveTextContent("detailed balance");
+    const raw = reply.querySelector<HTMLDetailsElement>("details.tutor-reply__raw")!;
+    expect(raw.open).toBe(false);
+    expect(raw).toHaveTextContent('"image_reading"');
+  });
+
+  it("leaves other JSON blocks as code", () => {
+    const state = play([begin, { type: "text", messageId: "m", text: '```json\n{"a": 1}\n```' }, { type: "done", reason: "completed" }]);
+    const { container } = render(<MessageList timeline={state.timeline} />);
+    expect(container.querySelector(".tutor-reply")).toBeNull();
+    expect(container.querySelector(".message--assistant pre")?.textContent).toContain('"a": 1');
+  });
+});

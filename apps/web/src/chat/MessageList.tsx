@@ -5,6 +5,7 @@ import { Markdown } from "./Markdown.tsx";
 import { NoticeBanner } from "./NoticeBanner.tsx";
 import { TurnSummary } from "./TurnSummary.tsx";
 import { ToolActivityCard } from "./ToolActivityCard.tsx";
+import { splitTutorAnswer, TutorReply } from "./TutorReply.tsx";
 import "./MessageList.css";
 
 /** How close to the end the reader must be for new output to keep the view at the end. */
@@ -26,6 +27,19 @@ interface MessageListProps {
 }
 
 /** One item of a reply. */
+/** An assistant's text; a PaperSmith tutor's JSON answer inside it is shown as readable sections. */
+function AssistantText({ text }: { text: string }) {
+  const tutor = splitTutorAnswer(text);
+  if (tutor === null) return <Markdown text={text} />;
+  return (
+    <>
+      {tutor.before === "" ? null : <Markdown text={tutor.before} />}
+      <TutorReply answer={tutor.answer} raw={tutor.raw} />
+      {tutor.after === "" ? null : <Markdown text={tutor.after} />}
+    </>
+  );
+}
+
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 
 /** Consecutive tool steps become one entry, so the conversation reads as text with the steps folded between. */
@@ -65,7 +79,7 @@ function ReplyItem({ item, onReplaceDefinition, signIn }: { item: ChatItem; onRe
     case "text":
       return (
         <div className="message message--assistant">
-          <Markdown text={item.text} />
+          <AssistantText text={item.text} />
         </div>
       );
     case "tool":
