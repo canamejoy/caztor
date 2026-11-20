@@ -74,3 +74,42 @@ describe("MessageList", () => {
     expect(container.querySelector(".message--assistant")?.className).not.toMatch(/mono|terminal/);
   });
 });
+
+describe("MessageList steps", () => {
+  const tool = (id: string, name: string, kind: "read" | "search", path?: string): TurnEvent[] => [
+    { type: "tool_start", toolId: id, name, kind, ...(path === undefined ? {} : { path }) },
+    { type: "tool_end", toolId: id, status: "done" },
+  ];
+
+  it("folds a run of finished steps into one line that counts them, between the texts", () => {
+    const state = play([
+      begin,
+      { type: "text", messageId: "a", text: "I will load the skill." },
+      ...tool("1", "find", "search"),
+      ...tool("2", "read", "read", "skills/math-tutor/SKILL.md"),
+      ...tool("3", "find", "search"),
+      { type: "text", messageId: "b", text: "Here is the answer." },
+      { type: "done", reason: "completed" },
+    ]);
+    const { container } = render(<MessageList timeline={state.timeline} />);
+    const folds = container.querySelectorAll<HTMLDetailsElement>("details.tool-group");
+    expect(folds).toHaveLength(1);
+    expect(folds[0]!.open).toBe(false);
+    expect(folds[0]!.querySelector("summary")?.textContent).toBe("3 steps: find 2, read 1");
+    expect(folds[0]!.querySelectorAll(".tool-card")).toHaveLength(3);
+    const order = [...container.querySelectorAll(".message--assistant, details.tool-group")].map((node) => (node.tagName === "DETAILS" ? "steps" : node.textContent));
+    expect(order).toEqual(["I will load the skill.", "steps", "Here is the answer."]);
+  });
+
+  it("shows a running step on the line, and opens the fold when a step failed", () => {
+    const running = play([begin, ...tool("1", "find", "search"), { type: "tool_start", toolId: "2", name: "read", kind: "read", path: "paper/main.tex" }]);
+    const { container, unmount } = render(<MessageList timeline={running.timeline} />);
+    expect(container.querySelector("details.tool-group summary")?.textContent).toBe("2 steps, working: read paper/main.tex");
+    unmount();
+    const failed = play([begin, ...tool("1", "find", "search"), { type: "tool_start", toolId: "2", name: "read", kind: "read" }, { type: "tool_end", toolId: "2", status: "failed" }, { type: "done", reason: "completed" }]);
+    const second = render(<MessageList timeline={failed.timeline} />);
+    const fold = second.container.querySelector<HTMLDetailsElement>("details.tool-group")!;
+    expect(fold.open).toBe(true);
+    expect(fold.querySelector("summary")?.textContent).toBe("2 steps: find 1, read 1 (1 failed)");
+  });
+});

@@ -26,6 +26,40 @@ interface MessageListProps {
 }
 
 /** One item of a reply. */
+type ToolItem = Extract<ChatItem, { kind: "tool" }>;
+
+/** Consecutive tool steps become one entry, so the conversation reads as text with the steps folded between. */
+function groupSteps(items: readonly ChatItem[]): Array<Exclude<ChatItem, ToolItem> | { kind: "steps"; tools: ToolItem[] }> {
+  const out: Array<Exclude<ChatItem, ToolItem> | { kind: "steps"; tools: ToolItem[] }> = [];
+  for (const item of items) {
+    const last = out.at(-1);
+    if (item.kind !== "tool") out.push(item);
+    else if (last?.kind === "steps") last.tools.push(item);
+    else out.push({ kind: "steps", tools: [item] });
+  }
+  return out;
+}
+
+/** One line for a run of steps: how many, of which tools, the one running now; opened when a step failed. */
+function ToolGroup({ tools }: { tools: ToolItem[] }) {
+  const counts = new Map<string, number>();
+  for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
+  const failed = tools.filter((tool) => tool.status === "failed").length;
+  const running = tools.find((tool) => tool.status === "running");
+  const steps = tools.length === 1 ? "1 step" : `${tools.length} steps`;
+  const summary = running
+    ? `${steps}, working: ${running.name}${running.path === undefined ? "" : ` ${running.path}`}`
+    : `${steps}: ${[...counts].map(([name, count]) => `${name} ${count}`).join(", ")}${failed > 0 ? ` (${failed} failed)` : ""}`;
+  return (
+    <details className="tool-group" open={failed > 0}>
+      <summary>{summary}</summary>
+      {tools.map((tool) => (
+        <ToolActivityCard key={`tool-${tool.toolId}`} tool={tool} />
+      ))}
+    </details>
+  );
+}
+
 function ReplyItem({ item, onReplaceDefinition, signIn }: { item: ChatItem; onReplaceDefinition: (() => void) | undefined; signIn: SignInContext | undefined }) {
   switch (item.kind) {
     case "text":
@@ -58,9 +92,13 @@ function Turn({ turn, canUndo, undone, onUndo, onOpenFile, onReplaceDefinition, 
   return (
     <section className="turn">
       {turn.prompt === null ? null : <div className="message message--user">{turn.prompt}</div>}
-      {turn.items.map((item, index) => (
-        <ReplyItem key={item.kind === "text" ? `text-${item.id}` : item.kind === "tool" ? `tool-${item.toolId}` : `${item.kind}-${index}`} item={item} onReplaceDefinition={onReplaceDefinition} signIn={signIn} />
-      ))}
+      {groupSteps(turn.items).map((entry, index) =>
+        entry.kind === "steps" ? (
+          <ToolGroup key={`steps-${entry.tools[0]!.toolId}`} tools={entry.tools} />
+        ) : (
+          <ReplyItem key={entry.kind === "text" ? `text-${entry.id}` : `${entry.kind}-${index}`} item={entry} onReplaceDefinition={onReplaceDefinition} signIn={signIn} />
+        ),
+      )}
       {turn.status === "cancelled" ? <p className="turn__note">Stopped</p> : null}
       <TurnSummary turn={turn} canUndo={canUndo} undone={undone} onUndo={() => turn.turnId !== null && onUndo?.(turn.turnId)} onOpenFile={(path) => onOpenFile?.(path)} />
       {waiting ? (
