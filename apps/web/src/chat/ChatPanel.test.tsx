@@ -486,3 +486,29 @@ describe("PaperSmith agents in the slash menu", () => {
   });
 });
 
+describe("a command sent with the Send button", () => {
+  const listing = { selected: "claude" as const, providers: [{ id: "claude" as const, installed: true, requiresModel: false, model: null }] };
+
+  it("runs in Caztor like Enter does, and never reaches the assistant", async () => {
+    const { fake } = await setup({ providers: listing, agents: [{ name: "math-tutor", description: "Tutor." }] });
+    fireEvent.change(box(), { target: { value: "/recheck" } });
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(fake.calls).toContain("recheckProviders"));
+    expect(fake.chat.starts).toEqual([]);
+  });
+
+  it("still sends an agent's command as that agent's message", async () => {
+    const { fake } = await setup({ providers: listing, agents: [{ name: "math-tutor", description: "Tutor." }] });
+    fireEvent.change(box(), { target: { value: "/math-tutor explain eq 3" } });
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/math-tutor explain eq 3" }]));
+  });
+
+  it("sends a slash that names no command as a normal message", async () => {
+    const { fake } = await setup({ providers: listing });
+    fireEvent.change(box(), { target: { value: "/paper/main.tex has a typo" } });
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(fake.chat.starts).toEqual([{ provider: "claude", prompt: "/paper/main.tex has a typo" }]));
+  });
+});
+

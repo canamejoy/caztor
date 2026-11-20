@@ -69,11 +69,20 @@ export function Composer({ draft, onDraftChange, onSend, onStop, running, disabl
     return true;
   }
 
+  /**
+   * Sends the text, unless it names a command exactly: then the command runs, whether Enter or Send asked. Escape
+   * closes the menu and keeps the text a message, as before.
+   */
+  function submit(): void {
+    if (typed !== null && !blocked && !dismissed && commands.some((command) => command.name === word)) runCommand(word);
+    else if (canSend) onSend(draft);
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
     if (menuOpen && onMenuKey(event)) return;
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (canSend) onSend(draft);
+    submit();
   }
 
   return (
@@ -81,7 +90,7 @@ export function Composer({ draft, onDraftChange, onSend, onStop, running, disabl
       className="composer"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canSend) onSend(draft);
+        submit();
       }}
     >
       {menuOpen ? (
