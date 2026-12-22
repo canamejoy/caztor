@@ -1,7 +1,22 @@
-node_modules
-dist
-.caztor
-.codegraph
-openspec/changes/archive/2026-10-26-caztor-mvp/spike-raw/
-dist-test
-dist-types
+# Dependencies and build output
+node_modules/
+dist/
+dist-test/
+dist-types/
+
+# Per-project and local tool state
+.caztor/
+.codegraph/
+.claude/
+.atl/
+odd/
+
+# Raw captures kept locally while building the provider mappers
+openspec/changes/
+
+# Logs and secrets
+*.log
+.env*
+
+# Committed engine logs used as test fixtures
+!**/test/fixtures/**/*.log
