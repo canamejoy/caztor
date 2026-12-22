@@ -1,4 +1,11 @@
-# Third-party notices
+# Notices
+
+Caztor
+Copyright 2026 The Caztor authors
+
+This product is licensed under the Apache License, Version 2.0 (see `LICENSE`). The npm packages it uses at run time, each under its own licence, are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md); each build also writes a `THIRD_PARTY_NOTICES.md` with the full licence text of the code it bundles.
+
+## Names
 
 Caztor is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic, opencode (Anomaly), OpenAI or Google. The names Claude Code, opencode, Codex, Antigravity and Pi belong to their owners and are used only, as plain text, to tell the user which command-line assistant is active in the chat. Caztor ships no logo or other brand asset of these vendors.
 

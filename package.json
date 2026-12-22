@@ -1,7 +1,17 @@
 {
   "name": "caztor",
+  "version": "0.1.0",
+  "description": "A local-first LaTeX editor with a live PDF preview and an AI assistant chat that drives command-line coding agents, with per-turn undo.",
   "private": true,
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/canamejoy/caztor.git"
+  },
+  "homepage": "https://github.com/canamejoy/caztor",
+  "engines": {
+    "node": ">=26"
+  },
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -11,7 +21,8 @@
     "test": "vitest run",
     "typecheck": "tsc -b",
     "start": "node apps/server-local/src/main.ts",
-    "build:server": "node scripts/bundle-server.mjs"
+    "build:server": "node scripts/bundle-server.mjs",
+    "notices": "node scripts/third-party-notices.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
