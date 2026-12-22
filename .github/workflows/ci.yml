@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Typecheck, test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc -b
+
+      # Tests that need real programs (Tectonic, bubblewrap, the assistant CLIs) are opt-in and skipped here.
+      - name: Test
+        run: npx vitest run
+
+      - name: Build the web app
+        run: npm run build -w @caztor/web
+
+      - name: Check that THIRD_PARTY_NOTICES.md is current
+        run: npm run notices && git diff --exit-code THIRD_PARTY_NOTICES.md

@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
+    "@caztor/core": "*",
     "hono": "^4.13.13"
   },
   "exports": {
