@@ -271,8 +271,8 @@ describe("nodeFileSystem", () => {
     await nodeFileSystem.mkdir(join(root, "d"));
     const first = (await nodeFileSystem.stat(join(root, "d"))).id;
     expect((await nodeFileSystem.stat(join(root, "d"))).id).toBe(first);
-    await nodeFileSystem.rm(join(root, "d"), { recursive: true });
-    await nodeFileSystem.mkdir(join(root, "e"));
+    // The old folder is moved aside, not deleted, so the file system cannot hand its inode to the new one.
+    await nodeFileSystem.rename(join(root, "d"), join(root, "old"));
     await nodeFileSystem.mkdir(join(root, "d"));
     expect((await nodeFileSystem.stat(join(root, "d"))).id).not.toBe(first);
   });
